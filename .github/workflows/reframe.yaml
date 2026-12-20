@@ -87,12 +87,20 @@ jobs:
         shell: bash
         run: |
           f=$(find dist -path '*app.asar.unpacked/node_modules/ffmpeg-static/*' -type f \( -name ffmpeg -o -name ffmpeg.exe \) | head -1)
-          p=$(find dist -path '*app.asar.unpacked/node_modules/ffprobe-static/bin/*' -type f \( -name ffprobe -o -name ffprobe.exe \) | head -1)
+          p=$(find dist -path '*app.asar.unpacked/node_modules/@ffprobe-installer/*' -type f \( -name ffprobe -o -name ffprobe.exe \) | head -1)
           test -n "$f" && test -n "$p"
           echo "ffmpeg: $f"; echo "ffprobe: $p"
           time "$f" -hide_banner -version | head -1
           time "$p" -hide_banner -version | head -1
-          if [ "$RUNNER_OS" = macOS ]; then codesign -dv "$f" 2>&1 | head -4; codesign -dv "$p" 2>&1 | head -4; fi
+          if [ "$RUNNER_OS" = macOS ]; then
+            file "$f" "$p"
+            # Apple silicon builds must carry arm64 binaries: Rosetta is not on every Mac.
+            if [ "$(uname -m)" = arm64 ]; then
+              file "$f" | grep -q arm64 || { echo "ffmpeg is not arm64"; exit 1; }
+              file "$p" | grep -q arm64 || { echo "ffprobe is not arm64"; exit 1; }
+            fi
+            codesign -dv "$f" 2>&1 | head -4; codesign -dv "$p" 2>&1 | head -4
+          fi
       - name: Keep the installers
         uses: actions/upload-artifact@v4
         with:

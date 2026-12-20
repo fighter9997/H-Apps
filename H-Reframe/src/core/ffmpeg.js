@@ -14,7 +14,8 @@ function ffmpegPath() {
 
 function ffprobePath() {
   if (process.env.H_REFRAME_FFPROBE) return process.env.H_REFRAME_FFPROBE;
-  return unpacked(require('ffprobe-static').path);
+  // A native build for each system, including Apple silicon, so no Rosetta.
+  return unpacked(require('@ffprobe-installer/ffprobe').path);
 }
 
 // Runs ffmpeg. onProgress gets seconds of output written so far.
