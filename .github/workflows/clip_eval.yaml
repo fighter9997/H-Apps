@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       part:
-        description: "all, iraqi (real Iraqi dialect accuracy + Arabic long-video search), speed, longfix, longbeam, or highlights2"
+        description: "all, iraqi (real Iraqi dialect accuracy + Arabic long-video search), speed, longfix, longbeam, sums, or highlights2"
         default: all
 
 permissions:
@@ -366,6 +366,21 @@ jobs:
         run: |
           export WHISPER_CLI=whisper.cpp/build/bin/whisper-cli
           python3 asr.py ${{ matrix.name }} models/ggml-large-v3-turbo-q5_0.bin data ${{ matrix.lang }} --extra "${{ matrix.extra }}"
+
+  sums:
+    # Size and SHA-256 that Hugging Face reports for more model files.
+    name: sums
+    if: inputs.part == 'sums'
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          for f in "ggerganov/whisper.cpp/resolve/main/ggml-base.bin" "ggml-org/whisper-vad/resolve/main/ggml-silero-v6.2.0.bin"; do
+            h=$(curl -sIL --retry 5 --retry-all-errors "https://huggingface.co/$f" | tr -d '\r')
+            sha=$(echo "$h" | grep -i '^x-linked-etag:' | tail -1 | sed 's/.*: *"\{0,1\}\([0-9a-f]*\)"\{0,1\}/\1/')
+            size=$(echo "$h" | grep -i '^x-linked-size:' | tail -1 | awk '{print $2}')
+            echo "MODEL $f size=$size sha256=$sha"
+          done
+        working-directory: .
 
   speed:
     # How long the speech models take on long audio (one model load, 15+
