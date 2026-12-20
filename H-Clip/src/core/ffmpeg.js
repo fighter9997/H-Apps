@@ -8,12 +8,12 @@ function unpacked(p) {
 }
 
 function ffmpegPath() {
-  if (process.env.H_CLIP_FFMPEG) return process.env.H_REFRAME_FFMPEG;
+  if (process.env.H_CLIP_FFMPEG) return process.env.H_CLIP_FFMPEG;
   return unpacked(require('ffmpeg-static'));
 }
 
 function ffprobePath() {
-  if (process.env.H_CLIP_FFPROBE) return process.env.H_REFRAME_FFPROBE;
+  if (process.env.H_CLIP_FFPROBE) return process.env.H_CLIP_FFPROBE;
   // A native build for each system, including Apple silicon, so no Rosetta.
   return unpacked(require('@ffprobe-installer/ffprobe').path);
 }
