@@ -128,7 +128,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-        with: { workspaces: "H-Voice -> target", key: build-${{ matrix.name }} }
+        with: { workspaces: "H-Voice -> target", key: "build-${{ matrix.name }}" }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - name: Linux libraries
