@@ -90,16 +90,20 @@ def _audio_bytes(row):
 
 
 def _text(row, col=None):
-    for k in ([col] if col else []) + ["text", "sentence", "transcription", "transcript", "normalized_text"]:
+    for k in ([col] if col else []) + ["text", "transcript_text", "sentence", "transcription", "transcript", "normalized_text"]:
         if k and isinstance(row.get(k), str):
             return row[k]
     return ""
 
 
 def parquet(repo, out, count, col=None):
+    """FILTER=column=substring keeps only rows whose column contains substring (any case)."""
     os.makedirs(out, exist_ok=True)
+    fcol, _, fval = os.environ.get("FILTER", "").partition("=")
     rows = []
     for i, row in enumerate(_parquet_rows(repo)):
+        if fcol and not any(v.lower() in str(row.get(fcol, "")).lower() for v in fval.split("|")):
+            continue
         text = _text(row, col)
         data = _audio_bytes(row)
         if not text.strip() or not data:
@@ -154,6 +158,20 @@ def concat(repo, out, minutes):
     write_manifest(out, [(name, " ".join(texts), total)])
 
 
+def labels(repo, col, show="", n=10):
+    """Count values of one column (e.g. dialect) and print a few rows whose value contains `show`."""
+    from collections import Counter
+    c, shown = Counter(), 0
+    for row in _parquet_rows(repo):
+        v = str(row.get(col))
+        c[v] += 1
+        if show and show.lower() in v.lower() and shown < n:
+            shown += 1
+            print(f"  [{v}] {_text(row)[:200]}")
+    for v, k in c.most_common():
+        print(f"{k:6d}  {v}")
+
+
 def peek(repo, n=25):
     for i, row in enumerate(_parquet_rows(repo)):
         data = _audio_bytes(row)
@@ -176,6 +194,8 @@ if __name__ == "__main__":
         tedlium(a[0], int(a[1]))
     elif cmd == "concat":
         concat(a[0], a[1], float(a[2]))
+    elif cmd == "labels":
+        labels(a[0], a[1], a[2] if len(a) > 2 else "")
     elif cmd == "peek":
         peek(a[0], int(a[1]) if len(a) > 1 else 25)
     else:

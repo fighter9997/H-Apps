@@ -13,12 +13,16 @@ on:
     branches: [h-clip]
     paths: ["H-Clip/eval/**", ".github/workflows/clip_eval.yaml"]
   workflow_dispatch:
+    inputs:
+      part:
+        description: "all, iraqi (real Iraqi dialect accuracy + Arabic long-video search), or highlights2"
+        default: all
 
 permissions:
   contents: read
 
 concurrency:
-  group: clip-eval-${{ github.ref }}
+  group: clip-eval-${{ github.ref }}-${{ inputs.part || 'push' }}
   cancel-in-progress: true
 
 env:
@@ -34,6 +38,7 @@ defaults:
 
 jobs:
   peek:
+    if: (inputs.part || 'all') == 'all'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -69,6 +74,7 @@ jobs:
           EOF
 
   asr:
+    if: (inputs.part || 'all') == 'all'
     name: asr ${{ matrix.name }}
     runs-on: ubuntu-24.04
     timeout-minutes: 150
@@ -100,7 +106,7 @@ jobs:
       - uses: actions/cache@v4
         with: { path: H-Clip/eval/models, key: "clip-asr-${{ matrix.model }}" }
       - name: Speech model
-        run: mkdir -p models && ([ -f models/${{ matrix.model }} ] || curl -sSfL -o models/${{ matrix.model }} "$MODEL_BASE/${{ matrix.model }}") && ls -l models
+        run: mkdir -p models && ([ -f models/${{ matrix.model }} ] || curl -sSfL --retry 8 --retry-all-errors --retry-delay 30 -o models/${{ matrix.model }} "$MODEL_BASE/${{ matrix.model }}") && ls -l models
       - name: Test speech
         run: |
           set -- ${{ matrix.set }}
@@ -119,6 +125,7 @@ jobs:
         with: { name: "asr-${{ matrix.name }}", path: H-Clip/eval/results, retention-days: 14 }
 
   longform:
+    if: (inputs.part || 'all') == 'all'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -148,6 +155,7 @@ jobs:
   highlights:
     name: highlights ${{ matrix.tag }}
     needs: longform
+    if: (inputs.part || 'all') == 'all'
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
@@ -203,3 +211,69 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "picks-${{ matrix.tag }}", path: H-Clip/eval/picks, retention-days: 14 }
+
+  iraqi-peek:
+    if: inputs.part == 'iraqi'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install -q huggingface_hub pyarrow
+      - name: Dialects in the Lahgtna test split, with Iraqi examples
+        run: python3 data.py labels oddadmix/dialectal-arabic-lahgtna-v2 language iraq
+      - name: Long Arabic talks and podcasts on archive.org
+        run: |
+          for q in 'mediatype:movies AND (title:بودكاست OR subject:podcast) AND language:(arabic OR ara)' \
+                   'mediatype:movies AND (title:TEDx OR subject:TEDx) AND language:(arabic OR ara)' \
+                   'mediatype:movies AND (title:محاضرة OR title:ندوة OR title:لقاء OR title:حوار) AND (subject:العراق OR title:العراق OR title:عراقي)'; do
+            echo "== $q"
+            curl -sS -G https://archive.org/advancedsearch.php --data-urlencode "q=$q" \
+              --data-urlencode 'fl[]=identifier' --data-urlencode 'fl[]=title' --data-urlencode 'fl[]=licenseurl' \
+              --data-urlencode 'fl[]=runtime' --data-urlencode 'fl[]=downloads' --data-urlencode 'sort[]=downloads desc' \
+              --data-urlencode rows=40 --data-urlencode output=json > /tmp/ia.json || true
+            python3 -c "
+          import json
+          try: docs = json.load(open('/tmp/ia.json'))['response']['docs']
+          except Exception as e: docs = []; print('search failed', e)
+          for d in docs: print(d.get('downloads'), d['identifier'], '|', str(d.get('title'))[:80], '|', d.get('runtime'), '|', d.get('licenseurl'))
+          "
+          done
+
+  asr-iraqi:
+    name: asr ${{ matrix.name }}
+    if: inputs.part == 'iraqi'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: iq-real-turbo, n: 40, model: ggml-large-v3-turbo-q5_0.bin }
+          - { name: iq-real-turbo-hint, n: 40, model: ggml-large-v3-turbo-q5_0.bin, hint: true }
+          - { name: iq-real-large, n: 25, model: ggml-large-v3-q5_0.bin }
+          - { name: iq-real-large-hint, n: 25, model: ggml-large-v3-q5_0.bin, hint: true }
+          - { name: iq-real-small, n: 40, model: ggml-small.bin }
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+      - run: pip install -q huggingface_hub pyarrow
+      - uses: actions/cache@v4
+        with: { path: H-Clip/eval/whisper.cpp/build/bin, key: "whisper-${{ env.WHISPER_TAG }}-avx2" }
+      - run: ./build_whisper.sh
+      - uses: actions/cache@v4
+        with: { path: H-Clip/eval/models, key: "clip-asr-${{ matrix.model }}" }
+      - name: Speech model
+        run: mkdir -p models && ([ -f models/${{ matrix.model }} ] || curl -sSfL --retry 8 --retry-all-errors --retry-delay 30 -o models/${{ matrix.model }} "$MODEL_BASE/${{ matrix.model }}") && ls -l models
+      - name: Real Iraqi speech (Lahgtna test split)
+        run: FILTER='language=iraq|عراق|IQ' python3 data.py parquet oddadmix/dialectal-arabic-lahgtna-v2 data ${{ matrix.n }} transcript_text
+      - name: Transcribe and score
+        run: |
+          export WHISPER_CLI=whisper.cpp/build/bin/whisper-cli
+          if [ "${{ matrix.hint }}" = true ]; then
+            python3 asr.py ${{ matrix.name }} models/${{ matrix.model }} data ar --prompt "$IRAQI_PROMPT"
+          else
+            python3 asr.py ${{ matrix.name }} models/${{ matrix.model }} data ar
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "asr-${{ matrix.name }}", path: H-Clip/eval/results, retention-days: 14 }
