@@ -72,6 +72,13 @@ Linux build needs `libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-d
 
 Release builds set `GGML_NATIVE=OFF` so whisper.cpp runs on any CPU with AVX2, not only the build machine's.
 
+On Windows, set these before building, or whisper.cpp is built without optimization and runs many times slower:
+
+```
+set CMAKE_C_FLAGS_RELEASE=/MD /O2 /Ob2 /DNDEBUG
+set CMAKE_CXX_FLAGS_RELEASE=/MD /O2 /Ob2 /DNDEBUG /utf-8
+```
+
 `.github/workflows/voice.yaml` at the repo root runs the unit tests, the accuracy tests, builds the installers on real Windows, macOS and Linux machines, smoke-tests each one, and runs a full end-to-end test on Linux (real shortcut, virtual microphone, text arriving in another app). It publishes nothing.
 
 Licence: MIT. Speech models: OpenAI Whisper (MIT), converted by whisper.cpp.
