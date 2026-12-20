@@ -152,6 +152,11 @@ jobs:
             ls out/$pat >/dev/null 2>&1 || { echo "Missing installer: $pat"; exit 1; }
           done
           title="H! Reframe $version"
+          # A published release is the owner's: never touch it. Bump the version for a new one.
+          if gh api "repos/${GITHUB_REPOSITORY}/releases/tags/reframe-v$version" --jq '.draft' 2>/dev/null | grep -qx false; then
+            echo "reframe-v$version is already published; bump the version in package.json for a new release."
+            exit 0
+          fi
           gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --jq ".[] | select(.draft and .name == \"$title\") | .id" \
             | xargs -r -I{} gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/{}"
           cat > notes.md <<'NOTES'

@@ -28,13 +28,35 @@ One video in, a ready version for every platform out: YouTube, Shorts, TikTok, R
 
 ## التنزيل
 
-نزّل الملف المناسب لجهازك من [صفحة الإصدارات](https://github.com/fighter9997/H-Apps/releases) (ابحث عن H! Reframe).
+نزّل الملف المناسب لجهازك من [صفحة الإصدار](https://github.com/fighter9997/H-Apps/releases/tag/reframe-v1.0.0):
 
-**ويندوز:** نزّل `H-Reframe-1.0.0-win-x64.exe` وشغله. ويندوز ممكن يطلعلك تحذير SmartScreen لأن التطبيق جديد وما موقّع بشهادة مدفوعة: اضغط "More info" بعدين "Run anyway".
+| الجهاز | الملف |
+| --- | --- |
+| ويندوز 10 و11 | `H-Reframe-1.0.0-win-x64.exe` |
+| ماك M1 وما بعده (Apple silicon) | `H-Reframe-1.0.0-mac-arm64.dmg` |
+| ماك Intel | `H-Reframe-1.0.0-mac-x64.dmg` |
+| لينكس | `H-Reframe-1.0.0-linux-x86_64.AppImage` |
 
-**ماك:** نزّل الـ `.dmg` المناسب لجهازك (`arm64` لأجهزة M1 وما بعدها، `x64` للأجهزة القديمة)، واسحب التطبيق لمجلد Applications. أول مرة تفتحه، ماك يگول ما يگدر يتأكد من المطوّر: روح System Settings ثم Privacy & Security، واضغط "Open Anyway".
+إذا ما تعرف نوع ماكك: افتح قائمة Apple ثم About This Mac. إذا مكتوب Chip وبعده Apple M، ناخذ `arm64`. إذا مكتوب Processor وبعده Intel، ناخذ `x64`.
 
-**لينكس:** نزّل الـ `.AppImage`، خليه قابل للتشغيل (`chmod +x`) وشغله.
+### أول مرة تفتحه
+
+التطبيق مجاني ومو موقّع بشهادة مدفوعة، فويندوز وماك يسألونك أول مرة. هذا طبيعي.
+
+**ويندوز:** إذا طلعت شاشة زرگة مكتوب بيها "Windows protected your PC"، اضغط **More info** وبعدين **Run anyway**، وكمّل التثبيت.
+
+**ماك:**
+1. افتح ملف الـ `.dmg` واسحب H! Reframe لمجلد **Applications**.
+2. افتح التطبيق. ماك راح يگول ما يگدر يتأكد منه، اضغط **Done** أو **OK**.
+3. روح **System Settings** ثم **Privacy & Security**، انزل لتحت، واضغط **Open Anyway** جنب H! Reframe، وأكّد.
+
+إذا گال إن التطبيق "damaged" (تالف)، افتح Terminal واكتب هذا السطر واضغط Enter، وبعدين افتحه مرة ثانية:
+
+```
+xattr -cr "/Applications/H! Reframe.app"
+```
+
+**لينكس:** خلّي الملف قابل للتشغيل (`chmod +x H-Reframe-1.0.0-linux-x86_64.AppImage`) وشغله. بعض نسخ Ubuntu تحتاج `libfuse2`.
 
 ## الخصوصية
 
