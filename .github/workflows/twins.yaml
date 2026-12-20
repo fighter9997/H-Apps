@@ -1,0 +1,166 @@
+name: H! Twins
+
+# Tests H! Twins and builds it for Windows, macOS (Apple silicon and Intel)
+# and Linux. Every system runs the unit tests, the real-photo tests and the
+# full app tests (including a real move to the system Trash), then builds the
+# installer and runs the app tests again against the built app. Built files are kept as workflow artifacts, seen only
+# by people with access to this repo. Nothing is published.
+
+on:
+  push:
+    branches: [main, h-twins]
+    paths: ["H-Twins/**", ".github/workflows/twins.yaml"]
+  pull_request:
+    paths: ["H-Twins/**", ".github/workflows/twins.yaml"]
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: twins-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: H-Twins
+
+jobs:
+  test-and-build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            os: ubuntu-24.04
+            dist: dist:linux
+            exe: dist/linux-unpacked/h-twins
+            wrap: xvfb-run -a
+          - name: Windows
+            os: windows-latest
+            dist: dist:win
+            exe: dist/win-unpacked/H! Twins.exe
+            wrap: ""
+          - name: macOS Apple silicon
+            os: macos-latest
+            dist: dist:mac
+            exe: dist/mac-arm64/H! Twins.app/Contents/MacOS/H! Twins
+            wrap: ""
+          - name: macOS Intel
+            os: macos-15-intel
+            dist: dist:mac
+            exe: dist/mac/H! Twins.app/Contents/MacOS/H! Twins
+            wrap: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: H-Twins/package-lock.json
+      - name: Install
+        run: npm ci
+      - name: Unit tests
+        run: npm test
+      - name: Real photo tests
+        run: npm run test:integration
+      - name: App tests (from source)
+        shell: bash
+        run: ${{ matrix.wrap }} npm run test:e2e
+      - name: Build installer
+        shell: bash
+        run: npm run ${{ matrix.dist }}
+      - name: App tests (built app)
+        shell: bash
+        env:
+          H_TWINS_EXECUTABLE: ${{ github.workspace }}/H-Twins/${{ matrix.exe }}
+          H_TWINS_SHOTS: ${{ github.workspace }}/H-Twins/e2e-results/screens
+        run: |
+          test -f "$H_TWINS_EXECUTABLE"
+          ${{ matrix.wrap }} npm run test:e2e
+      - name: Check the built app carries the right image library
+        if: always()
+        shell: bash
+        run: |
+          f=$(find dist -path '*app.asar.unpacked/node_modules/@img/sharp-*' -name '*.node' -type f | head -1)
+          test -n "$f"
+          echo "sharp: $f"
+          if [ "$RUNNER_OS" = macOS ]; then
+            file "$f"
+            # Apple silicon builds must carry arm64 code: Rosetta is not on every Mac.
+            if [ "$(uname -m)" = arm64 ]; then file "$f" | grep -q arm64 || { echo "sharp is not arm64"; exit 1; }; fi
+          fi
+      - name: Keep the installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: H-Twins-${{ matrix.name }}
+          path: |
+            H-Twins/dist/*.exe
+            H-Twins/dist/*.dmg
+            H-Twins/dist/*.zip
+            H-Twins/dist/*.AppImage
+          if-no-files-found: error
+          retention-days: 30
+      - name: Keep test screenshots and failures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: H-Twins-tests-${{ matrix.name }}
+          path: H-Twins/e2e-results
+          if-no-files-found: ignore
+          retention-days: 14
+
+  draft-release:
+    # Only for main (a push there, a manual run, or the release gate): puts the
+    # four installers on a draft release that only the repo owner sees. The
+    # owner publishes it by hand.
+    name: Draft release
+    needs: test-and-build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: H-Twins-*
+          path: ${{ runner.temp }}/artifacts
+      - name: Put the installers on a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ART: ${{ runner.temp }}/artifacts
+        run: |
+          version=$(node -p "require('./package.json').version")
+          mkdir -p out
+          find "$ART" -path '*/H-Twins-tests-*' -prune -o -type f \
+            \( -name '*.exe' -o -name '*.dmg' -o -name '*.AppImage' \) -print \
+            | while read -r f; do cp "$f" out/; done
+          ls -l out
+          for pat in '*win-x64.exe' '*mac-arm64.dmg' '*mac-x64.dmg' '*.AppImage'; do
+            ls out/$pat >/dev/null 2>&1 || { echo "Missing installer: $pat"; exit 1; }
+          done
+          title="H! Twins $version"
+          # A published release is the owner's: never touch it. Bump the version for a new one.
+          if gh api "repos/${GITHUB_REPOSITORY}/releases/tags/twins-v$version" --jq '.draft' 2>/dev/null | grep -qx false; then
+            echo "twins-v$version is already published; bump the version in package.json for a new release."
+            exit 0
+          fi
+          gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --jq ".[] | select(.draft and .name == \"$title\") | .id" \
+            | xargs -r -I{} gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/{}"
+          cat > notes.md <<'NOTES'
+          يلگى الصور المكررة والمتشابهة على حاسبتك، وتختار انت شنو يروح لسلة المحذوفات. مجاني، بدون إعلانات، ويشتغل بدون إنترنت.
+
+          - **ويندوز:** ملف `win-x64.exe`. إذا طلع تحذير SmartScreen اضغط More info ثم Run anyway.
+          - **ماك:** `mac-arm64.dmg` لأجهزة M1 وما بعدها، و`mac-x64.dmg` للأجهزة القديمة. أول مرة: System Settings ثم Privacy & Security ثم Open Anyway.
+          - **لينكس:** ملف `.AppImage`، سوّيله `chmod +x` وشغله.
+
+          Finds duplicate and look-alike photos on your computer; you choose what goes to the Trash. Free, no ads, works offline. The app isn't signed with a paid certificate, so Windows and macOS ask you to confirm the first time you open it.
+          NOTES
+          sed -i 's/^          //' notes.md
+          gh release create "twins-v$version" out/* --draft --target "$GITHUB_SHA" \
+            --title "$title" --notes-file notes.md

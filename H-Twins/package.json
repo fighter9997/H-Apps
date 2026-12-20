@@ -1,0 +1,96 @@
+{
+  "name": "h-twins",
+  "productName": "H! Twins",
+  "version": "1.0.0",
+  "description": "Find duplicate and look-alike photos on your computer and clean them up safely. Free, offline, no ads.",
+  "main": "src/main/main.js",
+  "author": "H!",
+  "license": "GPL-3.0-or-later",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test \"test/unit/*.test.js\"",
+    "test:integration": "node --test --test-concurrency=1 \"test/integration/*.test.js\"",
+    "test:e2e": "playwright test --config test/e2e/playwright.config.js",
+    "dist:linux": "electron-builder --linux --publish never -c.productName=\"H Twins\"",
+    "dist:win": "electron-builder --win --publish never",
+    "dist:mac": "electron-builder --mac --publish never"
+  },
+  "dependencies": {
+    "sharp": "0.35.6"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "homepage": "https://github.com/fighter9997/H-Apps/tree/main/H-Twins",
+  "build": {
+    "appId": "app.h-apps.twins",
+    "productName": "H! Twins",
+    "artifactName": "H-Twins-${version}-${os}-${arch}.${ext}",
+    "directories": {
+      "output": "dist",
+      "buildResources": "resources"
+    },
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "resources/icon.png",
+      "package.json",
+      "!**/*.map"
+    ],
+    "asarUnpack": [
+      "node_modules/sharp/**",
+      "node_modules/@img/**"
+    ],
+    "mac": {
+      "target": [
+        {
+          "target": "dmg"
+        },
+        {
+          "target": "zip"
+        }
+      ],
+      "category": "public.app-category.photography",
+      "icon": "resources/icon.png",
+      "identity": "-",
+      "hardenedRuntime": false
+    },
+    "dmg": {
+      "title": "H! Twins"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "resources/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "H! Twins"
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "category": "Graphics",
+      "icon": "resources/icon.png"
+    },
+    "publish": null
+  },
+  "desktopName": "h-twins.desktop"
+}

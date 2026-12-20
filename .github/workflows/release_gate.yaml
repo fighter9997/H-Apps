@@ -8,6 +8,7 @@ name: H! release gate
 #   (plainsy_device_tests.yaml).
 # For H-Reframe it runs reframe.yaml: unit, real-video and app tests on
 # Linux, Windows and macOS (Apple silicon and Intel), then the installers.
+# For H-Twins it runs twins.yaml the same way, with real photos.
 # The verdict job passes only when every part passed. Nothing is published:
 # built files go to draft releases that only the repo owner sees.
 
@@ -17,7 +18,7 @@ on:
       app:
         description: "App to check"
         type: choice
-        options: [H-Plainsy, H-Reframe]
+        options: [H-Plainsy, H-Reframe, H-Twins]
         default: H-Plainsy
 
 permissions:
@@ -42,9 +43,13 @@ jobs:
     if: inputs.app == 'H-Reframe'
     uses: ./.github/workflows/reframe.yaml
 
+  twins:
+    if: inputs.app == 'H-Twins'
+    uses: ./.github/workflows/twins.yaml
+
   verdict:
     if: always()
-    needs: [plainsy-build-and-web, plainsy-devices, reframe]
+    needs: [plainsy-build-and-web, plainsy-devices, reframe, twins]
     runs-on: ubuntu-24.04
     steps:
       - name: Decide
@@ -52,10 +57,14 @@ jobs:
           BUILD: ${{ needs.plainsy-build-and-web.result }}
           DEVICES: ${{ needs.plainsy-devices.result }}
           REFRAME: ${{ needs.reframe.result }}
+          TWINS: ${{ needs.twins.result }}
           APP: ${{ inputs.app }}
         run: |
           echo "## Release gate: $APP" >> "$GITHUB_STEP_SUMMARY"
-          if [ "$APP" = H-Reframe ]; then
+          if [ "$APP" = H-Twins ]; then
+            echo "- Tests and installers on Linux, Windows, macOS Apple silicon and Intel: $TWINS" >> "$GITHUB_STEP_SUMMARY"
+            ok=$([ "$TWINS" = success ] && echo yes || echo no)
+          elif [ "$APP" = H-Reframe ]; then
             echo "- Tests and installers on Linux, Windows, macOS Apple silicon and Intel: $REFRAME" >> "$GITHUB_STEP_SUMMARY"
             ok=$([ "$REFRAME" = success ] && echo yes || echo no)
           else
