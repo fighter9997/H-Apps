@@ -28,7 +28,7 @@ One video in, a ready version for every platform out: YouTube, Shorts, TikTok, R
 
 ## التنزيل
 
-النسخ الجاهزة تنضاف هنا أول ما ينفتح المستودع للعامة.
+نزّل الملف المناسب لجهازك من [صفحة الإصدارات](https://github.com/fighter9997/H-Apps/releases) (ابحث عن H! Reframe).
 
 **ويندوز:** نزّل `H-Reframe-1.0.0-win-x64.exe` وشغله. ويندوز ممكن يطلعلك تحذير SmartScreen لأن التطبيق جديد وما موقّع بشهادة مدفوعة: اضغط "More info" بعدين "Run anyway".
 

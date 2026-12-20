@@ -120,3 +120,49 @@ jobs:
           path: H-Reframe/e2e-results
           if-no-files-found: ignore
           retention-days: 14
+
+  draft-release:
+    # Only for main (a push there, a manual run, or the release gate): puts the
+    # four installers on a draft release that only the repo owner sees. The
+    # owner publishes it by hand.
+    name: Draft release
+    needs: test-and-build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: H-Reframe-*
+          path: ${{ runner.temp }}/artifacts
+      - name: Put the installers on a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ART: ${{ runner.temp }}/artifacts
+        run: |
+          version=$(node -p "require('./package.json').version")
+          mkdir -p out
+          find "$ART" -path '*/H-Reframe-tests-*' -prune -o -type f \
+            \( -name '*.exe' -o -name '*.dmg' -o -name '*.AppImage' \) -print \
+            | while read -r f; do cp "$f" out/; done
+          ls -l out
+          for pat in '*win-x64.exe' '*mac-arm64.dmg' '*mac-x64.dmg' '*.AppImage'; do
+            ls out/$pat >/dev/null 2>&1 || { echo "Missing installer: $pat"; exit 1; }
+          done
+          title="H! Reframe $version"
+          gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --jq ".[] | select(.draft and .name == \"$title\") | .id" \
+            | xargs -r -I{} gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/{}"
+          cat > notes.md <<'NOTES'
+          نسخة لكل منصة من فيديو واحد: يوتيوب، شورتس، تيك توك، ريلز، ستوري، منشور 4:5 ومربع. مجاني، بدون إعلانات، ويشتغل بدون إنترنت.
+
+          - **ويندوز:** ملف `win-x64.exe`. إذا طلع تحذير SmartScreen اضغط More info ثم Run anyway.
+          - **ماك:** `mac-arm64.dmg` لأجهزة M1 وما بعدها، و`mac-x64.dmg` للأجهزة القديمة. أول مرة: System Settings ثم Privacy & Security ثم Open Anyway.
+          - **لينكس:** ملف `.AppImage`، سوّيله `chmod +x` وشغله.
+
+          One video in, a version for every platform out. Free, no ads, works offline. The app isn't signed with a paid certificate, so Windows and macOS ask you to confirm the first time you open it.
+          NOTES
+          sed -i 's/^          //' notes.md
+          gh release create "reframe-v$version" out/* --draft --target "$GITHUB_SHA" \
+            --title "$title" --notes-file notes.md
