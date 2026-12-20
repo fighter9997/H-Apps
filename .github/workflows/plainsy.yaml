@@ -8,9 +8,9 @@ name: H! Plainsy
 on:
   push:
     branches: [main]
-    paths: ["apps/plainsy/**", ".github/workflows/plainsy.yaml"]
+    paths: ["H-Plainsy/**", ".github/workflows/plainsy.yaml"]
   pull_request:
-    paths: ["apps/plainsy/**", ".github/workflows/plainsy.yaml"]
+    paths: ["H-Plainsy/**", ".github/workflows/plainsy.yaml"]
   workflow_dispatch:
     inputs:
       deploy_web:
@@ -27,7 +27,7 @@ concurrency:
 
 defaults:
   run:
-    working-directory: apps/plainsy
+    working-directory: H-Plainsy
 
 jobs:
   test:
@@ -112,7 +112,7 @@ jobs:
         id: e2e
         continue-on-error: true
         timeout-minutes: 15
-        working-directory: apps/plainsy/tool/e2e
+        working-directory: H-Plainsy/tool/e2e
         run: |
           npm install --no-audit --no-fund
           npx playwright install --with-deps chromium webkit

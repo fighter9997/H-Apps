@@ -10,11 +10,11 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["apps/plainsy/**", ".github/workflows/plainsy_device_tests.yaml"]
+    paths: ["H-Plainsy/**", ".github/workflows/plainsy_device_tests.yaml"]
 
 defaults:
   run:
-    working-directory: apps/plainsy
+    working-directory: H-Plainsy
 
 concurrency:
   group: device-tests-${{ github.ref }}
@@ -75,7 +75,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
-          working-directory: apps/plainsy
+          working-directory: H-Plainsy
           script: bash tool/device/android_run.sh
       - name: Keep the screenshots and reports
         if: always()
