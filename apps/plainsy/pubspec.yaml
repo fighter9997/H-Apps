@@ -18,7 +18,7 @@ dependencies:
   flutter_bloc: ^9.1.2
   flutter_localizations:
     sdk: flutter
-  gal: ^3.0.1
+  gal: ^3.0.2
   image_picker: ^1.2.4
   intl: ^0.20.2
   material_ui: ^1.12.0
