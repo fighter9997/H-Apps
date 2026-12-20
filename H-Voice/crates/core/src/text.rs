@@ -218,8 +218,70 @@ fn replace_phrase(hay: &str, phrase: &str, with: &str) -> String {
 }
 
 /// Everything we do to a transcript before typing it.
+/// Whisper sometimes gets stuck and repeats a phrase until it runs out of
+/// room ("send the file. send the file. send the file..."). Keep one copy:
+/// a phrase of 3+ words said twice in a row, or 1-2 words said 4+ times in a
+/// row, plus any cut-off copy at the very end.
+pub fn collapse_repeats(text: &str) -> String {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let keys: Vec<String> = words
+        .iter()
+        .map(|w| {
+            w.chars()
+                .filter(|c| c.is_alphanumeric())
+                .flat_map(|c| c.to_lowercase())
+                .collect()
+        })
+        .collect();
+    let len = words.len();
+    let mut out: Vec<&str> = Vec::with_capacity(len);
+    let mut i = 0;
+    while i < len {
+        let mut jumped = false;
+        for n in (1..=12usize).rev() {
+            if i + 2 * n > len || keys[i..i + n].iter().any(|k| k.is_empty()) {
+                continue;
+            }
+            let mut reps = 1;
+            while i + (reps + 1) * n <= len
+                && keys[i + reps * n..i + (reps + 1) * n] == keys[i..i + n]
+            {
+                reps += 1;
+            }
+            let needed = if n >= 3 { 2 } else { 4 };
+            if reps < needed {
+                continue;
+            }
+            out.extend_from_slice(&words[i..i + n]);
+            let mut j = i + reps * n;
+            // A last copy cut off part way: drop it too.
+            let mut k = 0;
+            while j + k < len && k < n {
+                let last = j + k == len - 1;
+                let same = keys[j + k] == keys[i + k];
+                let cut = last && !keys[j + k].is_empty() && keys[i + k].starts_with(&keys[j + k]);
+                if !(same || cut) {
+                    break;
+                }
+                k += 1;
+            }
+            if j + k == len {
+                j = len;
+            }
+            i = j;
+            jumped = true;
+            break;
+        }
+        if !jumped {
+            out.push(words[i]);
+            i += 1;
+        }
+    }
+    out.join(" ")
+}
+
 pub fn finalize(raw: &str, spoken_cmds: bool) -> String {
-    let c = clean(raw);
+    let c = clean(&collapse_repeats(raw));
     if c.is_empty() {
         return c;
     }
@@ -234,6 +296,30 @@ pub fn finalize(raw: &str, spoken_cmds: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeated_phrases_are_kept_once() {
+        let looped = "دزل الملف وعلى التلبرامي. دزل الملف وعلى التلبرامي. دزل الملف وعلى التلبرامي. دزل الملف وعلى التلبرام";
+        assert_eq!(collapse_repeats(looped), "دزل الملف وعلى التلبرامي.");
+        assert_eq!(
+            collapse_repeats("send the file now, send the file now, send the file now"),
+            "send the file now,"
+        );
+        assert_eq!(collapse_repeats("ok ok ok ok ok"), "ok");
+        // Normal speech is left alone.
+        for t in [
+            "very very good",
+            "I said no, no.",
+            "هسه راح أروح للسوق وأرجع",
+            "one two three four",
+            "",
+        ] {
+            assert_eq!(
+                collapse_repeats(t),
+                t.split_whitespace().collect::<Vec<_>>().join(" ")
+            );
+        }
+    }
 
     #[test]
     fn strips_markers() {

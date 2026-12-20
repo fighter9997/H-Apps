@@ -84,6 +84,12 @@ pub fn short_audio_ctx(samples16k: usize) -> i32 {
     ctx.clamp(128, 1500)
 }
 
+/// Token limit for one 30-second window of a clip this long.
+pub fn max_tokens(samples16k: usize) -> i32 {
+    let secs = (samples16k as f32 / audio::WHISPER_RATE as f32).min(30.0);
+    ((secs * 12.0) as i32 + 24).clamp(32, 400)
+}
+
 static LOG_HOOK: std::sync::Once = std::sync::Once::new();
 
 impl Engine {
@@ -226,6 +232,9 @@ impl Engine {
         if o.short_window && !self.large {
             params.set_audio_ctx(short_audio_ctx(samples.len()));
         }
+        // Room for fast speech (Arabic takes more tokens per word), but not
+        // for a runaway loop.
+        params.set_max_tokens(max_tokens(samples.len()));
         let prompt_text = prompt::build(lang, o.iraqi_hint, &o.vocabulary);
         if let Some(p) = &prompt_text {
             params.set_initial_prompt(p);
@@ -370,5 +379,14 @@ mod tests {
         assert!(b > a && b >= 550);
         assert_eq!(short_audio_ctx(r * 40), 1500);
         assert_eq!(short_audio_ctx(0), 128);
+    }
+
+    #[test]
+    fn token_limit_grows_with_audio() {
+        let r = crate::audio::WHISPER_RATE as usize;
+        assert_eq!(super::max_tokens(r * 3), 60);
+        assert_eq!(super::max_tokens(r * 30), 384);
+        assert_eq!(super::max_tokens(r * 90), 384);
+        assert_eq!(super::max_tokens(0), 32);
     }
 }
