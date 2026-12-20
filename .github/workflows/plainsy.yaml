@@ -103,7 +103,7 @@ jobs:
     needs: test
     # Pinned: on the newer image, installing the browser libraries stalled.
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     permissions:
       contents: write
     env:
@@ -123,15 +123,21 @@ jobs:
         with:
           node-version: "22"
       # Real browsers at iPhone size: WebKit, the engine Safari uses, and Chromium, light and dark.
+      - name: Install the browsers
+        # The Ubuntu package mirror is sometimes very slow, so this has its
+        # own time limit, apart from the tests, and is tried twice.
+        timeout-minutes: 30
+        working-directory: H-Plainsy/tool/e2e
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium webkit \
+            || { sleep 30; npx playwright install --with-deps chromium webkit; }
       - name: Test the web app in real browsers
         id: e2e
         continue-on-error: true
         timeout-minutes: 15
         working-directory: H-Plainsy/tool/e2e
-        run: |
-          npm install --no-audit --no-fund
-          npx playwright install --with-deps chromium webkit
-          node run.mjs ../../build/site ../../test/fixtures ../../build/e2e
+        run: node run.mjs ../../build/site ../../test/fixtures ../../build/e2e
       - name: Put the web app and browser screenshots on a draft release
         if: always() && github.event_name != 'pull_request'
         env:

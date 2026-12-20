@@ -131,7 +131,8 @@ def media_rows(where=''):
 
 def share_image(name, mime='image/jpeg', action='SEND'):
     """Shares one photo to Plainsy from the test sender app."""
-    return sh(f'am start -W -n com.happs.sender/.Share --es name {name} '
+    # -S stops the sender first, so each share is a fresh start of it.
+    return sh(f'am start -S -W -n com.happs.sender/.Share --es name {name} '
               f'--es mime {mime} --es action {action}')
 
 
@@ -180,7 +181,7 @@ def main():
         if row is not None:
             tap(row)
         step('details show the location card',
-             find('مكان التقاط الصورة', 15, scroll=True))
+             find('مكان التقاط الصورة', 15))
         shot('details-location')
         maps = find('فتح في الخرائط', 10, scroll=True)
         if step('maps button is there', maps):
