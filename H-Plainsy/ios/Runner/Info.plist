@@ -3,9 +3,9 @@
 <plist version="1.0">
 <dict>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>يحتاج Plainsy إلى صورك ليقرأ البيانات المخفية فيها ويحذفها. كل شيء يتم على جهازك.</string>
+	<string>يحتاج H! Plainsy إلى صورك ليقرأ البيانات المخفية فيها ويحذفها. كل شيء يتم على جهازك.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>يحفظ Plainsy النسخة النظيفة من صورك في معرض الصور.</string>
+	<string>يحفظ H! Plainsy النسخة النظيفة من صورك في معرض الصور.</string>
 	<key>CFBundleLocalizations</key>
 	<array>
 		<string>ar</string>

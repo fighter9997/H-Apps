@@ -11,6 +11,7 @@ on:
     paths: ["H-Plainsy/**", ".github/workflows/plainsy.yaml"]
   pull_request:
     paths: ["H-Plainsy/**", ".github/workflows/plainsy.yaml"]
+  workflow_call:
   workflow_dispatch:
     inputs:
       deploy_web:

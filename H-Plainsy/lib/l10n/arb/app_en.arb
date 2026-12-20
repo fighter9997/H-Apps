@@ -82,7 +82,7 @@
       }
     }
   },
-  "saveFailed": "Could not save. Allow Plainsy to add photos in your phone settings.",
+  "saveFailed": "Could not save. Allow H! Plainsy to add photos in your phone settings.",
   "cleanMore": "Clean more photos",
   "detailsTitle": "Hidden data",
   "foundTags": "{count, plural, =0{No hidden data} =1{Found 1 tag} other{Found {count} tags}}",
@@ -179,7 +179,7 @@
       }
     }
   },
-  "privacyNote": "Plainsy works entirely on your device. It collects no data, uploads nothing and needs no internet.",
+  "privacyNote": "H! Plainsy works entirely on your device. It collects no data, uploads nothing and needs no internet.",
   "genericError": "Something went wrong. Please try again.",
   "back": "Back",
   "removesAll": "{count, plural, =1{Removes the only tag} other{Removes all {count} tags}}",
@@ -245,7 +245,7 @@
   "photosSettings": "Photos",
   "autoSaveTitle": "Save automatically",
   "autoSaveBody": "Cleaned photos go to Photos right after cleaning.",
-  "autoSaveFailed": "Cleaned, but could not save. Allow Plainsy to add photos in your phone settings.",
+  "autoSaveFailed": "Cleaned, but could not save. Allow H! Plainsy to add photos in your phone settings.",
   "openInMaps": "Open in Maps",
   "copyCoordinates": "Copy",
   "coordinatesCopied": "Coordinates copied"

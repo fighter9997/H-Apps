@@ -1,1 +1,4 @@
 .DS_Store
+build/
+H-Plainsy/tool/e2e/package-lock.json
+H-Plainsy/tool/e2e/node_modules/
