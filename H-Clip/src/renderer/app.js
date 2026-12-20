@@ -70,7 +70,7 @@
     $('#settingsBtn').innerHTML = ICON.gear;
     $('#settingsBtn').setAttribute('aria-label', T.settings);
     $('#settingsBtn').title = T.settings;
-    $('#homeBtn').setAttribute('aria-label', T.home);
+    $('#homeSr').textContent = `, ${T.home}`;
   }
   function applyTheme(theme) {
     const dark = theme === 'dark' || (theme !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
@@ -105,11 +105,11 @@
               <li>${ICON.check}${esc(T.trustPrivate)}</li><li>${ICON.check}${esc(T.trustNoMark)}</li>
             </ul>
           </div>
-          <div class="drop" id="drop" tabindex="0" role="button" aria-label="${esc(T.choose)}">
-            <span class="drop-icon">${ICON.upload}</span>
+          <div class="drop" id="drop">
+            <span class="drop-icon" aria-hidden="true">${ICON.upload}</span>
             <h2>${esc(T.dropTitle)}</h2>
-            <p>${esc(T.dropSub)}</p>
-            <span class="btn primary lg" aria-hidden="true">${esc(T.choose)}</span>
+            <p id="dropS">${esc(T.dropSub)}</p>
+            <button type="button" class="btn primary lg" id="chooseBtn" aria-describedby="dropS">${esc(T.choose)}</button>
           </div>
         </div>
         <div class="section-head"><h2>${esc(T.recent)}</h2></div>
@@ -120,13 +120,8 @@
       const p = await api.pickVideo();
       if (p) openVideo(p);
     };
+    // The whole card takes a click; the button inside is the keyboard way in.
     drop.addEventListener('click', pick);
-    drop.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        pick();
-      }
-    });
     drop.addEventListener('dragover', (e) => {
       e.preventDefault();
       drop.classList.add('over');

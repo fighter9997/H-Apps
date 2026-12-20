@@ -76,10 +76,12 @@ jobs:
         run: |
           curl -sSfL --retry 8 --retry-all-errors --retry-delay 20 -o "$RUNNER_TEMP/tiny.bin" "$HF/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin"
           curl -sSfL --retry 5 -o "$RUNNER_TEMP/jfk.wav" "https://raw.githubusercontent.com/ggml-org/whisper.cpp/$WHISPER_TAG/samples/jfk.wav"
-          w=$(ls engines/${{ matrix.key }}/whisper/whisper-cli*)
+          # The program itself, not the libraries beside it (llama-server.exe sits next to llama-server-impl.dll).
+          ext=; [ "$RUNNER_OS" = Windows ] && ext=.exe
+          w=engines/${{ matrix.key }}/whisper/whisper-cli$ext
           time "$w" -m "$RUNNER_TEMP/tiny.bin" -f "$RUNNER_TEMP/jfk.wav" -l en -np | tee out.txt
           grep -qi "ask not what your country" out.txt
-          l=$(ls engines/${{ matrix.key }}/llama/llama-server*)
+          l=engines/${{ matrix.key }}/llama/llama-server$ext
           "$l" --version
           du -sh engines/${{ matrix.key }}/*
           if [ "$RUNNER_OS" = macOS ]; then file "$w" "$l"; fi
@@ -168,8 +170,9 @@ jobs:
       - name: The built app carries working engines
         shell: bash
         run: |
-          w=$(find dist -path '*esources/engines/whisper/whisper-cli*' -type f | head -1)
-          l=$(find dist -path '*esources/engines/llama/llama-server*' -type f | head -1)
+          ext=; [ "$RUNNER_OS" = Windows ] && ext=.exe
+          w=$(find dist -path "*esources/engines/whisper/whisper-cli$ext" -type f | head -1)
+          l=$(find dist -path "*esources/engines/llama/llama-server$ext" -type f | head -1)
           test -n "$w" && test -n "$l"
           echo "$w"; echo "$l"
           "$w" -m "$RUNNER_TEMP/tiny.bin" -f "$RUNNER_TEMP/jfk.wav" -l en -np | grep -qi "ask not what your country"

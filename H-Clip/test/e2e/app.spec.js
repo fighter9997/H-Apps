@@ -8,6 +8,7 @@ const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { MODELS } = require('../../src/core/models');
 const { ffmpegPath, ffprobePath } = require('../../src/core/ffmpeg');
 
 const ROOT = path.join(__dirname, '..', '..');
@@ -29,7 +30,8 @@ function dims(file) {
 async function launch(work, extraEnv = {}) {
   const models = path.join(work, 'models-home');
   fs.mkdirSync(path.join(models, 'models'), { recursive: true });
-  for (const f of ['ggml-large-v3-turbo-q5_0.bin', 'ggml-small.bin']) fs.writeFileSync(path.join(models, 'models', f), 'stand-in');
+  // Stand-in model files of the pinned size (sparse, so they take no disk); the speech engine is faked.
+    for (const m of Object.values(MODELS)) { const f = path.join(models, 'models', m.file); fs.writeFileSync(f, ''); fs.truncateSync(f, m.size); }
   const args = EXE ? [] : [ROOT];
   if (process.getuid && process.getuid() === 0) args.unshift('--no-sandbox');
   const app = await electron.launch({
