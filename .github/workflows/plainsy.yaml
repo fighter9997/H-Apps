@@ -23,7 +23,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: plainsy-${{ github.ref }}
+  group: plainsy-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 defaults:

@@ -58,6 +58,13 @@ def nodes():
         except ET.ParseError:
             time.sleep(1)
             continue
+        # The app's text reaches the dump through Android's accessibility
+        # layer, which the dump itself switches on; Flutter needs a moment
+        # to answer. When Plainsy is on screen but shows no text, look again.
+        app = [n for n in found if n.get('package') == PKG]
+        if app and not any(label(n).strip() for n in app) and _ < 2:
+            time.sleep(1.5)
+            continue
         # A slow emulator can show "System UI isn't responding" over the
         # app. That is the emulator, not Plainsy: press Wait and look again.
         if any("isn't responding" in label(n) for n in found):
@@ -134,6 +141,7 @@ def main():
     out = adb('install', '-r', APK)
     if not step('install the release APK', 'Success' in out, out.strip()[-200:]):
         return
+    adb('logcat', '-G', '16M')
     adb('logcat', '-c')
     sh('settings put global hide_error_dialogs 1')
     sh(f'am start -W -n {ACT}')
@@ -187,6 +195,10 @@ def main():
         share_image(uri['ultra_hdr.jpg'])
         step('Share: ultra_hdr.jpg opens in Plainsy', find('ultra_hdr.jpg', 25, scroll=True))
     shot('shared-list')
+    # What Android and Plainsy said about the shares, for the report.
+    (OUT / 'share-log.txt').write_text(adb(
+        'logcat', '-d', '-s', 'Plainsy:V', 'ActivityManager:W',
+        'ActivityTaskManager:I', 'AndroidRuntime:E'))
 
     # Clean all, then save into the real gallery.
     clean = find('إزالة البيانات من', 15, scroll=True)

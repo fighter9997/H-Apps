@@ -18,7 +18,7 @@ defaults:
     working-directory: H-Plainsy
 
 concurrency:
-  group: device-tests-${{ github.ref }}
+  group: device-tests-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.util.Log
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -90,6 +91,7 @@ class MainActivity : FlutterActivity() {
             val shared = try {
                 collect(intent)
             } catch (e: Exception) {
+                Log.w(TAG, "Could not read what was shared", e)
                 null
             }
             runOnUiThread { done(shared) }
@@ -108,7 +110,15 @@ class MainActivity : FlutterActivity() {
             Intent.ACTION_VIEW -> intent.data?.let { uris.add(it) }
             else -> return null
         }
-        val files = uris.filter { isForeign(it) }.take(MAX_FILES).mapNotNull { copy(it) }
+        // One file that cannot be read does not stop the others.
+        val files = uris.filter { isForeign(it) }.take(MAX_FILES).mapNotNull { uri ->
+            try {
+                copy(uri)
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not read a shared file", e)
+                null
+            }
+        }
         if (files.isEmpty() && text.isNullOrBlank()) return null
         val out = mutableMapOf<String, Any>("files" to files)
         if (!text.isNullOrBlank()) out["text"] = text
@@ -191,6 +201,7 @@ class MainActivity : FlutterActivity() {
     }
 
     companion object {
+        private const val TAG = "Plainsy"
         private const val CHANNEL = "plainsy/incoming"
         private const val INCOMING = "incoming"
         private const val MAX_FILES = 100
