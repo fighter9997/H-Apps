@@ -12,18 +12,18 @@ dependencies:
   bloc: ^9.2.2
   equatable: ^3.0.0
   exif: ^3.3.0
-  file_picker: ^13.6.1
+  file_picker: ^13.6.3
   flutter:
     sdk: flutter
-  flutter_bloc: ^9.1.2
+  flutter_bloc: ^9.1.4
   flutter_localizations:
     sdk: flutter
-  gal: ^3.0.1
+  gal: ^3.0.2
   image_picker: ^1.2.4
   intl: ^0.20.2
-  material_ui: ^1.12.0
+  material_ui: ^1.14.0
   path: ^1.9.1
-  path_provider: ^2.1.6
+  path_provider: ^2.1.7
   share_plus: ^13.3.1
   shared_preferences: ^2.5.6
   unorm_dart: ^0.3.4
@@ -32,7 +32,7 @@ dependencies:
 dev_dependencies:
   bloc_lint: ^0.4.4
   bloc_test: ^10.0.1
-  bloc_tools: ^0.1.0-dev.26
+  bloc_tools: ^0.1.0-dev.28
   flutter_launcher_icons: ^0.14.4
   flutter_test:
     sdk: flutter
