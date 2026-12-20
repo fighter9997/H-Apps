@@ -12,7 +12,7 @@ jobs:
       allowed: "MIT,BSD-3-Clause,BSD-2-Clause,Apache-2.0"
 
   spell-check:
-    uses: VeryGoodOpenSource/very_good_workflows/.github/workflows/spell_check.yml@v1
+    uses: VeryGoodOpenSource/very_good_workflows/.github/workflows/spell_check.yml@v2
     with:
       includes: |
         H-Plainsy/**/*.md
