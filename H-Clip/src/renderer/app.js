@@ -37,6 +37,14 @@
 
   let T = I18N.ar;
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  // A card's excerpt skips the sentence its title already shows.
+  const excerpt = (c) => {
+    const t = String(c.text || '');
+    const title = String(c.title || '').replace(/…$/, '');
+    return title && t.startsWith(title) ? t.slice(title.length).replace(/^[\s.!?؟…،,]+/, '') || t : t;
+  };
+  // The brand name stays left-to-right inside Arabic sentences.
+  const brand = (s) => esc(s).replace(/H! Clip/g, '<bdi dir="ltr" lang="en">H! Clip</bdi>');
   const fmt = (sec) => {
     sec = Math.max(0, Math.round(Number(sec) || 0));
     const h = Math.floor(sec / 3600);
@@ -99,7 +107,7 @@
         <div class="hero">
           <div>
             <h1>${esc(T.heroA)} <em>${esc(T.heroB)}</em><br>${esc(T.heroC)}</h1>
-            <p class="lead">${esc(T.lead)}</p>
+            <p class="lead">${brand(T.lead)}</p>
             <ul class="trust">
               <li>${ICON.check}${esc(T.trustFree)}</li><li>${ICON.check}${esc(T.trustOffline)}</li>
               <li>${ICON.check}${esc(T.trustPrivate)}</li><li>${ICON.check}${esc(T.trustNoMark)}</li>
@@ -397,7 +405,7 @@
         const reasons = (c.reasons || []).slice(0, 3).map((r) => `<span class="tag">${esc(T.reasons[r] || r)}</span>`).join('');
         return `<li class="clip ${i === S.current ? 'active' : ''}" data-i="${i}" tabindex="0" aria-current="${i === S.current}">
           <div class="thumb"><img alt="" data-thumb="${i}"><span class="dur num">${fmt(c.end - c.start)}</span></div>
-          <div><h3 dir="auto">${esc(c.title)}</h3><p dir="auto">${esc(c.text)}</p>
+          <div><h3 dir="auto">${esc(c.title)}</h3><p dir="auto">${esc(excerpt(c))}</p>
             <span class="score"><span class="meter" aria-hidden="true"><i data-w="${c.score}"></i></span><span class="num">${esc(T.score)} ${c.score}</span></span>
             <div class="tags">${reasons}</div></div>
           <label class="pick"><input type="checkbox" data-pick="${c.id}" ${S.picked.has(c.id) ? 'checked' : ''} aria-label="${esc(c.title)}"></label>
@@ -517,7 +525,7 @@
         <div class="panel">
           <div class="card">
             <label class="txt" for="ttl">${esc(T.title)}</label>
-            <input type="text" id="ttl" dir="auto" value="${esc(c.title)}" maxlength="120">
+            <textarea id="ttl" dir="auto" rows="2" maxlength="120">${esc(c.title)}</textarea>
           </div>
           <div class="card trim">
             <span class="txt">${esc(T.trim)}</span>
@@ -925,7 +933,7 @@
       <div class="row-item"><span class="grow ellipsis num" id="outDir" dir="ltr">${esc(s.outDir || S.info.defaultOutDir)}</span><button class="btn" type="button" id="chOut">${esc(T.changeFolder)}</button></div>
       <p class="txt">${esc(T.models)}</p>
       <div class="rows">${modelRow('whisper-turbo', T.mWhisperTurbo)}${modelRow('whisper-base', T.mWhisperBase)}${modelRow('llm', T.mLlm)}</div>
-      <p class="muted small">${esc(T.about)} v${esc(S.info.version)}</p>
+      <p class="muted small">${brand(T.about)} <bdi dir="ltr">v${esc(S.info.version)}</bdi></p>
       <div class="actions"><button class="btn primary" type="button" id="setClose">${esc(T.close)}</button></div>
     </div></div>`;
     layer.querySelectorAll('input[name=theme]').forEach((r) =>

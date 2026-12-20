@@ -361,6 +361,7 @@ main.view { position: relative; overflow: auto; padding: var(--s5) var(--s5) 120
 .panel { display: flex; flex-direction: column; gap: var(--s4); min-width: 0; }
 .panel .card { padding: var(--s4); }
 .panel label.txt { display: block; font-weight: 600; font-size: 14px; margin-bottom: 6px; }
+.panel textarea { width: 100%; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line-strong); background: var(--surface-2); resize: none; line-height: 1.5; }
 .panel input[type=text] { width: 100%; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line-strong); background: var(--surface-2); }
 .trim { display: grid; gap: var(--s2); }
 .trim-track { position: relative; height: 44px; border-radius: 12px; background: var(--surface-2); overflow: hidden; }
