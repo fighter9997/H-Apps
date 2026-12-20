@@ -28,7 +28,7 @@ Removes hidden data from your photos and text. Free, no ads, works offline on yo
 
 **أندرويد:**
 
-1. افتح [آخر إصدار](https://github.com/fighter9997/H-Apps/releases/latest) من تلفونك.
+1. افتح [صفحة الإصدارات](https://github.com/fighter9997/H-Apps/releases) من تلفونك وادخل على إصدار H! Plainsy.
 2. نزّل الملف اللي ينتهي بـ `arm64-v8a.apk` (أغلب التلفونات). التلفونات القديمة تاخذ `armeabi-v7a.apk`.
 3. افتحه، وإذا سألك الأندرويد اسمح بالتثبيت من هذا المصدر.
 
