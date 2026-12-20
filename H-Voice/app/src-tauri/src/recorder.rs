@@ -120,6 +120,13 @@ fn open(
     let cfg = device.default_input_config().map_err(|e| e.to_string())?;
     let channels = cfg.channels();
     let rate = cfg.sample_rate().0;
+    eprintln!(
+        "h-voice: microphone {:?}, {} ch, {} Hz, {:?}",
+        device.name().unwrap_or_default(),
+        channels,
+        rate,
+        cfg.sample_format()
+    );
     let buf = Arc::new(Mutex::new(Vec::<f32>::with_capacity(rate as usize * 30)));
     let err = |e| eprintln!("microphone error: {e}");
     let stream_cfg: cpal::StreamConfig = cfg.clone().into();

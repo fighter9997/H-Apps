@@ -153,13 +153,10 @@ struct OverlayMsg {
 fn overlay(app: &AppHandle, state: &'static str, text: impl Into<String>) {
     let st = app.state::<AppState>();
     let show = st.settings.lock().unwrap().show_overlay;
-    let _ = app.emit(
-        "overlay",
-        OverlayMsg {
-            state,
-            text: text.into(),
-        },
-    );
+    let text = text.into();
+    // Status only (never the words spoken), so a problem can be traced.
+    eprintln!("h-voice: {state} {text}");
+    let _ = app.emit("overlay", OverlayMsg { state, text });
     let _ = app.emit("phase", format!("{:?}", *st.phase.lock().unwrap()));
     let Some(w) = app.get_webview_window("overlay") else {
         return;
@@ -195,7 +192,91 @@ fn hide_overlay_later(app: &AppHandle, ms: u64) {
 
 // ---------- dictation ----------
 
-const ESCAPE: &str = "Escape";
+/// Turns the Esc-to-cancel shortcuts on or off. Shortcut handlers run on the
+/// main thread, and registering a shortcut waits for the main thread, so doing
+/// it inside a handler freezes the app. One worker thread does it instead, in
+/// the order asked.
+fn escape_shortcut(app: &AppHandle, on: bool) {
+    static WORKER: std::sync::OnceLock<Mutex<std::sync::mpsc::Sender<bool>>> =
+        std::sync::OnceLock::new();
+    let tx = WORKER.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<bool>();
+        let app = app.clone();
+        std::thread::Builder::new()
+            .name("h-voice-esc".into())
+            .spawn(move || {
+                let mut registered = false;
+                let mut keys: Vec<String> = Vec::new();
+                while let Ok(mut want) = rx.recv() {
+                    // Only the latest request matters.
+                    while let Ok(next) = rx.try_recv() {
+                        want = next;
+                    }
+                    if want == registered {
+                        continue;
+                    }
+                    let gs = app.global_shortcut();
+                    if want {
+                        let main = app
+                            .state::<AppState>()
+                            .settings
+                            .lock()
+                            .unwrap()
+                            .shortcut
+                            .clone();
+                        keys = hvoice_core::settings::cancel_shortcuts(&main);
+                        // Ctrl+Shift+Esc belongs to Task Manager on Windows.
+                        keys.retain(|k| {
+                            let l = k.to_lowercase();
+                            !(cfg!(windows) && l.contains("ctrl") && l.contains("shift"))
+                        });
+                        for k in &keys {
+                            let r = gs.on_shortcut(k.as_str(), |app, _, e| {
+                                if e.state == ShortcutState::Pressed {
+                                    dispatch(app, Event::Cancel, None);
+                                }
+                            });
+                            if let Err(e) = r {
+                                eprintln!("h-voice: cancel shortcut {k}: {e}");
+                            }
+                        }
+                    } else {
+                        for k in keys.drain(..) {
+                            let _ = gs.unregister(k.as_str());
+                        }
+                    }
+                    registered = want;
+                }
+            })
+            .expect("esc thread");
+        Mutex::new(tx)
+    });
+    let _ = tx.lock().unwrap().send(on);
+}
+
+/// Hands an event from a shortcut, the tray or a second instance to one
+/// worker thread. Shortcut handlers run on threads that the main thread may be
+/// waiting on (Linux X11), and handling an event talks to the main thread, so
+/// doing it right there can freeze the app.
+pub fn dispatch(app: &AppHandle, ev: Event, mode_override: Option<Mode>) {
+    type Job = (Event, Option<Mode>);
+    static WORKER: std::sync::OnceLock<Mutex<std::sync::mpsc::Sender<Job>>> =
+        std::sync::OnceLock::new();
+    let tx = WORKER.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<Job>();
+        let app = app.clone();
+        std::thread::Builder::new()
+            .name("h-voice-events".into())
+            .spawn(move || {
+                while let Ok((ev, mode)) = rx.recv() {
+                    handle(&app, ev, mode);
+                }
+            })
+            .expect("events thread");
+        Mutex::new(tx)
+    });
+    let _ = tx.lock().unwrap().send((ev, mode_override));
+}
 
 pub fn handle(app: &AppHandle, ev: Event, mode_override: Option<Mode>) {
     let st = app.state::<AppState>();
@@ -210,8 +291,18 @@ pub fn handle(app: &AppHandle, ev: Event, mode_override: Option<Mode>) {
         Action::Nothing => {}
         Action::StartRecording => start_recording(app),
         Action::StopAndTranscribe => {
-            let _ = app.global_shortcut().unregister(ESCAPE);
+            escape_shortcut(app, false);
             let rec = st.recorder.stop();
+            match &rec {
+                Some(r) => eprintln!(
+                    "h-voice: recorded {:.1} s, {} ch, {} Hz, level {:.4}",
+                    r.samples.len() as f32 / (r.rate.max(1) as f32 * r.channels.max(1) as f32),
+                    r.channels,
+                    r.rate,
+                    hvoice_core::audio::rms(&r.samples)
+                ),
+                None => eprintln!("h-voice: recorded nothing"),
+            }
             overlay(app, "working", "");
             let app2 = app.clone();
             std::thread::spawn(move || {
@@ -220,7 +311,7 @@ pub fn handle(app: &AppHandle, ev: Event, mode_override: Option<Mode>) {
             });
         }
         Action::Discard => {
-            let _ = app.global_shortcut().unregister(ESCAPE);
+            escape_shortcut(app, false);
             let _ = st.recorder.stop();
             overlay(app, "cancelled", "");
             hide_overlay_later(app, 700);
@@ -255,11 +346,7 @@ fn start_recording(app: &AppHandle) {
         hide_overlay_later(app, 3000);
         return;
     }
-    let _ = app.global_shortcut().on_shortcut(ESCAPE, |app, _, e| {
-        if e.state == ShortcutState::Pressed {
-            handle(app, Event::Cancel, None);
-        }
-    });
+    escape_shortcut(app, true);
     overlay(app, "starting", "");
     // Level meter, "speak now" once audio flows, and the time limit.
     let app2 = app.clone();
@@ -388,7 +475,7 @@ fn register_shortcut(app: &AppHandle) -> Result<(), String> {
                         *pa = Some(Instant::now());
                     }
                     drop(pa);
-                    handle(app, Event::Pressed, None);
+                    dispatch(app, Event::Pressed, None);
                 }
                 ShortcutState::Released => {
                     let held = st
@@ -398,7 +485,7 @@ fn register_shortcut(app: &AppHandle) -> Result<(), String> {
                         .take()
                         .map(|t| t.elapsed().as_millis() as u64)
                         .unwrap_or(10_000);
-                    handle(app, Event::Released { held_ms: held }, None);
+                    dispatch(app, Event::Released { held_ms: held }, None);
                 }
             }
         })
@@ -599,7 +686,7 @@ async fn test_mic(app: AppHandle) -> Result<f32, String> {
 
 #[tauri::command]
 fn toggle_dictation(app: AppHandle) {
-    handle(&app, Event::Pressed, Some(Mode::Toggle));
+    dispatch(&app, Event::Pressed, Some(Mode::Toggle));
 }
 
 // ---------- app start ----------
@@ -608,7 +695,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             if args.iter().any(|a| a == "--toggle") {
-                handle(app, Event::Pressed, Some(Mode::Toggle));
+                dispatch(app, Event::Pressed, Some(Mode::Toggle));
             } else {
                 show_main(app);
             }
@@ -680,7 +767,7 @@ pub fn run() {
                 .show_menu_on_left_click(true)
                 .on_menu_event(|app, e| match e.id.as_ref() {
                     "open" => show_main(app),
-                    "dictate" => handle(app, Event::Pressed, Some(Mode::Toggle)),
+                    "dictate" => dispatch(app, Event::Pressed, Some(Mode::Toggle)),
                     "quit" => app.exit(0),
                     _ => {}
                 });

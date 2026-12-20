@@ -96,6 +96,20 @@ impl Default for Settings {
     }
 }
 
+/// The Esc shortcuts that cancel a recording: plain Esc, and Esc with the
+/// dictation shortcut's modifiers, because while the shortcut is still held
+/// the system sees "Ctrl+Shift+Esc", which a plain Esc shortcut does not catch.
+pub fn cancel_shortcuts(shortcut: &str) -> Vec<String> {
+    let mut out = vec!["Escape".to_string()];
+    if let Some((mods, _key)) = shortcut.trim().rsplit_once('+') {
+        let mods = mods.trim();
+        if !mods.is_empty() {
+            out.push(format!("{mods}+Escape"));
+        }
+    }
+    out
+}
+
 pub fn default_shortcut() -> &'static str {
     if cfg!(target_os = "macos") {
         "Alt+Space"
@@ -179,6 +193,16 @@ impl Settings {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn esc_also_works_while_the_shortcut_is_held() {
+        assert_eq!(
+            cancel_shortcuts("Ctrl+Shift+Space"),
+            vec!["Escape", "Ctrl+Shift+Escape"]
+        );
+        assert_eq!(cancel_shortcuts("Alt+Space"), vec!["Escape", "Alt+Escape"]);
+        assert_eq!(cancel_shortcuts("F9"), vec!["Escape"]);
+    }
+
     use super::*;
 
     #[test]
