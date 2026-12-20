@@ -1,0 +1,252 @@
+{
+  "@@locale": "en",
+  "appName": "H! Plainsy",
+  "appTagline": "Clean your photos and text on your device",
+  "navPhotos": "Photos",
+  "navText": "Text",
+  "settings": "Settings",
+  "photosTitle": "Photo cleaner",
+  "textTitle": "Text cleaner",
+  "photosHeroTitle": "Remove hidden data from your photos",
+  "photosHeroBody": "Location, device, date and more. Everything happens on your device.",
+  "pickFromGallery": "Choose from Photos",
+  "pickFromFiles": "Choose from Files",
+  "featureNoLimits": "Free, no limits",
+  "featureQuality": "Same quality",
+  "featureOffline": "Works offline",
+  "supportedFormats": "Supported: JPEG · PNG · WebP · HEIC",
+  "galleryNote": "Some phones hide the location when you choose from Photos. Choose from Files to see everything.",
+  "addPhotos": "Add photos",
+  "clearList": "Clear list",
+  "statPhotos": "Photos",
+  "statTags": "Data found",
+  "statPersonal": "Personal",
+  "statusAnalyzing": "Checking…",
+  "statusCleaning": "Cleaning…",
+  "statusNoData": "No hidden data",
+  "statusCleaned": "Cleaned",
+  "statusUnsupported": "Unsupported format",
+  "statusDamaged": "Could not read file",
+  "tagsCount": "{count, plural, =0{No data} =1{1 tag} other{{count} tags}}",
+  "@tagsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "personalCount": "{count} personal",
+  "@personalCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "cleanButton": "{count, plural, =1{Remove data from photo} other{Remove data from {count} photos}}",
+  "@cleanButton": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "cleanHint": "Quality stays the same. Only the colour profile and rotation are kept.",
+  "cleaningProgress": "Cleaning {done} of {total}",
+  "@cleaningProgress": {
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "cleanedTitle": "Your photos are clean",
+  "cleanedBody": "{count, plural, =0{There was nothing to remove.} =1{1 tag removed. The picture itself is unchanged.} other{{count} tags removed. The picture itself is unchanged.}}",
+  "@cleanedBody": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "saveToPhotos": "Save to Photos",
+  "share": "Share",
+  "savedToPhotos": "{count, plural, =1{Saved to Photos} other{{count} photos saved to Photos}}",
+  "@savedToPhotos": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "saveFailed": "Could not save. Allow Plainsy to add photos in your phone settings.",
+  "cleanMore": "Clean more photos",
+  "detailsTitle": "Hidden data",
+  "foundTags": "{count, plural, =0{No hidden data} =1{Found 1 tag} other{Found {count} tags}}",
+  "@foundTags": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "personalLabel": "Personal",
+  "keptLabel": "Kept",
+  "keptExplain": "The colour profile, rotation and HDR brightness data are kept so the photo looks right. They hold nothing personal.",
+  "showAll": "Show all ({count})",
+  "@showAll": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "showLess": "Show less",
+  "groupLocation": "Location",
+  "groupCamera": "Camera & lens",
+  "groupDateTime": "Date & time",
+  "groupEdit": "Edit history",
+  "groupOther": "Other data",
+  "locationCardTitle": "Where this photo was taken",
+  "locationCardBody": "Anyone who gets this photo can see this place.",
+  "cleanThisPhoto": "Remove data from this photo",
+  "removeFromList": "Remove from list",
+  "afterCleanCheck": "We checked the clean copy: nothing personal is left.",
+  "textInputLabel": "Text",
+  "textHint": "Paste or type text here…",
+  "paste": "Paste",
+  "clear": "Clear",
+  "copy": "Copy",
+  "copied": "Copied",
+  "cleanText": "Clean text",
+  "optionsTitle": "Cleaning options",
+  "resetOptions": "Reset",
+  "resultTitle": "Result",
+  "changesCount": "{count, plural, =0{No changes} =1{1 change} other{{count} changes}}",
+  "@changesCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "alreadyClean": "Your text was already clean.",
+  "charCount": "{count} characters",
+  "@charCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "emptyTextError": "Type or paste some text first.",
+  "optInvisible": "Remove invisible characters",
+  "optInvisibleSub": "Zero-width and hidden marks. Emoji and joiners between letters stay.",
+  "optSpaces": "Convert non-breaking spaces",
+  "optSpacesSub": "They become normal spaces.",
+  "optDashes": "Unify dashes",
+  "optDashesSub": "— and – become -",
+  "optQuotes": "Unify quote marks",
+  "optQuotesSub": "“ ” ‘ ’ become \" and '. Arabic « » stay.",
+  "optEllipsis": "Convert ellipsis",
+  "optEllipsisSub": "… becomes ...",
+  "optWhitespace": "Remove extra whitespace",
+  "optWhitespaceSub": "Repeated spaces and extra blank lines.",
+  "optAsterisks": "Remove asterisks (*)",
+  "optAsterisksSub": "From bold and italic. List items become •",
+  "optHeadings": "Remove Markdown headings",
+  "optHeadingsSub": "# marks at the start of a line.",
+  "optLookalikes": "Convert look-alike letters",
+  "optLookalikesSub": "Cyrillic or Greek letters hiding in English words.",
+  "optNormalize": "Unicode normalization",
+  "optNormalizeSub": "Fixes Arabic copied from PDFs and full-width letters.",
+  "optTatweel": "Remove tatweel (ـ)",
+  "optTatweelSub": "Optional: مـــرحبا becomes مرحبا",
+  "appearance": "Appearance",
+  "themeSystem": "System",
+  "themeLight": "Light",
+  "themeDark": "Dark",
+  "language": "Language",
+  "about": "About",
+  "version": "Version {version}",
+  "@version": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "privacyNote": "Plainsy works entirely on your device. It collects no data, uploads nothing and needs no internet.",
+  "genericError": "Something went wrong. Please try again.",
+  "back": "Back",
+  "removesAll": "{count, plural, =1{Removes the only tag} other{Removes all {count} tags}}",
+  "@removesAll": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "removesAllPhotos": "{count, plural, =1{Removes {tags} tags from 1 photo} other{Removes {tags} tags from {count} photos}}",
+  "@removesAllPhotos": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "tags": {
+        "type": "int"
+      }
+    }
+  },
+  "groupOrigin": "Content origin",
+  "groupDocumentIds": "Document IDs",
+  "groupThumbnail": "Embedded thumbnails",
+  "originExplain": "A Content Credentials (C2PA) record of where the image came from and which software made it. It is not information about you.",
+  "idsExplain": "Unique numbers that link copies of the file, so the photo can be traced.",
+  "thumbExplain": "A small hidden copy of the photo that may still show it before cropping or edits.",
+  "c2paSigner": "Signed by",
+  "c2paSoftware": "Made with",
+  "c2paSourceType": "Source type",
+  "c2paActions": "Recorded actions",
+  "c2paManifest": "Record size",
+  "srcTrainedAi": "Fully generated by AI",
+  "srcCompositeAi": "Includes AI-generated parts",
+  "srcAlgorithmic": "Made by software",
+  "srcCapture": "Captured by a camera",
+  "srcDigitalArt": "Digital art",
+  "srcComposite": "Composite image",
+  "srcScreen": "Screen capture",
+  "srcHumanEdits": "Edited by a person",
+  "actCreated": "Created",
+  "actOpened": "Opened",
+  "actEdited": "Edited",
+  "actConverted": "Converted",
+  "actResized": "Resized",
+  "actCropped": "Cropped",
+  "actFiltered": "Filtered",
+  "actColor": "Colour adjusted",
+  "actPlaced": "Content placed",
+  "actPublished": "Published",
+  "noHiddenTitle": "This photo is clean",
+  "noHiddenBody": "We found no hidden data to remove.",
+  "dropHint": "Pick one or more photos and see everything they hide before you remove it.",
+  "makerNoteFields": "{count, plural, =1{1 private field} other{{count} private fields}}",
+  "@makerNoteFields": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "makerNoteExplain": "Private notes written by the maker (such as Apple or Samsung) in an undocumented format. They can hold camera settings and device identifiers, and cleaning removes all of them.",
+  "photosSettings": "Photos",
+  "autoSaveTitle": "Save automatically",
+  "autoSaveBody": "Cleaned photos go to Photos right after cleaning.",
+  "autoSaveFailed": "Cleaned, but could not save. Allow Plainsy to add photos in your phone settings.",
+  "openInMaps": "Open in Maps",
+  "copyCoordinates": "Copy",
+  "coordinatesCopied": "Coordinates copied"
+}

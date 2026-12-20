@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl" data-theme="system">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="H! Plainsy: free offline photo metadata and text formatting cleaner.">
+  <meta name="theme-color" content="#EDEFFA" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0A0B12" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="H! Plainsy">
+  <meta name="format-detection" content="telephone=no">
+  <title>H! Plainsy</title>
+  <link rel="icon" type="image/png" href="favicon.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="manifest" href="manifest.json">
+  <link rel="preload" href="fonts/plex-regular.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="preload" href="fonts/plex-semibold.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="stylesheet" href="app.css">
+  <script>
+    // Apply the saved theme and language before the first paint.
+    (function () {
+      try {
+        var t = localStorage.getItem('plainsy.theme') || 'system';
+        var l = localStorage.getItem('plainsy.lang') || 'ar';
+        document.documentElement.dataset.theme = t;
+        document.documentElement.lang = l;
+        document.documentElement.dir = l === 'ar' ? 'rtl' : 'ltr';
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <symbol id="i-spark" viewBox="0 0 24 24"><path d="M11 2.5c.4 3.9 2.6 6.1 6.5 6.5-3.9.4-6.1 2.6-6.5 6.5-.4-3.9-2.6-6.1-6.5-6.5 3.9-.4 6.1-2.6 6.5-6.5Z" fill="currentColor"/><path d="M18.5 13.5c.2 2 1.3 3.1 3.3 3.3-2 .2-3.1 1.3-3.3 3.3-.2-2-1.3-3.1-3.3-3.3 2-.2 3.1-1.3 3.3-3.3Z" fill="currentColor"/></symbol>
+      <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+      <symbol id="i-photo" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="3.5" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="9" cy="10" r="1.8" fill="currentColor"/><path d="m4 17 4.5-4.2 3.2 3 3.3-3.6L20 17.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+      <symbol id="i-text" viewBox="0 0 24 24"><path d="M5 6.5h14M5 11.5h14M5 16.5h9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M10 7V5h4v2M7 7l.8 11.2c.1 1 .9 1.8 2 1.8h4.4c1 0 1.9-.8 2-1.8L17 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-back" viewBox="0 0 24 24"><path d="m9.5 5.5 6.5 6.5-6.5 6.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11Z" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="10" r="2.3" fill="currentColor"/></symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 5 5.8v5.6c0 4.4 3 8 7 9.6 4-1.6 7-5.2 7-9.6V5.8L12 3Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="m8.8 12 2.2 2.2 4.3-4.4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-infinity" viewBox="0 0 24 24"><path d="M12 12c-2-2.6-3.6-4-5.5-4a4 4 0 0 0 0 8c1.9 0 3.5-1.4 5.5-4Zm0 0c2 2.6 3.6 4 5.5 4a4 4 0 0 0 0-8c-1.9 0-3.5 1.4-5.5 4Z" fill="none" stroke="currentColor" stroke-width="1.9"/></symbol>
+      <symbol id="i-hd" viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="13" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M7.5 9.5v5M10.5 9.5v5M7.5 12h3M13.5 9.5v5h1.3a2.5 2.5 0 0 0 0-5h-1.3Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-offline" viewBox="0 0 24 24"><path d="M3 4l18 16M8.5 16.2a5 5 0 0 1 7 0M5.4 12.9a9.5 9.5 0 0 1 4.1-2.3M18.6 12.9a9.5 9.5 0 0 0-2.7-1.9M2.3 9.5a14 14 0 0 1 3.9-2.6M21.7 9.5A14 14 0 0 0 11 5.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="19.2" r="1.2" fill="currentColor"/></symbol>
+      <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 11v5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><circle cx="12" cy="8" r="1.1" fill="currentColor"/></symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M16 5.5A2.5 2.5 0 0 0 13.5 4H6.5A2.5 2.5 0 0 0 4 6.5v7A2.5 2.5 0 0 0 5.5 16" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
+      <symbol id="i-paste" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M9 4h6v3H9z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24"><path d="m6.5 6.5 11 11M17.5 6.5l-11 11" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+      <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15V3.5M8 7.5l4-4 4 4M6.5 11H6a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2h-.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 3.5V15M8 11l4 4 4-4M5 19.5h14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="m5.5 12.5 4.2 4.2L18.5 8" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-wand" viewBox="0 0 24 24"><path d="m4 20 11-11M13.5 7.5l3 3" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><path d="M17.5 3v3M16 4.5h3M20 9v2M19 10h2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    </defs>
+  </svg>
+
+  <div class="backdrop" aria-hidden="true"><i></i><i></i><i></i></div>
+
+  <header class="topbar glass bar">
+    <span class="mark" aria-hidden="true"><svg><use href="#i-spark"/></svg></span>
+    <h1 id="title" data-t="photosTitle"></h1>
+    <button class="icon-btn glass-chip press" id="open-settings" type="button" data-label="settings"><svg><use href="#i-sliders"/></svg></button>
+  </header>
+
+  <main>
+    <!-- Photos -->
+    <section class="tab" id="tab-photos" data-tab="photos">
+      <div id="photos-empty" class="view">
+        <div class="card hero enter">
+          <div class="hero-mark" aria-hidden="true"><svg><use href="#i-shield"/></svg></div>
+          <h2 data-t="photosHeroTitle"></h2>
+          <p class="muted" data-t="photosHeroBody"></p>
+          <div class="picker btn primary large press" id="pick-main">
+            <svg aria-hidden="true"><use href="#i-photo"/></svg>
+            <span data-t="pickPhotos"></span>
+            <input type="file" accept="image/*,.heic,.heif,.avif,.webp" multiple data-label="pickPhotos">
+          </div>
+          <p class="hint" data-t="dropHint"></p>
+        </div>
+        <div class="features enter" style="--d:1">
+          <div class="feature card"><span class="chip-icon"><svg><use href="#i-infinity"/></svg></span><b data-t="featureNoLimits"></b></div>
+          <div class="feature card"><span class="chip-icon"><svg><use href="#i-hd"/></svg></span><b data-t="featureQuality"></b></div>
+          <div class="feature card"><span class="chip-icon"><svg><use href="#i-offline"/></svg></span><b data-t="featureOffline"></b></div>
+        </div>
+        <ul class="notes enter" style="--d:2">
+          <li><svg><use href="#i-info"/></svg><span data-t="galleryNote"></span></li>
+          <li><svg><use href="#i-photo"/></svg><span data-t="supportedFormats"></span></li>
+        </ul>
+      </div>
+
+      <div id="photos-list" class="view" hidden>
+        <div id="summary"></div>
+        <div class="list-head">
+          <h3 data-t="statPhotos"></h3>
+          <div class="picker btn text press" id="pick-more">
+            <svg aria-hidden="true"><use href="#i-plus"/></svg>
+            <span data-t="addPhotos"></span>
+            <input type="file" accept="image/*,.heic,.heif,.avif,.webp" multiple data-label="addPhotos">
+          </div>
+          <button class="icon-btn press" id="clear-list" type="button" data-label="clearList"><svg><use href="#i-trash"/></svg></button>
+        </div>
+        <ul id="items" class="items"></ul>
+      </div>
+    </section>
+
+    <!-- Text -->
+    <section class="tab" id="tab-text" data-tab="text" hidden>
+      <div class="card enter">
+        <label class="field-label" for="text-input" data-t="textInputLabel"></label>
+        <textarea id="text-input" dir="auto" rows="7" data-ph="textHint"></textarea>
+        <div class="row">
+          <button class="btn ghost small press" id="paste" type="button"><svg><use href="#i-paste"/></svg><span data-t="paste"></span></button>
+          <button class="btn ghost small press" id="clear-text" type="button"><svg><use href="#i-x"/></svg><span data-t="clear"></span></button>
+          <span class="spacer"></span>
+          <span class="muted small" id="char-count"></span>
+        </div>
+        <button class="btn primary large press" id="clean-text" type="button"><svg><use href="#i-wand"/></svg><span data-t="cleanText"></span></button>
+        <p class="error" id="text-error" hidden data-t="emptyTextError"></p>
+      </div>
+      <div class="card result enter" id="text-result" hidden>
+        <div class="row">
+          <h3 data-t="resultTitle"></h3>
+          <span class="pill" id="changes"></span>
+        </div>
+        <p class="muted" id="already-clean" hidden data-t="alreadyClean"></p>
+        <div class="output" id="text-output" dir="auto"></div>
+        <button class="btn tonal press" id="copy-text" type="button"><svg><use href="#i-copy"/></svg><span data-t="copy"></span></button>
+      </div>
+      <div class="card enter" style="--d:1">
+        <div class="row">
+          <h3 data-t="optionsTitle"></h3>
+          <span class="spacer"></span>
+          <button class="btn text small press" id="reset-options" type="button" data-t="resetOptions"></button>
+        </div>
+        <ul class="options" id="options"></ul>
+      </div>
+    </section>
+  </main>
+
+  <div class="actionbar glass" id="actionbar" hidden></div>
+
+  <nav class="tabbar glass bar" role="tablist">
+    <span class="tab-indicator" aria-hidden="true"></span>
+    <button class="tab-btn" role="tab" data-go="photos" aria-selected="true" type="button"><svg><use href="#i-photo"/></svg><span data-t="navPhotos"></span></button>
+    <button class="tab-btn" role="tab" data-go="text" aria-selected="false" type="button"><svg><use href="#i-text"/></svg><span data-t="navText"></span></button>
+  </nav>
+
+  <section class="page" id="details" hidden aria-modal="true" role="dialog">
+    <header class="topbar glass bar">
+      <button class="back glass-chip press" id="details-back" type="button"><svg><use href="#i-back"/></svg><span data-t="back"></span></button>
+      <h1 data-t="detailsTitle"></h1>
+    </header>
+    <div class="page-body" id="details-body"></div>
+  </section>
+
+  <div class="scrim" id="scrim" hidden></div>
+  <section class="sheet glass" id="settings" hidden role="dialog" aria-modal="true">
+    <span class="grabber" aria-hidden="true"></span>
+    <h2 data-t="settings"></h2>
+    <h4 data-t="appearance"></h4>
+    <div class="segmented" id="seg-theme">
+      <span class="seg-thumb" aria-hidden="true"></span>
+      <button type="button" data-value="system" data-t="themeSystem"></button>
+      <button type="button" data-value="light" data-t="themeLight"></button>
+      <button type="button" data-value="dark" data-t="themeDark"></button>
+    </div>
+    <h4 data-t="language"></h4>
+    <div class="segmented" id="seg-lang">
+      <span class="seg-thumb" aria-hidden="true"></span>
+      <button type="button" data-value="ar">العربية</button>
+      <button type="button" data-value="en">English</button>
+    </div>
+    <h4 data-t="about"></h4>
+    <div class="card about">
+      <b>H! Plainsy</b> <span class="muted small" id="version"></span>
+      <p class="muted" data-t="privacyNote"></p>
+    </div>
+  </section>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <div class="boot-problem" id="boot-problem" hidden></div>
+
+  <script src="app.js" type="module"></script>
+  <script nomodule>document.getElementById('boot-problem').hidden=false;document.getElementById('boot-problem').textContent='Please update iOS to open Plainsy.';</script>
+</body>
+</html>

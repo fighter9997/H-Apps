@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <base href="$FLUTTER_BASE_HREF">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="H! Plainsy: free offline photo metadata and text formatting cleaner.">
+  <meta name="theme-color" content="#EDEFFA" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0A0B12" media="(prefers-color-scheme: dark)">
+
+  <!-- iPhone: add to home screen -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="H! Plainsy">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+
+  <link rel="icon" type="image/png" href="favicon.png">
+  <link rel="manifest" href="manifest.json">
+  <title>H! Plainsy</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #EDEFFA; }
+    @media (prefers-color-scheme: dark) { html, body { background: #0A0B12; } }
+    #splash { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
+    #splash img { width: 96px; height: 96px; border-radius: 22px; animation: pulse 1.4s ease-in-out infinite; }
+    @keyframes pulse { 50% { opacity: .55; transform: scale(.96); } }
+    #splash { flex-direction: column; gap: 24px; }
+    #boot-problem { max-width: 320px; padding: 0 24px; text-align: center; font: 15px/1.6 -apple-system, system-ui, sans-serif; color: #2a2c45; }
+    @media (prefers-color-scheme: dark) { #boot-problem { color: #e6e7f2; } }
+    #boot-problem .en { opacity: .7; font-size: 13px; direction: ltr; }
+    #boot-problem button { margin-top: 8px; padding: 12px 22px; border: 0; border-radius: 999px; background: #5250D4; color: #fff; font: 600 15px -apple-system, system-ui, sans-serif; }
+    #boot-problem pre { white-space: pre-wrap; font-size: 11px; opacity: .6; direction: ltr; }
+  </style>
+</head>
+<body>
+  <div id="splash"><img src="icons/icon-192.png" alt="Plainsy"></div>
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+</html>

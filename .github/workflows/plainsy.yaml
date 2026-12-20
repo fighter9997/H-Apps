@@ -1,0 +1,78 @@
+name: H! Plainsy
+
+# Runs the tests and builds the Android app. The APKs go to a draft release
+# (visible only to the repo owner); the owner signs them with the H! release
+# key and publishes them by hand.
+
+on:
+  push:
+    branches: [main]
+    paths: ["apps/plainsy/**", ".github/workflows/plainsy.yaml"]
+  pull_request:
+    paths: ["apps/plainsy/**", ".github/workflows/plainsy.yaml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plainsy-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: apps/plainsy
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.50.x"
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos lib test
+      - run: flutter test --exclude-tags screens
+
+  build-android:
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.50.x"
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - name: Build APKs
+        run: >-
+          flutter build apk --release --flavor production
+          -t lib/main_production.dart --split-per-abi
+      - name: Put the APKs on a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p out
+          for f in build/app/outputs/flutter-apk/app-*-production-release.apk; do
+            abi=$(basename "$f" | sed -E 's/^app-(.*)-production-release\.apk$/\1/')
+            cp "$f" "out/h-plainsy-${abi}-unsigned-key.apk"
+          done
+          ls -l out
+          gh release delete plainsy-ci-build --yes --cleanup-tag || true
+          gh release create plainsy-ci-build out/*.apk --draft \
+            --title "H! Plainsy CI build ${GITHUB_SHA::7}" \
+            --notes "Built from ${GITHUB_SHA}. Draft only: signed and published by hand." \
+            --target "${GITHUB_SHA}"

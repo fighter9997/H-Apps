@@ -1,0 +1,9 @@
+{
+  "name": "plainsy-e2e",
+  "private": true,
+  "type": "module",
+  "description": "Runs the Plainsy web build in real browsers at iPhone size and records screenshots.",
+  "dependencies": {
+    "playwright": "^1.49.0"
+  }
+}
