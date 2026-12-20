@@ -56,6 +56,12 @@ jobs:
           mkdir -p build/device-fixtures
           cp test/fixtures/photo.jpg test/fixtures/plain.jpg test/fixtures/photo.png build/device-fixtures/
           cp build/hdr/ultra_hdr_source.jpg build/device-fixtures/ultra_hdr.jpg
+      - name: Keep the Android NDK between runs
+        # Some runners lack this NDK and download it from Google very slowly.
+        uses: actions/cache@v4
+        with:
+          path: /usr/local/lib/android/sdk/ndk/28.2.13676358
+          key: android-ndk-28.2.13676358
       - name: Build the release APK for the emulator
         run: |
           # Maven Central sometimes answers "429 Too Many Requests" to the

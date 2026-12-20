@@ -65,6 +65,12 @@ jobs:
           channel: stable
           cache: true
       - run: flutter pub get
+      - name: Keep the Android NDK between runs
+        # Some runners lack this NDK and download it from Google very slowly.
+        uses: actions/cache@v4
+        with:
+          path: /usr/local/lib/android/sdk/ndk/28.2.13676358
+          key: android-ndk-28.2.13676358
       - name: Build APKs
         # Maven Central sometimes answers "429 Too Many Requests" to the shared
         # GitHub runners, so the build is tried up to three times.
