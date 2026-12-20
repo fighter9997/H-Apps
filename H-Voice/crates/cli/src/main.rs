@@ -217,9 +217,18 @@ fn main() -> ExitCode {
                 detect += t.detect_ms as f64 / 1000.0;
                 items.push(
                     serde_json::json!({"file": file, "ref": reference, "hyp": t.text,
-                    "lang": t.language, "wer": c.wer(), "secs": secs, "ms": t.elapsed_ms as u64}),
+                    "lang": t.language, "detect": t.detect_note, "wer": c.wer(), "secs": secs,
+                    "ms": t.elapsed_ms as u64}),
                 );
-                eprintln!("{file}\tWER {:.2}\t{}", c.wer(), t.text);
+                eprintln!(
+                    "{file}\t{:.1}s\t{} ({})\tWER {:.2}\t{} ms\t{}",
+                    secs,
+                    t.language,
+                    t.detect_note,
+                    c.wer(),
+                    t.elapsed_ms,
+                    t.text
+                );
                 if let Ok(expect) = std::env::var("HVOICE_EXPECT_LANG") {
                     if t.language != expect {
                         wrong_lang += 1;

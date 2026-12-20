@@ -70,7 +70,7 @@ fn transcribe(args: &[String]) -> Result<Value, String> {
     let t = e.transcribe(&samples, &o).map_err(|e| e.to_string())?;
     Ok(
         json!({"text": t.text, "language": t.language, "load_ms": load_ms,
-        "elapsed_ms": t.elapsed_ms as u64, "detect_ms": t.detect_ms as u64,
+        "elapsed_ms": t.elapsed_ms as u64, "detect_ms": t.detect_ms as u64, "detect": t.detect_note,
         "audio_secs": t.audio_secs, "gpu": gpu, "threads": o.threads,
         "system": hvoice_core::engine::system_info()}),
     )
@@ -154,6 +154,13 @@ fn info() -> Result<Value, String> {
 }
 
 pub fn run(args: &[String]) -> i32 {
+    // An AppImage starts us inside its own folder. Go back to where the user
+    // was (OWD, or the shell's PWD) so relative paths keep working.
+    if std::env::var_os("APPDIR").is_some() {
+        if let Some(dir) = std::env::var_os("OWD").or_else(|| std::env::var_os("PWD")) {
+            let _ = std::env::set_current_dir(dir);
+        }
+    }
     let Some(kind) = args.first() else { return 2 };
     let rest = &args[1..];
     let res = match kind.as_str() {
@@ -171,7 +178,10 @@ pub fn run(args: &[String]) -> i32 {
     let s = serde_json::to_string_pretty(&v).unwrap();
     match arg(rest, "--out") {
         Some(p) => {
-            let _ = std::fs::write(p, &s);
+            if let Err(e) = std::fs::write(&p, &s) {
+                eprintln!("could not write {p}: {e}");
+                return 3;
+            }
         }
         None => println!("{s}"),
     }

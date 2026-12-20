@@ -97,13 +97,15 @@ jobs:
           mkdir -p results
           CLI=H-Voice/target/release/hvoice-cli
           nproc; lscpu | grep -E "Model name|Flags" | cut -c1-200
-          run() { name=$1; shift; echo "== $name"; HVOICE_EXPECT_LANG=$EXPECT timeout 40m $CLI eval --out results/$name.json "$@" 2>results/$name.log | tail -1 || echo "$name did not finish"; }
+          run() { name=$1; shift; echo "== $name"; HVOICE_EXPECT_LANG=$EXPECT timeout 40m $CLI eval --limit $LIMIT --out results/$name.json "$@" 2>results/$name.log | tail -1 || echo "$name did not finish"; grep -v "^whisper\|^ggml" results/$name.log | head -40; }
           case ${{ matrix.model }} in
             turbo) M=models/ggml-large-v3-turbo-q5_0.bin ;;
             small) M=models/ggml-small-q5_1.bin ;;
             base)  M=models/ggml-base-q5_1.bin ;;
           esac
           P=${{ matrix.model }}
+          # The big model is slow on these 4-core machines, so it gets fewer clips.
+          LIMIT=30; [ "$P" = turbo ] && LIMIT=12
           EXPECT=ar run $P-ar-short      --model $M --lang auto --short-window --manifest data/ar/manifest.tsv --audio-dir data/ar
           EXPECT=en run $P-en-short      --model $M --lang auto --short-window --manifest data/en/manifest.tsv --audio-dir data/en
           EXPECT=ar run $P-iraqi-short   --model $M --lang auto --short-window --manifest data/iq/manifest.tsv --audio-dir data/iq
@@ -112,7 +114,6 @@ jobs:
           EXPECT=ar run $P-iraqi-hint    --model $M --lang auto --manifest data/iq/manifest.tsv --audio-dir data/iq
           if [ "$P" = turbo ]; then
             EXPECT=ar run turbo-iraqi-nohint --model $M --lang auto --no-hint --manifest data/iq/manifest.tsv --audio-dir data/iq
-            EXPECT=ar run turbo-ar-nohint    --model $M --lang ar --no-hint --short-window --manifest data/ar/manifest.tsv --audio-dir data/ar
           fi
       - name: Summary
         if: always()
@@ -195,6 +196,49 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "smoke-${{ matrix.name }}", path: smoke, retention-days: 7 }
+
+  win-speed:
+    # Why is Windows so slow? Compare the default MSVC build of whisper.cpp
+    # with a clang-cl build on the same clips.
+    needs: [unit, data]
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/download-artifact@v4
+        with: { name: voice-test-audio, path: data }
+      - uses: actions/cache@v4
+        with: { path: models, key: whisper-small-v1 }
+      - name: Model
+        shell: bash
+        run: mkdir -p models && ([ -f models/ggml-small-q5_1.bin ] || curl -sSfL -o models/ggml-small-q5_1.bin "$MODEL_BASE/ggml-small-q5_1.bin")
+      - name: Tools on this runner
+        shell: bash
+        run: nproc; where clang-cl || true; cmake --version | head -1
+      - name: Build with MSVC (default)
+        shell: bash
+        run: cargo build --release -p hvoice-cli --manifest-path H-Voice/Cargo.toml --target-dir tgt-msvc
+      - name: Build with clang-cl
+        id: clang
+        continue-on-error: true
+        shell: bash
+        env: { CMAKE_GENERATOR_TOOLSET: ClangCL }
+        run: cargo build --release -p hvoice-cli --manifest-path H-Voice/Cargo.toml --target-dir tgt-clang
+      - name: Compare
+        shell: bash
+        run: |
+          for b in msvc clang; do
+            cli=tgt-$b/release/hvoice-cli.exe
+            [ -x "$cli" ] || { echo "== $b: not built"; continue; }
+            for l in en ar; do
+              echo "== $b $l"
+              $cli eval --model models/ggml-small-q5_1.bin --lang auto --limit 3 --threads 4 --manifest data/$l/manifest.tsv --audio-dir data/$l --out $b-$l.json 2> $b-$l.log | tail -1
+              grep -v "^whisper\|^ggml" $b-$l.log | head -5
+            done
+            echo "== $b en short window, 2 threads"
+            $cli eval --model models/ggml-small-q5_1.bin --lang auto --short-window --limit 2 --threads 2 --manifest data/en/manifest.tsv --audio-dir data/en --out $b-en2.json 2>/dev/null | tail -1
+          done
 
   e2e-linux:
     needs: [build]

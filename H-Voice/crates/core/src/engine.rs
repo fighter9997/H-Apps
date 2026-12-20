@@ -55,6 +55,9 @@ pub struct Transcript {
     pub elapsed_ms: u128,
     /// Time spent choosing the language (part of elapsed_ms).
     pub detect_ms: u128,
+    /// How the language was chosen, e.g. "best=en ar=0.01 en=0.97" (empty
+    /// when it was not detected). For diagnostics only.
+    pub detect_note: String,
 }
 
 pub struct Engine {
@@ -113,6 +116,7 @@ impl Engine {
             audio_secs,
             elapsed_ms: start.elapsed().as_millis(),
             detect_ms: 0,
+            detect_note: String::new(),
         };
         if audio::is_silent(samples16k, audio::WHISPER_RATE) {
             return Ok(empty(&o.language));
@@ -125,8 +129,11 @@ impl Engine {
         let threads = o.threads.max(1);
 
         let detect_start = Instant::now();
+        let mut detect_note = String::new();
         let lang = if o.language == "auto" && self.is_multilingual() {
-            self.pick_language(&mut state, &samples, &o.auto_languages, threads)?
+            let (l, note) = self.pick_language(&mut state, &samples, &o.auto_languages, threads)?;
+            detect_note = note;
+            l
         } else if self.is_multilingual() {
             o.language.clone()
         } else {
@@ -185,38 +192,47 @@ impl Engine {
             audio_secs,
             elapsed_ms: start.elapsed().as_millis(),
             detect_ms,
+            detect_note,
         })
     }
 
     /// Detect the spoken language, but only choose among `allowed`.
+    /// Returns the choice and a short note of the scores.
     fn pick_language(
         &self,
         state: &mut whisper_rs::WhisperState,
         samples: &[f32],
         allowed: &[String],
         threads: usize,
-    ) -> Result<String, EngineError> {
+    ) -> Result<(String, String), EngineError> {
         state
             .pcm_to_mel(samples, threads)
             .map_err(|e| EngineError::Run(e.to_string()))?;
         let (best, probs) = state
             .lang_detect(0, threads)
             .map_err(|e| EngineError::Run(e.to_string()))?;
+        let best_code = whisper_rs::get_lang_str(best).unwrap_or("en").to_string();
+        let mut note = format!("best={best_code}");
         if allowed.is_empty() {
-            return Ok(whisper_rs::get_lang_str(best).unwrap_or("en").to_string());
+            return Ok((best_code, note));
         }
-        let mut choice = allowed[0].clone();
-        let mut top = f32::MIN;
+        let mut choice: Option<(String, f32)> = None;
         for code in allowed {
             if let Some(id) = whisper_rs::get_lang_id(code) {
                 let p = probs.get(id as usize).copied().unwrap_or(0.0);
-                if p > top {
-                    top = p;
-                    choice = code.clone();
+                note.push_str(&format!(" {code}={p:.3}"));
+                if choice.as_ref().map(|(_, top)| p > *top).unwrap_or(true) {
+                    choice = Some((code.clone(), p));
                 }
             }
         }
-        Ok(choice)
+        let choice = match choice {
+            // Whisper's own pick wins when it is one of the allowed languages.
+            _ if allowed.contains(&best_code) => best_code,
+            Some((c, _)) => c,
+            None => allowed[0].clone(),
+        };
+        Ok((choice, note))
     }
 }
 
