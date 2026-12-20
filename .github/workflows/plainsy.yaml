@@ -104,7 +104,7 @@ jobs:
       # The app's own Dart cleaning code, compiled to JavaScript.
       - name: Build the web app (Safari, for iPhone)
         run: python3 tool/build_site.py --dart dart
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
       # Real browsers at iPhone size: WebKit, the engine Safari uses, and Chromium, light and dark.
