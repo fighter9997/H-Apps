@@ -158,8 +158,8 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: |
-          echo "CMAKE_C_FLAGS_RELEASE=/MD /O2 /Ob2 /DNDEBUG" >> $GITHUB_ENV
-          echo "CMAKE_CXX_FLAGS_RELEASE=/MD /O2 /Ob2 /DNDEBUG /utf-8" >> $GITHUB_ENV
+          echo "CMAKE_C_FLAGS_RELEASE=-MD -O2 -Ob2 -DNDEBUG" >> $GITHUB_ENV
+          echo "CMAKE_CXX_FLAGS_RELEASE=-MD -O2 -Ob2 -DNDEBUG -utf-8" >> $GITHUB_ENV
       - name: Build installers
         working-directory: H-Voice/app
         shell: bash
@@ -236,8 +236,8 @@ jobs:
       - name: Build with the optimization flags fixed
         shell: bash
         env:
-          CMAKE_C_FLAGS_RELEASE: /MD /O2 /Ob2 /DNDEBUG
-          CMAKE_CXX_FLAGS_RELEASE: /MD /O2 /Ob2 /DNDEBUG /utf-8
+          CMAKE_C_FLAGS_RELEASE: -MD -O2 -Ob2 -DNDEBUG
+          CMAKE_CXX_FLAGS_RELEASE: -MD -O2 -Ob2 -DNDEBUG -utf-8
         run: cargo build --release -p hvoice-cli --manifest-path H-Voice/Cargo.toml --target-dir tgt-o2
       - name: Official whisper.cpp Windows build, for reference
         continue-on-error: true
