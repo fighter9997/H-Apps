@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# End-to-end test on Linux: the real app, a real global shortcut, a virtual
+# microphone playing a recording, and a separate app receiving the text.
+# usage: e2e_linux.sh APP_BIN MODEL WAV "expected words" OUT_DIR
+set -u
+APP="$1"; MODEL="$2"; WAV="$3"; EXPECT="$4"; OUT="$5"
+mkdir -p "$OUT"
+export DISPLAY=:99 XDG_CONFIG_HOME="$OUT/cfg" XDG_DATA_HOME="$OUT/data"
+here="$(cd "$(dirname "$0")" && pwd)"
+
+Xvfb :99 -screen 0 1280x800x24 >/dev/null 2>&1 &
+sleep 2
+pulseaudio -D --exit-idle-time=-1 2>/dev/null || true
+sleep 1
+pactl load-module module-null-sink sink_name=vmic >/dev/null
+pactl set-default-sink vmic
+pactl set-default-source vmic.monitor
+
+mkdir -p "$XDG_CONFIG_HOME/app.h-apps.voice"
+cat > "$XDG_CONFIG_HOME/app.h-apps.voice/settings.json" <<JSON
+{"custom_model_path": "$MODEL", "restore_clipboard": false, "use_gpu": false}
+JSON
+
+python3 "$here/paste_target.py" "$OUT/box.txt" &
+sleep 2
+dbus-run-session -- "$APP" --background > "$OUT/app.log" 2>&1 &
+for i in $(seq 1 30); do grep -q "H! Voice ready" "$OUT/app.log" && break; sleep 1; done
+grep -q "H! Voice ready" "$OUT/app.log" || { echo "app did not start"; cat "$OUT/app.log"; exit 1; }
+
+focus_box() {
+  local w; w=$(xdotool search --name paste-target | head -1)
+  xdotool windowfocus --sync "$w" 2>/dev/null || true
+  sleep 0.3
+}
+wait_text() {  # wait until the box has more text than before
+  local before="$1"
+  for i in $(seq 1 120); do
+    local now; now=$(wc -c < "$OUT/box.txt" 2>/dev/null || echo 0)
+    [ "$now" -gt "$before" ] && return 0
+    sleep 0.5
+  done
+  return 1
+}
+size() { wc -c < "$OUT/box.txt" 2>/dev/null || echo 0; }
+fail=0
+
+echo "== 1. hold the shortcut while speaking"
+focus_box; b=$(size)
+xdotool keydown ctrl+shift+space
+sleep 2.5
+paplay "$WAV"
+sleep 0.6
+xdotool keyup space; xdotool keyup shift ctrl
+if wait_text "$b"; then echo "typed: $(cat "$OUT/box.txt")"; else echo "FAIL: nothing typed"; fail=1; fi
+focus_name=$(xdotool getwindowfocus getwindowname 2>/dev/null)
+echo "focused window after typing: $focus_name"
+[ "$focus_name" = "paste-target" ] || { echo "FAIL: focus moved away"; fail=1; }
+
+echo "== 2. second instance with --toggle (for Wayland users)"
+focus_box; b=$(size)
+"$APP" --toggle; sleep 2.5
+paplay "$WAV"; sleep 0.6
+"$APP" --toggle
+if wait_text "$b"; then echo "typed again"; else echo "FAIL: toggle typed nothing"; fail=1; fi
+
+echo "== 3. quick tap = hands-free, second press stops"
+focus_box; b=$(size)
+xdotool key ctrl+shift+space; sleep 2.5
+paplay "$WAV"; sleep 0.6
+xdotool key ctrl+shift+space
+if wait_text "$b"; then echo "typed hands-free"; else echo "FAIL: hands-free typed nothing"; fail=1; fi
+
+echo "== 4. Esc cancels: nothing typed"
+focus_box; b=$(size)
+xdotool keydown ctrl+shift+space; sleep 2.5
+paplay "$WAV"
+xdotool key Escape
+xdotool keyup space; xdotool keyup shift ctrl
+sleep 6
+[ "$(size)" -eq "$b" ] && echo "cancel ok" || { echo "FAIL: text typed after cancel"; fail=1; }
+
+echo "== 5. silence: nothing typed (no invented text)"
+focus_box; b=$(size)
+xdotool keydown ctrl+shift+space; sleep 4
+xdotool keyup space; xdotool keyup shift ctrl
+sleep 8
+[ "$(size)" -eq "$b" ] && echo "silence ok" || { echo "FAIL: text typed from silence: $(cat "$OUT/box.txt")"; fail=1; }
+
+python3 - "$OUT/box.txt" "$EXPECT" <<'PY' || fail=1
+import sys, re
+box = open(sys.argv[1], encoding="utf-8").read().lower()
+words = [w.strip().lower() for w in sys.argv[2].split(",") if w.strip()]
+hit = [w for w in words if w in box]
+print(f"expected words found: {len(hit)}/{len(words)} {hit}")
+sys.exit(0 if len(hit) >= max(1, int(len(words) * 0.6)) else 1)
+PY
+pgrep -f "$APP" >/dev/null && echo "app still running" || { echo "FAIL: app exited"; fail=1; }
+import -window root "$OUT/screen.png" 2>/dev/null || true
+grep -v -E "^ALSA|dbus-daemon|AT-SPI|Jack|jack" "$OUT/app.log" | tail -20
+exit $fail

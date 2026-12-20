@@ -1,0 +1,302 @@
+//! Cleaning what Whisper returns before we type it for the user.
+
+/// Phrases Whisper is known to invent on silence or noise, mostly learned
+/// from video subtitles. If the whole result is one of these, we type nothing.
+const HALLUCINATIONS: &[&str] = &[
+    "ترجمة نانسي قنقر",
+    "نانسي قنقر",
+    "اشتركوا في القناة",
+    "اشترك في القناة",
+    "شكرا للمشاهدة",
+    "شكراً للمشاهدة",
+    "شكرا على المشاهدة",
+    "شكرا لكم على المشاهدة",
+    "شكرا",
+    "موسيقى",
+    "thank you for watching",
+    "thanks for watching",
+    "please subscribe",
+    "subtitles by the amara.org community",
+    "you",
+    "thank you",
+    "bye",
+];
+
+/// Remove `[BLANK_AUDIO]`, `(music)`, `♪` and similar markers, collapse
+/// spaces, and drop known invented phrases.
+pub fn clean(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut depth_sq = 0usize;
+    let mut depth_par = 0usize;
+    let mut paren_buf = String::new();
+    for ch in raw.chars() {
+        match ch {
+            '[' => depth_sq += 1,
+            ']' if depth_sq > 0 => depth_sq -= 1,
+            '(' if depth_sq == 0 => {
+                depth_par += 1;
+                paren_buf.push(ch);
+            }
+            ')' if depth_par > 0 => {
+                depth_par -= 1;
+                paren_buf.push(ch);
+                if depth_par == 0 {
+                    if !is_sound_marker(&paren_buf) {
+                        out.push_str(&paren_buf);
+                    }
+                    paren_buf.clear();
+                }
+            }
+            '♪' | '♫' | '\u{FFFD}' => {}
+            _ if depth_sq > 0 => {}
+            _ if depth_par > 0 => paren_buf.push(ch),
+            _ => out.push(ch),
+        }
+    }
+    out.push_str(&paren_buf);
+    let collapsed = collapse_spaces(&out);
+    let collapsed = fix_space_before_punct(&collapsed);
+    if is_hallucination(&collapsed) {
+        return String::new();
+    }
+    collapsed
+}
+
+/// "(music)", "(موسيقى)", "(applause)", "(inaudible)" and so on.
+fn is_sound_marker(paren: &str) -> bool {
+    let inner = paren
+        .trim_matches(|c| c == '(' || c == ')')
+        .trim()
+        .to_lowercase();
+    const MARKERS: &[&str] = &[
+        "music",
+        "applause",
+        "laughter",
+        "laughs",
+        "inaudible",
+        "silence",
+        "noise",
+        "upbeat music",
+        "موسيقى",
+        "تصفيق",
+        "ضحك",
+        "صمت",
+    ];
+    MARKERS.iter().any(|m| inner == *m) || inner.is_empty()
+}
+
+fn collapse_spaces(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn fix_space_before_punct(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let chars: Vec<char> = s.chars().collect();
+    for (i, &c) in chars.iter().enumerate() {
+        if c == ' ' {
+            if let Some(&n) = chars.get(i + 1) {
+                if matches!(n, '.' | ',' | '!' | '?' | ':' | ';' | '،' | '؟' | '؛') {
+                    continue;
+                }
+            }
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// True when the whole text is one of the phrases Whisper invents.
+pub fn is_hallucination(s: &str) -> bool {
+    let k: String = s
+        .to_lowercase()
+        .chars()
+        .filter(|c| !matches!(c, '.' | '!' | '،' | ',' | '?' | '؟' | '…'))
+        .collect();
+    let k = k.trim();
+    if k.is_empty() {
+        return true;
+    }
+    HALLUCINATIONS.contains(&k)
+}
+
+/// Share of letters that are Arabic script.
+pub fn arabic_ratio(s: &str) -> f32 {
+    let mut ar = 0usize;
+    let mut letters = 0usize;
+    for c in s.chars() {
+        if c.is_alphabetic() {
+            letters += 1;
+            if is_arabic(c) {
+                ar += 1;
+            }
+        }
+    }
+    if letters == 0 {
+        0.0
+    } else {
+        ar as f32 / letters as f32
+    }
+}
+
+pub fn is_arabic(c: char) -> bool {
+    matches!(c as u32, 0x0600..=0x06FF | 0x0750..=0x077F | 0x08A0..=0x08FF | 0xFB50..=0xFDFF | 0xFE70..=0xFEFF)
+}
+
+/// In mostly-Arabic text use Arabic comma, question mark and semicolon.
+pub fn arabic_punctuation(s: &str) -> String {
+    if arabic_ratio(s) < 0.6 {
+        return s.to_string();
+    }
+    s.chars()
+        .map(|c| match c {
+            ',' => '،',
+            '?' => '؟',
+            ';' => '؛',
+            other => other,
+        })
+        .collect()
+}
+
+/// Turn spoken "new line" commands into real line breaks.
+/// Only whole phrases count, so "خط" or "line" inside a sentence stay as words.
+pub fn spoken_commands(s: &str) -> String {
+    const PARA: &[&str] = &["new paragraph", "فقرة جديدة", "باراگراف جديد"];
+    const LINE: &[&str] = &["new line", "سطر جديد", "سطر جديده"];
+    let mut out = s.to_string();
+    for p in PARA {
+        out = replace_phrase(&out, p, "\n\n");
+    }
+    for p in LINE {
+        out = replace_phrase(&out, p, "\n");
+    }
+    // Tidy spaces and punctuation around inserted breaks.
+    let lines: Vec<String> = out
+        .split('\n')
+        .map(|l| {
+            l.trim()
+                .trim_start_matches(['.', ',', '،'])
+                .trim()
+                .to_string()
+        })
+        .collect();
+    lines.join("\n").trim_matches('\n').to_string()
+}
+
+fn replace_phrase(hay: &str, phrase: &str, with: &str) -> String {
+    let lower = hay.to_lowercase();
+    let mut out = String::new();
+    let mut i = 0usize;
+    while let Some(pos) = lower[i..].find(phrase) {
+        let start = i + pos;
+        let end = start + phrase.len();
+        let before_ok = hay[..start]
+            .chars()
+            .last()
+            .is_none_or(|c| !c.is_alphanumeric());
+        let after_ok = hay[end..]
+            .chars()
+            .next()
+            .is_none_or(|c| !c.is_alphanumeric());
+        out.push_str(&hay[i..start]);
+        if before_ok && after_ok {
+            out.push_str(with);
+            // Skip a trailing full stop or comma that Whisper puts after the phrase.
+            let rest = &hay[end..];
+            let skip = rest
+                .chars()
+                .take_while(|c| matches!(c, '.' | ',' | '،'))
+                .map(|c| c.len_utf8())
+                .sum::<usize>();
+            i = end + skip;
+        } else {
+            out.push_str(&hay[start..end]);
+            i = end;
+        }
+    }
+    out.push_str(&hay[i..]);
+    out
+}
+
+/// Everything we do to a transcript before typing it.
+pub fn finalize(raw: &str, spoken_cmds: bool) -> String {
+    let c = clean(raw);
+    if c.is_empty() {
+        return c;
+    }
+    let c = arabic_punctuation(&c);
+    if spoken_cmds {
+        spoken_commands(&c)
+    } else {
+        c
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strips_markers() {
+        assert_eq!(clean("[BLANK_AUDIO]"), "");
+        assert_eq!(clean(" Hello [MUSIC] world  "), "Hello world");
+        assert_eq!(clean("(music) هلو شلونك"), "هلو شلونك");
+        assert_eq!(clean("♪ la la ♪"), "la la");
+        assert_eq!(clean("Call me (maybe) later"), "Call me (maybe) later");
+        assert_eq!(clean("unclosed (paren text"), "unclosed (paren text");
+    }
+
+    #[test]
+    fn drops_hallucinations() {
+        assert_eq!(clean("ترجمة نانسي قنقر"), "");
+        assert_eq!(clean(" Thank you for watching!"), "");
+        assert_eq!(clean("شكرا."), "");
+        assert_eq!(clean("..."), "");
+        // Real sentences that contain those words stay.
+        assert_eq!(clean("شكرا على المساعدة"), "شكرا على المساعدة");
+        assert_eq!(
+            clean("Thank you for the report."),
+            "Thank you for the report."
+        );
+    }
+
+    #[test]
+    fn punctuation_spacing() {
+        assert_eq!(clean("Hello , world ."), "Hello, world.");
+        assert_eq!(clean("شلونك ؟"), "شلونك؟");
+    }
+
+    #[test]
+    fn arabic_punct_only_for_arabic() {
+        assert_eq!(arabic_punctuation("شلونك, اليوم?"), "شلونك، اليوم؟");
+        assert_eq!(
+            arabic_punctuation("How are you, today?"),
+            "How are you, today?"
+        );
+        assert!(arabic_ratio("hello") < 0.01);
+        assert!(arabic_ratio("هلو") > 0.99);
+        assert_eq!(arabic_ratio("123"), 0.0);
+    }
+
+    #[test]
+    fn spoken_new_line() {
+        assert_eq!(
+            spoken_commands("first item new line second item"),
+            "first item\nsecond item"
+        );
+        assert_eq!(
+            spoken_commands("السلام عليكم. سطر جديد. شلونك"),
+            "السلام عليكم.\nشلونك"
+        );
+        assert_eq!(spoken_commands("Hi. New paragraph. Bye"), "Hi.\n\nBye");
+        // A word that merely contains the phrase is not a command.
+        assert_eq!(spoken_commands("renew lineup"), "renew lineup");
+        assert_eq!(spoken_commands("plain"), "plain");
+    }
+
+    #[test]
+    fn finalize_pipeline() {
+        assert_eq!(finalize("[BLANK_AUDIO]", true), "");
+        assert_eq!(finalize(" شلونك , هسه ?", true), "شلونك، هسه؟");
+        assert_eq!(finalize("one new line two", false), "one new line two");
+    }
+}

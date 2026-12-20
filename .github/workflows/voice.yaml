@@ -1,0 +1,213 @@
+name: H! Voice
+
+# Tests H! Voice (desktop voice typing) and builds it for Windows, macOS and
+# Linux. Built files are kept as workflow artifacts for a week. Nothing is
+# published from here.
+
+on:
+  push:
+    paths: ["H-Voice/**", ".github/workflows/voice.yaml"]
+  pull_request:
+    paths: ["H-Voice/**", ".github/workflows/voice.yaml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: voice-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # Build whisper.cpp for any CPU from about 2013 on (AVX2), not just the CI machine.
+  GGML_NATIVE: "OFF"
+  MODEL_BASE: https://huggingface.co/ggerganov/whisper.cpp/resolve/main
+
+jobs:
+  unit:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    defaults: { run: { working-directory: H-Voice } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { components: "clippy, rustfmt" }
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: "H-Voice -> target", key: unit }
+      - name: Linux libraries
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev libxdo-dev
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Unit tests
+        run: cargo test --workspace
+
+  data:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Real speech from FLEURS (Arabic and English)
+        run: |
+          python3 H-Voice/tools/ci/fleurs.py ar_eg data/ar 30
+          python3 H-Voice/tools/ci/fleurs.py en_us data/en 30
+      - name: Synthetic Iraqi dialect sentences (Piper voice)
+        run: |
+          pip install piper-tts
+          curl -sSfL -o kareem.onnx https://huggingface.co/rhasspy/piper-voices/resolve/main/ar/ar_JO/kareem/medium/ar_JO-kareem-medium.onnx
+          curl -sSfL -o kareem.onnx.json https://huggingface.co/rhasspy/piper-voices/resolve/main/ar/ar_JO/kareem/medium/ar_JO-kareem-medium.onnx.json
+          python3 H-Voice/tools/ci/iraqi_tts.py kareem.onnx data/iq
+      - uses: actions/upload-artifact@v4
+        with: { name: voice-test-audio, path: data, retention-days: 7 }
+
+  accuracy:
+    needs: [unit, data]
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: "H-Voice -> target", key: cli }
+      - uses: actions/download-artifact@v4
+        with: { name: voice-test-audio, path: data }
+      - uses: actions/cache@v4
+        with: { path: models, key: whisper-models-v1 }
+      - name: Models
+        run: |
+          mkdir -p models
+          for f in ggml-base-q5_1.bin ggml-small-q5_1.bin ggml-large-v3-turbo-q5_0.bin; do
+            [ -f models/$f ] || curl -sSfL -o models/$f "$MODEL_BASE/$f"
+          done
+      - name: Build the command-line tester
+        run: cargo build --release -p hvoice-cli --manifest-path H-Voice/Cargo.toml
+      - name: Model sizes and checksums
+        run: |
+          echo '### Model files' >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          for f in models/*.bin; do H-Voice/target/release/hvoice-cli hash $f | tee -a $GITHUB_STEP_SUMMARY; done
+          echo '```' >> $GITHUB_STEP_SUMMARY
+      - name: Accuracy runs
+        run: |
+          mkdir -p results
+          CLI=H-Voice/target/release/hvoice-cli
+          run() { name=$1; shift; HVOICE_EXPECT_LANG=$EXPECT $CLI eval --out results/$name.json "$@" 2>results/$name.log | tail -1; }
+          EXPECT=ar run turbo-ar-auto      --model models/ggml-large-v3-turbo-q5_0.bin --lang auto --manifest data/ar/manifest.tsv --audio-dir data/ar
+          EXPECT=ar run turbo-ar-nohint    --model models/ggml-large-v3-turbo-q5_0.bin --lang ar --no-hint --manifest data/ar/manifest.tsv --audio-dir data/ar
+          EXPECT=ar run turbo-ar-hint      --model models/ggml-large-v3-turbo-q5_0.bin --lang ar --manifest data/ar/manifest.tsv --audio-dir data/ar
+          EXPECT=en run turbo-en-auto      --model models/ggml-large-v3-turbo-q5_0.bin --lang auto --manifest data/en/manifest.tsv --audio-dir data/en
+          EXPECT=ar run turbo-iraqi-hint   --model models/ggml-large-v3-turbo-q5_0.bin --lang auto --manifest data/iq/manifest.tsv --audio-dir data/iq
+          EXPECT=ar run turbo-iraqi-nohint --model models/ggml-large-v3-turbo-q5_0.bin --lang auto --no-hint --manifest data/iq/manifest.tsv --audio-dir data/iq
+          EXPECT=ar run small-ar-auto      --model models/ggml-small-q5_1.bin --lang auto --manifest data/ar/manifest.tsv --audio-dir data/ar
+          EXPECT=en run small-en-auto      --model models/ggml-small-q5_1.bin --lang auto --manifest data/en/manifest.tsv --audio-dir data/en
+          EXPECT=ar run base-ar-auto       --model models/ggml-base-q5_1.bin --lang auto --manifest data/ar/manifest.tsv --audio-dir data/ar
+          EXPECT=en run base-en-auto       --model models/ggml-base-q5_1.bin --lang auto --manifest data/en/manifest.tsv --audio-dir data/en
+          EXPECT=ar run turbo-ar-accurate  --model models/ggml-large-v3-turbo-q5_0.bin --lang auto --accurate --manifest data/ar/manifest.tsv --audio-dir data/ar
+      - name: Summary
+        if: always()
+        run: |
+          echo '### Accuracy (lower WER is better)' >> $GITHUB_STEP_SUMMARY
+          python3 H-Voice/tools/ci/summarize.py results/*.json >> $GITHUB_STEP_SUMMARY
+          cat $GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: voice-accuracy, path: results, retention-days: 14 }
+
+  build:
+    needs: [unit, data]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, name: windows }
+          - { os: macos-14, name: macos-arm64 }
+          - { os: ubuntu-22.04, name: linux }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: "H-Voice -> target", key: build-${{ matrix.name }} }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev libxdo-dev patchelf
+      - name: Build installers
+        working-directory: H-Voice/app
+        shell: bash
+        run: |
+          npm ci || npm install
+          npx tauri build
+      - name: Collect installers
+        shell: bash
+        run: |
+          mkdir -p out
+          find H-Voice/target/release/bundle -type f \( -name "*.exe" -o -name "*.msi" -o -name "*.dmg" -o -name "*.deb" -o -name "*.AppImage" \) -exec cp {} out/ \;
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with: { name: "H-Voice-${{ matrix.name }}", path: out, retention-days: 7 }
+      - uses: actions/download-artifact@v4
+        with: { name: voice-test-audio, path: data }
+      - uses: actions/cache@v4
+        with: { path: models, key: whisper-small-v1 }
+      - name: Model for smoke test
+        shell: bash
+        run: mkdir -p models && ([ -f models/ggml-small-q5_1.bin ] || curl -sSfL -o models/ggml-small-q5_1.bin "$MODEL_BASE/ggml-small-q5_1.bin")
+      - name: Smoke test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $inst = Get-ChildItem out -Filter "*setup.exe" | Select-Object -First 1
+          $en = (Get-ChildItem data/en -Filter *.wav | Select-Object -First 1).FullName
+          $ar = (Get-ChildItem data/ar -Filter *.wav | Select-Object -First 1).FullName
+          ./H-Voice/tools/ci/smoke_windows.ps1 -Installer $inst.FullName -Model (Resolve-Path models/ggml-small-q5_1.bin) -WavEn $en -WavAr $ar -Out "$PWD/smoke"
+      - name: Smoke test (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          en=$(ls data/en/*.wav | head -1); ar=$(ls data/ar/*.wav | head -1)
+          H-Voice/tools/ci/smoke_macos.sh out/*.dmg "$PWD/models/ggml-small-q5_1.bin" "$en" "$ar" "$PWD/smoke"
+      - name: Smoke test (Linux AppImage)
+        if: runner.os == 'Linux'
+        run: |
+          chmod +x out/*.AppImage
+          en=$(ls data/en/*.wav | head -1); ar=$(ls data/ar/*.wav | head -1)
+          export APPIMAGE_EXTRACT_AND_RUN=1
+          mkdir -p smoke
+          for t in "info info" "en transcribe --model models/ggml-small-q5_1.bin --wav $en --lang auto" "ar transcribe --model models/ggml-small-q5_1.bin --wav $ar --lang auto"; do
+            set -- $t; n=$1; shift
+            out/*.AppImage --self-test "$@" --out smoke/$n.json; echo "$n: $(cat smoke/$n.json)"
+          done
+          grep -q '"ok": true' smoke/en.json && grep -q '"language": "ar"' smoke/ar.json
+          sudo dpkg -i out/*.deb && /usr/bin/h-voice --self-test info --out smoke/deb.json && cat smoke/deb.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "smoke-${{ matrix.name }}", path: smoke, retention-days: 7 }
+
+  e2e-linux:
+    needs: [build]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: H-Voice-linux, path: out }
+      - uses: actions/download-artifact@v4
+        with: { name: voice-test-audio, path: data }
+      - uses: actions/cache@v4
+        with: { path: models, key: whisper-turbo-v1 }
+      - name: Default model
+        run: mkdir -p models && ([ -f models/ggml-large-v3-turbo-q5_0.bin ] || curl -sSfL -o models/ggml-large-v3-turbo-q5_0.bin "$MODEL_BASE/ggml-large-v3-turbo-q5_0.bin")
+      - name: Desktop test tools
+        run: sudo apt-get update && sudo apt-get install -y xvfb xdotool pulseaudio pulseaudio-utils python3-tk imagemagick libwebkit2gtk-4.1-0 libayatana-appindicator3-1 libxdo3
+      - name: Install the .deb and run the end-to-end test
+        run: |
+          sudo dpkg -i out/*.deb
+          en=$(ls data/en/*.wav | head -1)
+          words=$(python3 -c "import sys,re;t=open('data/en/manifest.tsv',encoding='utf-8').readline().split('\t')[1];print(','.join(w for w in re.findall(r'[a-z]{4,}',t.lower())[:6]))")
+          echo "expected words: $words"
+          bash H-Voice/tools/ci/e2e_linux.sh /usr/bin/h-voice "$PWD/models/ggml-large-v3-turbo-q5_0.bin" "$en" "$words" "$PWD/e2e"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: e2e-linux, path: e2e, retention-days: 7 }

@@ -1,0 +1,194 @@
+//! Speech-to-text with whisper.cpp. Runs fully on this computer.
+
+use crate::{audio, prompt, settings::Quality, text};
+use std::path::Path;
+use std::time::Instant;
+use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
+
+#[derive(Debug, thiserror::Error)]
+pub enum EngineError {
+    #[error("could not load the model: {0}")]
+    Load(String),
+    #[error("speech recognition failed: {0}")]
+    Run(String),
+}
+
+#[derive(Debug, Clone)]
+pub struct Options {
+    /// "auto" or a language code.
+    pub language: String,
+    /// Languages "auto" may choose from. Empty = any language.
+    pub auto_languages: Vec<String>,
+    pub iraqi_hint: bool,
+    pub vocabulary: String,
+    pub spoken_commands: bool,
+    pub quality: Quality,
+    pub threads: usize,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Options {
+            language: "auto".into(),
+            auto_languages: vec!["ar".into(), "en".into()],
+            iraqi_hint: true,
+            vocabulary: String::new(),
+            spoken_commands: true,
+            quality: Quality::Fast,
+            threads: 4,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Transcript {
+    /// Text ready to type.
+    pub text: String,
+    /// What Whisper returned before cleaning.
+    pub raw: String,
+    pub language: String,
+    pub audio_secs: f32,
+    pub elapsed_ms: u128,
+}
+
+pub struct Engine {
+    ctx: WhisperContext,
+    pub gpu: bool,
+}
+
+static LOG_HOOK: std::sync::Once = std::sync::Once::new();
+
+impl Engine {
+    pub fn load(model: &Path, use_gpu: bool) -> Result<Engine, EngineError> {
+        // Keep whisper.cpp's own console output quiet.
+        LOG_HOOK.call_once(whisper_rs::install_logging_hooks);
+        if !crate::models::looks_like_model(model) {
+            return Err(EngineError::Load(format!(
+                "{} is not a whisper model file",
+                model.display()
+            )));
+        }
+        let mut p = WhisperContextParameters::default();
+        p.use_gpu(use_gpu);
+        let path = model
+            .to_str()
+            .ok_or_else(|| EngineError::Load("model path is not valid text".into()))?;
+        let ctx = WhisperContext::new_with_params(path, p)
+            .map_err(|e| EngineError::Load(e.to_string()))?;
+        Ok(Engine { ctx, gpu: use_gpu })
+    }
+
+    pub fn is_multilingual(&self) -> bool {
+        self.ctx.is_multilingual()
+    }
+
+    /// Transcribe 16 kHz mono audio. Returns empty text for silence.
+    pub fn transcribe(&self, samples16k: &[f32], o: &Options) -> Result<Transcript, EngineError> {
+        let start = Instant::now();
+        let audio_secs = samples16k.len() as f32 / audio::WHISPER_RATE as f32;
+        let empty = |lang: &str| Transcript {
+            text: String::new(),
+            raw: String::new(),
+            language: lang.to_string(),
+            audio_secs,
+            elapsed_ms: start.elapsed().as_millis(),
+        };
+        if audio::is_silent(samples16k, audio::WHISPER_RATE) {
+            return Ok(empty(&o.language));
+        }
+        let samples = audio::pad_to_min(samples16k.to_vec(), audio::WHISPER_RATE, 1100);
+        let mut state = self
+            .ctx
+            .create_state()
+            .map_err(|e| EngineError::Run(e.to_string()))?;
+        let threads = o.threads.max(1);
+
+        let lang = if o.language == "auto" && self.is_multilingual() {
+            self.pick_language(&mut state, &samples, &o.auto_languages, threads)?
+        } else if self.is_multilingual() {
+            o.language.clone()
+        } else {
+            "en".to_string()
+        };
+
+        let strategy = match o.quality {
+            Quality::Fast => SamplingStrategy::Greedy { best_of: 1 },
+            Quality::Accurate => SamplingStrategy::BeamSearch {
+                beam_size: 5,
+                patience: -1.0,
+            },
+        };
+        let mut params = FullParams::new(strategy);
+        params.set_n_threads(threads as i32);
+        params.set_translate(false);
+        params.set_language(Some(Box::leak(lang.clone().into_boxed_str())));
+        params.set_print_special(false);
+        params.set_print_progress(false);
+        params.set_print_realtime(false);
+        params.set_print_timestamps(false);
+        params.set_no_timestamps(true);
+        params.set_suppress_blank(true);
+        params.set_suppress_nst(true);
+        params.set_no_context(true);
+        let prompt_text = prompt::build(&lang, o.iraqi_hint, &o.vocabulary);
+        if let Some(p) = &prompt_text {
+            params.set_initial_prompt(p);
+        }
+        state
+            .full(params, &samples)
+            .map_err(|e| EngineError::Run(e.to_string()))?;
+
+        let mut raw = String::new();
+        for seg in state.as_iter() {
+            // Skip segments Whisper itself thinks are not speech.
+            if seg.no_speech_probability() > 0.8 {
+                continue;
+            }
+            if let Ok(s) = seg.to_str_lossy() {
+                raw.push_str(&s);
+            }
+        }
+        let mut out = text::finalize(&raw, o.spoken_commands);
+        if prompt::is_prompt_echo(&out, prompt_text.as_deref()) {
+            out.clear();
+        }
+        Ok(Transcript {
+            text: out,
+            raw: raw.trim().to_string(),
+            language: lang,
+            audio_secs,
+            elapsed_ms: start.elapsed().as_millis(),
+        })
+    }
+
+    /// Detect the spoken language, but only choose among `allowed`.
+    fn pick_language(
+        &self,
+        state: &mut whisper_rs::WhisperState,
+        samples: &[f32],
+        allowed: &[String],
+        threads: usize,
+    ) -> Result<String, EngineError> {
+        state
+            .pcm_to_mel(samples, threads)
+            .map_err(|e| EngineError::Run(e.to_string()))?;
+        let (best, probs) = state
+            .lang_detect(0, threads)
+            .map_err(|e| EngineError::Run(e.to_string()))?;
+        if allowed.is_empty() {
+            return Ok(whisper_rs::get_lang_str(best).unwrap_or("en").to_string());
+        }
+        let mut choice = allowed[0].clone();
+        let mut top = f32::MIN;
+        for code in allowed {
+            if let Some(id) = whisper_rs::get_lang_id(code) {
+                let p = probs.get(id as usize).copied().unwrap_or(0.0);
+                if p > top {
+                    top = p;
+                    choice = code.clone();
+                }
+            }
+        }
+        Ok(choice)
+    }
+}

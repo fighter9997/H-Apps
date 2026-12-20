@@ -1,0 +1,18 @@
+[package]
+name = "hvoice-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "hvoice-cli"
+path = "src/main.rs"
+
+[features]
+default = []
+metal = ["hvoice-core/metal"]
+
+[dependencies]
+hvoice-core = { path = "../core" }
+hound = "3.5"
+serde_json = "1"
