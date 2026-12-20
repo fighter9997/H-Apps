@@ -1,8 +1,9 @@
 name: H! Plainsy
 
-# Runs the tests and builds the Android app. The APKs go to a draft release
-# (visible only to the repo owner); the owner signs them with the H! release
-# key and publishes them by hand.
+# Tests H! Plainsy and builds it for Android, iPhone (build check only) and the
+# web. Built files go to a draft release, seen only by the repo owner, who signs
+# the APKs with the H! release key and publishes them by hand.
+# The web app goes live on Netlify only when started by hand with deploy_web.
 
 on:
   push:
@@ -11,6 +12,11 @@ on:
   pull_request:
     paths: ["apps/plainsy/**", ".github/workflows/plainsy.yaml"]
   workflow_dispatch:
+    inputs:
+      deploy_web:
+        description: "Publish the web app to plainsy.netlify.app (needs the NETLIFY_AUTH_TOKEN secret)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -71,8 +77,81 @@ jobs:
             cp "$f" "out/h-plainsy-${abi}-unsigned-key.apk"
           done
           ls -l out
-          gh release delete plainsy-ci-build --yes --cleanup-tag || true
-          gh release create plainsy-ci-build out/*.apk --draft \
-            --title "H! Plainsy CI build ${GITHUB_SHA::7}" \
-            --notes "Built from ${GITHUB_SHA}. Draft only: signed and published by hand." \
-            --target "${GITHUB_SHA}"
+          title="H! Plainsy CI build"
+          gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --jq ".[] | select(.draft and .name == \"$title\") | .id" \
+            | xargs -r -I{} gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/{}"
+          gh release create "plainsy-ci-build" out/*.apk --draft \
+            --target "${GITHUB_SHA}" --title "$title" \
+            --notes "Built from ${GITHUB_SHA}. Draft only: signed and published by hand."
+
+  web:
+    needs: test
+    # Pinned: on the newer image, installing the browser libraries stalled.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.50.x"
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      # The app's own Dart cleaning code, compiled to JavaScript.
+      - name: Build the web app (Safari, for iPhone)
+        run: python3 tool/build_site.py --dart dart
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      # Real browsers at iPhone size: WebKit, the engine Safari uses, and Chromium, light and dark.
+      - name: Test the web app in real browsers
+        id: e2e
+        continue-on-error: true
+        timeout-minutes: 15
+        working-directory: apps/plainsy/tool/e2e
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium webkit
+          node run.mjs ../../build/site ../../test/fixtures ../../build/e2e
+      - name: Put the web app and browser screenshots on a draft release
+        if: always() && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p build/e2e build/site
+          (cd build/site && zip -qr "$RUNNER_TEMP/h-plainsy-web.zip" .)
+          (cd build/e2e && zip -qr "$RUNNER_TEMP/h-plainsy-browser-tests.zip" . || true)
+          title="H! Plainsy web build"
+          gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --jq ".[] | select(.draft and .name == \"$title\") | .id" \
+            | xargs -r -I{} gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/{}"
+          gh release create "plainsy-web-build" "$RUNNER_TEMP"/h-plainsy-*.zip --draft \
+            --target "${GITHUB_SHA}" --title "$title" \
+            --notes "Web app and browser test screenshots from ${GITHUB_SHA::7}. Draft only."
+      # Only a build that passed the browser tests goes live, and only when asked.
+      - name: Publish the web app to Netlify
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.deploy_web && env.NETLIFY_AUTH_TOKEN != '' && steps.e2e.outcome == 'success' }}
+        run: |
+          npx -y netlify-cli@latest deploy --dir build/site --prod --site 31cb6f5c-7576-4379-90d0-d2c872376fb1 --message "H-Apps ${GITHUB_SHA::7}" --json > deploy.json
+          node -e "console.log('Deploy ' + require('./deploy.json').deploy_id)"
+      - name: Fail when the browser tests failed
+        if: ${{ steps.e2e.outcome != 'success' }}
+        run: exit 1
+
+  ios-check:
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.50.x"
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter build ios --release --no-codesign --flavor production -t lib/main_production.dart

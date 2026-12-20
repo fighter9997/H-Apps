@@ -1,0 +1,175 @@
+name: H! Plainsy device tests
+
+# Runs Plainsy on a real Android emulator and a real iOS simulator:
+# - the whole app through integration_test/device_test.dart, on both;
+# - the release APK through Android's own Share, Open with, gallery,
+#   rotation and dark mode (tool/device/android_check.py);
+# - the iPhone web app in the simulator's own Safari.
+# Screenshots and reports go to draft releases, seen only by the repo owner.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["apps/plainsy/**", ".github/workflows/plainsy_device_tests.yaml"]
+
+defaults:
+  run:
+    working-directory: apps/plainsy
+
+concurrency:
+  group: device-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk space for the emulator image
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/powershell /usr/share/swift \
+            /usr/local/lib/node_modules /opt/microsoft /opt/google/chrome
+          sudo docker image prune --all --force >/dev/null 2>&1 || true
+          df -h / | tail -1
+      - name: Let the emulator use hardware speed (KVM)
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: "3.50.x"
+      - run: flutter pub get
+      - name: Make the test photos (Ultra HDR too)
+        run: |
+          flutter test test/core/gain_map_test.dart
+          python3 tool/device/make_fixtures.py
+          mkdir -p build/device-fixtures
+          cp test/fixtures/photo.jpg test/fixtures/plain.jpg test/fixtures/photo.png build/device-fixtures/
+          cp build/hdr/ultra_hdr_source.jpg build/device-fixtures/ultra_hdr.jpg
+      - name: Build the release APK for the emulator
+        run: |
+          flutter build apk --release --flavor production -t lib/main_production.dart --target-platform android-x64
+          # The test app too, before the emulator starts: Gradle and the
+          # emulator together run the runner out of memory.
+          flutter build apk --debug --flavor production -t integration_test/device_test.dart --target-platform android-x64
+          (cd android && ./gradlew --stop) || true
+          rm -rf "$PWD/build/app/intermediates" "$PWD/build/app/tmp" "$HOME/.gradle/caches"
+          df -h / | tail -1
+      - run: pip install pillow
+      - name: Run on the Android emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          working-directory: apps/plainsy
+          script: bash tool/device/android_run.sh
+      - name: Keep the screenshots and reports
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p build/device-android
+          echo "commit ${GITHUB_SHA}" > build/device-android/commit.txt
+          (cd build/device-android && zip -qr "$RUNNER_TEMP/device-tests-android.zip" . || true)
+          title="H! Plainsy device tests: android"
+          gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --jq ".[] | select(.draft and .name == \"$title\") | .id" \
+            | xargs -r -I{} gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/{}"
+          gh release create "plainsy-device-tests-android" "$RUNNER_TEMP/device-tests-android.zip" --draft \
+            --target "${GITHUB_SHA}" --title "$title" \
+            --notes "Screenshots and reports from ${GITHUB_SHA::7}. Draft: seen only by the repo owner."
+
+  ios:
+    # Long job on macOS: runs only when started by hand.
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-15
+    timeout-minutes: 75
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: "3.50.x"
+      - run: flutter pub get
+      - name: Make the test photos (Ultra HDR too)
+        run: |
+          flutter test test/core/gain_map_test.dart
+          python3 tool/device/make_fixtures.py
+      - name: Start an iPhone simulator
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 tool/device/pick_iphone.py)
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl list devices | grep "$UDID"
+          # Let Plainsy save to Photos without the system question.
+          xcrun simctl privacy "$UDID" grant photos-add com.plainsy.app || true
+          xcrun simctl privacy "$UDID" grant photos com.plainsy.app || true
+      - name: Run the whole app on the iPhone simulator
+        id: app
+        continue-on-error: true
+        timeout-minutes: 25
+        run: |
+          mkdir -p build/device
+          set -o pipefail
+          # Open in Maps sends Plainsy to the background, where the test
+          # cannot go on. Every few seconds, keep a picture of the screen
+          # (so the Maps screen is on record) and bring Plainsy back.
+          (n=0; while sleep 4; do
+             n=$(( (n+1) % 40 )); xcrun simctl io "$UDID" screenshot "build/device/ios-watch-$(printf %03d $n).png" >/dev/null 2>&1
+             xcrun simctl launch "$UDID" com.plainsy.app >/dev/null 2>&1
+           done) &
+          watcher=$!
+          trap 'kill $watcher 2>/dev/null' EXIT
+          flutter drive --driver=test_driver/integration_test.dart \
+            --target=integration_test/device_test.dart \
+            --flavor production -d "$UDID" 2>&1 | tee build/device/ios-drive.log
+      - name: Open the iPhone web app in the simulator's Safari
+        id: safari
+        continue-on-error: true
+        run: |
+          python3 tool/build_site.py --dart dart
+          mkdir -p build/device
+          (cd build/site && python3 -m http.server 8765 >/dev/null 2>&1 &)
+          sleep 2
+          curl -fsS http://localhost:8765/ >/dev/null
+          xcrun simctl ui "$UDID" appearance light
+          xcrun simctl openurl "$UDID" "http://localhost:8765/"
+          sleep 15
+          xcrun simctl io "$UDID" screenshot build/device/ios-safari-01-light.png
+          xcrun simctl ui "$UDID" appearance dark
+          xcrun simctl openurl "$UDID" "http://localhost:8765/?reload=1"
+          sleep 12
+          xcrun simctl io "$UDID" screenshot build/device/ios-safari-02-dark.png
+      - name: Keep the screenshots and reports
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p build/device
+          echo "commit ${GITHUB_SHA}" > build/device/commit.txt
+          (cd build/device && zip -qr "$RUNNER_TEMP/device-tests-ios.zip" . || true)
+          title="H! Plainsy device tests: ios"
+          gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --jq ".[] | select(.draft and .name == \"$title\") | .id" \
+            | xargs -r -I{} gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/{}"
+          gh release create "plainsy-device-tests-ios" "$RUNNER_TEMP/device-tests-ios.zip" --draft \
+            --target "${GITHUB_SHA}" --title "$title" \
+            --notes "Screenshots and reports from ${GITHUB_SHA::7}. Draft: seen only by the repo owner."
+      - name: Fail when a device test failed
+        if: ${{ steps.app.outcome != 'success' || steps.safari.outcome != 'success' }}
+        run: exit 1
