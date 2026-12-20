@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self' file:">
+<title>H! Twins</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo">H!</span><div><h1>H! Twins</h1><p data-t="tagline"></p></div></div>
+  <button id="langBtn" class="ghost" type="button"></button>
+</header>
+
+<main class="layout">
+  <aside class="side">
+    <article class="card">
+      <h2><span class="n">1</span><span data-t="step1"></span></h2>
+      <div id="drop" class="drop" tabindex="0">
+        <p class="muted small" data-t="drop"></p>
+        <button id="addFolder" class="primary" type="button" data-t="addFolder"></button>
+      </div>
+      <ul id="folders" class="folders"></ul>
+      <p id="folderMsg" class="msg" role="status"></p>
+    </article>
+
+    <article class="card">
+      <h2><span class="n">2</span><span data-t="step2"></span></h2>
+      <div class="seg" role="radiogroup" id="mode">
+        <label><input type="radio" name="mode" value="similar" checked><span data-t="modeSimilar"></span></label>
+        <label><input type="radio" name="mode" value="exact"><span data-t="modeExact"></span></label>
+      </div>
+      <p id="modeHint" class="muted small"></p>
+      <div id="levelBox">
+        <p class="label" data-t="level"></p>
+        <div class="seg small" role="radiogroup" id="level">
+          <label><input type="radio" name="level" value="strict"><span data-t="strict"></span></label>
+          <label><input type="radio" name="level" value="normal" checked><span data-t="normal"></span></label>
+          <label><input type="radio" name="level" value="loose"><span data-t="loose"></span></label>
+        </div>
+      </div>
+    </article>
+
+    <div class="scanBox">
+      <button id="scanBtn" class="primary big wide" type="button" data-t="scan"></button>
+      <div id="progress" class="hidden">
+        <p id="progText" class="small" role="status"></p>
+        <div class="bar"><i id="progBar"></i></div>
+        <button id="cancelBtn" class="ghost small" type="button" data-t="cancel"></button>
+      </div>
+      <p id="scanMsg" class="msg" role="alert"></p>
+      <p class="muted small privacy" data-t="privacy"></p>
+    </div>
+  </aside>
+
+  <section class="results">
+    <div id="empty" class="emptyState">
+      <div class="twinsArt" aria-hidden="true"><i></i><i></i></div>
+      <p class="big" data-t="emptyTitle"></p>
+      <p class="muted" data-t="emptyText"></p>
+    </div>
+
+    <div id="summary" class="card hidden">
+      <p id="sumText" class="big" role="status"></p>
+      <p id="sumSub" class="muted small"></p>
+      <div class="row tools">
+        <label class="inline"><span data-t="keepRule"></span>
+          <select id="rule">
+            <option value="best" data-t="ruleBest"></option>
+            <option value="oldest" data-t="ruleOldest"></option>
+            <option value="newest" data-t="ruleNewest"></option>
+          </select>
+        </label>
+        <button id="autoMark" class="primary" type="button" data-t="autoMark"></button>
+        <button id="clearMarks" class="ghost" type="button" data-t="clearMarks"></button>
+        <div class="seg small" role="radiogroup" id="filter">
+          <label><input type="radio" name="filter" value="all" checked><span data-t="fAll"></span></label>
+          <label><input type="radio" name="filter" value="exact"><span data-t="fExact"></span></label>
+          <label><input type="radio" name="filter" value="similar"><span data-t="fSimilar"></span></label>
+        </div>
+      </div>
+    </div>
+
+    <div id="doneMsg" class="notice hidden" role="status"></div>
+    <div id="groups"></div>
+    <button id="moreBtn" class="ghost wide hidden" type="button"></button>
+  </section>
+</main>
+
+<footer id="actionBar" class="actionBar hidden">
+  <span id="markedText"></span>
+  <span id="actionMsg" class="msg" role="alert"></span>
+  <button id="trashBtn" class="danger" type="button" data-t="trash"></button>
+</footer>
+
+<div id="viewer" class="viewer hidden" role="dialog" aria-modal="true" aria-labelledby="viewerTitle">
+  <div class="viewerTop">
+    <strong id="viewerTitle"></strong>
+    <button id="viewerClose" class="ghost" type="button" data-t="close"></button>
+  </div>
+  <div class="panes">
+    <div class="pane" data-pane="0"><select class="paneSel"></select><div class="paneImg"><img alt=""></div><p class="paneMeta small" dir="auto"></p><label class="mark"><input type="checkbox"><span data-t="markOne"></span></label></div>
+    <div class="pane" data-pane="1"><select class="paneSel"></select><div class="paneImg"><img alt=""></div><p class="paneMeta small" dir="auto"></p><label class="mark"><input type="checkbox"><span data-t="markOne"></span></label></div>
+  </div>
+</div>
+
+<script src="i18n.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
