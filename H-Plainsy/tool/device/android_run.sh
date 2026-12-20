@@ -14,11 +14,15 @@ adb logcat -G 16M >/dev/null 2>&1 || true
 # Open in Maps sends Plainsy to the background, where the test cannot go
 # on. Every few seconds, when another app has the screen, keep a picture of
 # it (so the maps screen is on record) and bring Plainsy back to the front.
-(n=0; while sleep 4; do
+# It waits until flutter drive has opened Plainsy itself: starting the app
+# any earlier would start it without the test, and the test never connects.
+(n=0; seen=0; while sleep 4; do
    focus=$(adb shell dumpsys window 2>/dev/null | grep -m1 mCurrentFocus || true)
    case "$focus" in
-     *com.plainsy.app*|"") ;;
-     *) n=$(( (n+1) % 20 ))
+     *com.plainsy.app*) seen=1 ;;
+     ""|*=null*) ;;
+     *) [ "$seen" = 1 ] || continue
+        n=$(( (n+1) % 20 ))
         adb exec-out screencap -p > "$out/watch-$(printf %02d $n).png" 2>/dev/null || true
         echo "watcher: bringing Plainsy back from: $focus"
         adb shell am start -a android.intent.action.MAIN \
