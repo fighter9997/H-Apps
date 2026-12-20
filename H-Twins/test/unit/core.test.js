@@ -42,7 +42,7 @@ test('normalizeRoots drops missing folders and folders inside others', () => {
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
-test('walk never follows links out of the picked folder', { skip: process.platform === 'win32' && 'symlinks need admin rights on Windows' }, async () => {
+test('walk never follows links or junctions out of the picked folder', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'h-twins-u-'));
   const inside = path.join(tmp, 'picked');
   const outside = path.join(tmp, 'outside');
@@ -53,8 +53,9 @@ test('walk never follows links out of the picked folder', { skip: process.platfo
   fs.writeFileSync(path.join(inside, 'notes.txt'), 'x');
   fs.writeFileSync(path.join(inside, 'empty.jpg'), '');
   fs.writeFileSync(path.join(outside, 'c.jpg'), 'ccc');
-  fs.symlinkSync(outside, path.join(inside, 'link-dir'));
-  fs.symlinkSync(path.join(outside, 'c.jpg'), path.join(inside, 'link.jpg'));
+  // A folder link (a junction on Windows, which needs no admin rights).
+  fs.symlinkSync(outside, path.join(inside, 'link-dir'), process.platform === 'win32' ? 'junction' : 'dir');
+  if (process.platform !== 'win32') fs.symlinkSync(path.join(outside, 'c.jpg'), path.join(inside, 'link.jpg'));
   fs.mkdirSync(path.join(inside, 'Old.photoslibrary'));
   fs.writeFileSync(path.join(inside, 'Old.photoslibrary', 'd.jpg'), 'ddd');
   const { files } = await walk(normalizeRoots([inside]));
