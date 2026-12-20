@@ -1,0 +1,190 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const { parseWhisperJson, sentences, wordsBetween, isHallucination } = require('../../src/core/transcript');
+const cap = require('../../src/core/captions');
+const { findHighlights, snapToSentences, titleOf } = require('../../src/core/highlights');
+const { planClip, planClips, SHAPES, safeName } = require('../../src/core/clips');
+const { createStore, projectId } = require('../../src/core/store');
+const { whisperLang, blend } = require('../../src/core/pipeline');
+const { buildArgs, IRAQI_PROMPT } = require('../../src/core/whisper');
+const models = require('../../src/core/models');
+
+function words(text, start = 0, step = 0.45) {
+  return text.split(' ').map((w, i) => ({ w, s: start + i * step, e: start + i * step + step * 0.85 }));
+}
+
+test('whisper JSON: special tokens and broken bytes are dropped, multi-word segments split', () => {
+  const js = {
+    result: { language: 'ar' },
+    transcription: [
+      { offsets: { from: 0, to: 300 }, text: '[_BEG_]' },
+      { offsets: { from: 300, to: 900 }, text: ' شلونك' },
+      { offsets: { from: 900, to: 1500 }, text: ' گلبي\uFFFD' },
+      { offsets: { from: 1500, to: 2500 }, text: ' how are you' },
+    ],
+  };
+  const r = parseWhisperJson(JSON.stringify(js));
+  assert.equal(r.language, 'ar');
+  assert.deepEqual(r.words.map((w) => w.w), ['شلونك', 'گلبي', 'how', 'are', 'you']);
+  assert.ok(r.words[2].s >= 1.5 && r.words[4].e <= 2.5 + 1e-9);
+  for (let i = 1; i < r.words.length; i++) assert.ok(r.words[i].s >= r.words[i - 1].s);
+});
+
+test('invented subtitle credits are removed, real speech kept', () => {
+  assert.ok(isHallucination('ترجمة نانسي قنقر'));
+  assert.ok(isHallucination('Thanks for watching!'));
+  assert.ok(!isHallucination('Thanks for coming to the meetup, here is the plan.'));
+  const js = { transcription: [...'اليوم نحچي عن الفلوس.'.split(' '), ...'ترجمة نانسي قنقر'.split(' ')].map((w, i) => ({ offsets: { from: i * 400, to: i * 400 + 350 }, text: ` ${w}` })) };
+  assert.deepEqual(parseWhisperJson(js).words.map((w) => w.w), ['اليوم', 'نحچي', 'عن', 'الفلوس.']);
+});
+
+test('sentences end on . ? ؟ and long pauses', () => {
+  const ws = [...words('Why save? ليش ما نحوش؟'), { w: 'after', s: 10, e: 10.3 }];
+  const ss = sentences(ws);
+  assert.deepEqual(ss.map((s) => s.text), ['Why save?', 'ليش ما نحوش؟', 'after']);
+});
+
+test('wordsBetween makes times relative and clips to the range', () => {
+  const ws = words('a b c d e', 0, 1);
+  const r = wordsBetween(ws, 1, 3);
+  assert.deepEqual(r.map((w) => w.w), ['b', 'c']);
+  assert.equal(r[0].s, 0);
+});
+
+test('captions: Arabic, Iraqi letters and English go into a valid ASS file', () => {
+  const ws = words('شلونك گلبي چا وين رايح؟ This is the one habit');
+  for (const style of cap.STYLE_IDS) {
+    const ass = cap.captionsToAss(ws, 1080, 1920, { style });
+    assert.match(ass, /PlayResX: 1080/);
+    assert.match(ass, /,-1\n/); // base direction from the text (RTL for Arabic)
+    assert.ok(ass.includes('گلبي'));
+    assert.ok(!/NaN/.test(ass), style);
+    const dl = ass.split('\n').filter((l) => l.startsWith('Dialogue:'));
+    assert.ok(dl.length > 0);
+  }
+  // the glass style draws one box per line
+  assert.match(cap.captionsToAss(ws, 1080, 1920, { style: 'glass' }), /,4,\d+,0,/);
+});
+
+test('caption pages break at punctuation and pauses', () => {
+  const ws = [...words('one two three four five six'), { w: 'later', s: 9, e: 9.3 }];
+  const ps = cap.pages(ws, { maxWords: 4 });
+  assert.deepEqual(ps.map((p) => p.words.length), [4, 2, 1]);
+  assert.ok(ps[0].end <= ps[1].start + 1e-9);
+});
+
+test('caption text cannot break the ASS file', () => {
+  const ass = cap.captionsToAss([{ w: '{\\pos(0,0)}hi', s: 0, e: 1 }], 1080, 1920, { style: 'clean' });
+  assert.ok(!ass.includes('{\\pos'));
+});
+
+test('ASS colors are &HAABBGGRR', () => {
+  assert.equal(cap.assColor('#ffd23f'), '&H003FD2FF');
+  assert.equal(cap.assColor('#000000', 0x7f), '&H7F000000');
+});
+
+test('SRT from words', () => {
+  const srt = cap.wordsToSrt(words('ليش الناس ما تحوش؟ Pay yourself first.'));
+  assert.match(srt, /^1\n00:00:00,000 --> /);
+  assert.ok(srt.includes('ليش الناس ما تحوش؟'));
+});
+
+test('highlights: picks hooks, never overlaps, respects length', () => {
+  const script =
+    'Hello everyone and welcome back. Today is a normal day. ' +
+    'Why do most people never save any money? The truth is simple, they spend first! Pay yourself first every month and it changes everything. ' +
+    'We went to the store. It was fine. Nothing happened there. The weather was okay. ' +
+    'ليش أغلب الناس ما يحوشون؟ الحقيقة بسيطة، يصرفون أول شي! والله هاي أكبر غلطة. ' +
+    'And then we talked about other things. That was the end.';
+  const ws = words(script);
+  const hs = findHighlights(ws, { min: 6, target: 10, max: 16, count: 3 });
+  assert.ok(hs.length >= 2);
+  for (const h of hs) assert.ok(h.duration >= 6 - 0.5 && h.duration <= 16 + 0.5, String(h.duration));
+  for (let i = 0; i < hs.length; i++) for (let j = i + 1; j < hs.length; j++) assert.ok(hs[i].end <= hs[j].start || hs[j].end <= hs[i].start);
+  assert.ok(/Why do most|ليش/.test(hs[0].title), hs[0].title);
+  assert.ok(hs[0].score >= hs[hs.length - 1].score);
+  assert.ok(hs[0].reasons.includes('question'));
+});
+
+test('highlights: a video shorter than one clip gives one clip, empty gives none', () => {
+  assert.equal(findHighlights(words('short talk here.'), { min: 20, target: 30, max: 40 }).length, 1);
+  assert.deepEqual(findHighlights([]), []);
+});
+
+test('snap moves edges to sentence edges', () => {
+  const ws = words('One two. Three four. Five six.', 0, 1);
+  const r = snapToSentences(ws, 1.6, 4.1);
+  assert.equal(r.start, 2);
+  assert.ok(Math.abs(r.end - 3.85) < 1e-9);
+});
+
+test('titles are cut at a word', () => {
+  assert.equal(titleOf('short'), 'short');
+  const t = titleOf('word '.repeat(40));
+  assert.ok(t.endsWith('…') && t.length <= 61);
+});
+
+test('clip plan: cut, reframe, captions, cover and SRT', () => {
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'h-clip-unit-'));
+  const info = { duration: 120, fps: 30, hasAudio: true };
+  const ws = words('ليش الناس ما تحوش؟ Pay yourself first.', 10);
+  const jobs = planClip({ id: 'c1', start: 10, end: 20, title: 'ليش؟ / test', framing: 'crop', focusX: 0.3 }, { input: '/v/in.mp4', info, words: ws, shape: '9:16', captions: { style: 'pulse' }, cover: true, srt: true, outDir: out });
+  assert.deepEqual(jobs.map((j) => j.kind), ['video', 'srt', 'cover']);
+  const v = jobs[0];
+  assert.equal(v.args[v.args.indexOf('-ss') + 1], '10.000');
+  assert.equal(v.args[v.args.indexOf('-t') + 1], '10.000');
+  assert.match(v.args[v.args.indexOf('-filter_complex') + 1], /crop=1080:1920.*ass=captions\.ass:fontsdir=fonts\[v\]$/);
+  assert.ok(v.files['captions.ass'].includes('ليش'));
+  assert.ok(!path.basename(v.output).includes('/'));
+  assert.equal(safeName('a:b?c'), 'a b c');
+  // no captions, no SRT when off or no words
+  const j2 = planClip({ id: 'c2', start: 0, end: 5 }, { input: '/v/in.mp4', info, words: [], shape: '1:1', captions: null, outDir: out });
+  assert.deepEqual(j2.map((j) => j.kind), ['video']);
+  assert.doesNotMatch(j2[0].args.join(' '), /ass=/);
+  assert.throws(() => planClip({ start: 5, end: 5.5 }, { input: '/v', info, outDir: out }), /one second/);
+  // names never collide within one export
+  const many = planClips([{ id: 'a', start: 0, end: 5, title: 'x' }, { id: 'b', start: 5, end: 10, title: 'x' }], { input: '/v/in.mp4', info, shape: '9:16', outDir: out });
+  assert.notEqual(many[0].output, many[1].output);
+  assert.deepEqual(Object.keys(SHAPES), ['9:16', '1:1', '4:5', '16:9']);
+  fs.rmSync(out, { recursive: true, force: true });
+});
+
+test('store keeps projects and settings, and refuses odd ids', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'h-clip-store-'));
+  const st = createStore(dir);
+  const id = projectId(path.join(dir, 'v.mp4'), 10, 1000);
+  assert.match(id, /^[0-9a-f]{16}$/);
+  st.saveProject({ id, path: path.join(dir, 'v.mp4'), name: 'v.mp4', duration: 60, clips: [{ id: 'c1' }], words: [] });
+  assert.equal(st.loadProject(id).name, 'v.mp4');
+  assert.equal(st.listProjects()[0].missing, true);
+  assert.throws(() => st.loadProject('../../etc/passwd'), /Bad project id/);
+  st.setSettings({ uiLang: 'ar' });
+  assert.equal(st.setSettings({ theme: 'dark' }).uiLang, 'ar');
+  st.removeProject(id);
+  assert.equal(st.listProjects().length, 0);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('language choices map to whisper; Iraqi uses Arabic with the dialect prompt', () => {
+  assert.equal(whisperLang('iq'), 'ar');
+  assert.equal(whisperLang('xx'), 'auto');
+  const a = buildArgs({ model: 'm', wav: 'w', outBase: 'o', language: 'ar', iraqi: true });
+  assert.equal(a[a.indexOf('--prompt') + 1], IRAQI_PROMPT);
+  assert.ok(a.includes('-sow') && a.includes('-oj'));
+  assert.ok(!buildArgs({ model: 'm', wav: 'w', outBase: 'o', language: 'en' }).includes('--prompt'));
+});
+
+test('smart ranking blends scores and keeps titles', () => {
+  const r = blend([{ id: 'a', score: 90, title: 'A' }, { id: 'b', score: 60, title: 'B', llmScore: 10, llmTitle: 'Best' }]);
+  assert.equal(r[0].id, 'b');
+  assert.equal(r[0].title, 'Best');
+});
+
+test('models: every download is https from Hugging Face', () => {
+  for (const m of Object.values(models.MODELS)) assert.match(m.url, /^https:\/\/huggingface\.co\//);
+});

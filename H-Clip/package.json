@@ -2,7 +2,7 @@
   "name": "h-clip",
   "productName": "H! Clip",
   "version": "1.0.0",
-  "description": "Turn a long video into short clips with captions. Free, offline, no watermark.",
+  "description": "Long video in, short captioned clips out. Free, offline, no watermark.",
   "main": "src/main/main.js",
   "author": "H!",
   "license": "GPL-3.0-or-later",
@@ -45,7 +45,9 @@
       {
         "from": "engines/${platform}-${arch}",
         "to": "engines",
-        "filter": ["**/*"]
+        "filter": [
+          "**/*"
+        ]
       }
     ],
     "asarUnpack": [

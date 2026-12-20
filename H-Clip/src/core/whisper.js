@@ -47,7 +47,10 @@ function transcribeWav(wav, { model, language, iraqi, prompt, offset = 0, onProg
   const outBase = path.join(dir, 'out');
   const args = buildArgs({ model, wav, outBase, language, iraqi, prompt });
   return new Promise((resolve, reject) => {
-    const child = spawn(exe, args, { windowsHide: true });
+    // Tests point H_CLIP_WHISPER at a stand-in script; run it with the app's own Node.
+    const child = exe.endsWith('.js')
+      ? spawn(process.execPath, [exe, ...args], { windowsHide: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } })
+      : spawn(exe, args, { windowsHide: true });
     let log = '';
     const abort = () => child.kill('SIGKILL');
     if (signal) {

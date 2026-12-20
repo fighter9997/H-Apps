@@ -1,0 +1,138 @@
+'use strict';
+
+// The whole job from a long video to ready-to-edit clips:
+//   1. make sure the models are on this computer (download once)
+//   2. listen to the whole video (fast model) and find the best moments
+//   3. optionally let the local language model re-rank them and write titles
+//   4. listen again to just those moments with the accurate model, so the
+//      captions people will see are as right as possible
+// Every stage reports progress and can be cancelled.
+
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const models = require('./models');
+const { transcribeVideo, transcribeWav, extractAudio } = require('./whisper');
+const { findHighlights, titleOf } = require('./highlights');
+
+function sentenceOf(text) {
+  const m = /^.*?[.!?؟…](\s|$)/.exec(text);
+  return m ? m[0].trim() : text;
+}
+
+const LENGTHS = {
+  short: { min: 15, target: 28, max: 40 },
+  medium: { min: 25, target: 45, max: 70 },
+  long: { min: 45, target: 75, max: 110 },
+};
+
+// language: 'auto' | 'ar' | 'iq' (Iraqi Arabic) | 'en'
+function whisperLang(language) {
+  if (language === 'iq') return 'ar';
+  return ['ar', 'en'].includes(language) ? language : 'auto';
+}
+
+// Weights the editor-style score with the model's 1..10; a clip the model
+// did not answer for counts as a middling 5, so it is neither helped nor hurt.
+function blend(clips) {
+  return clips
+    .map((c) => ({ ...c, score: Math.round(0.4 * c.score + 0.6 * (40 + (c.llmScore || 5) * 6)), title: c.llmTitle || c.title }))
+    .sort((a, b) => b.score - a.score);
+}
+
+async function analyze(opts, { base, onUpdate, signal } = {}) {
+  const { input, info } = opts;
+  const language = opts.language || 'auto';
+  const iraqi = language === 'iq';
+  const findModel = opts.findModel || 'whisper-turbo';
+  const captionModel = opts.captionModel || 'whisper-turbo';
+  const count = Math.max(1, Math.min(20, Number(opts.count) || 6));
+  const len = LENGTHS[opts.length] || LENGTHS.medium;
+  const send = (stage, progress, extra) => onUpdate && onUpdate({ stage, progress, ...extra });
+  const check = () => {
+    if (signal && signal.aborted) throw Object.assign(new Error('Cancelled'), { cancelled: true });
+  };
+
+  // 1. models
+  const need = [...new Set([findModel, captionModel, ...(opts.smart && opts.llmModel ? [opts.llmModel] : [])])];
+  for (const id of need) {
+    if (models.isReady(base, id)) continue;
+    send('download', 0, { model: id });
+    await models.download(base, id, { signal, onProgress: ({ received, total }) => send('download', total ? received / total : 0, { model: id, received, total }) });
+  }
+  check();
+
+  // 2. whole video, or reuse a transcript made earlier with the same settings
+  let words = opts.words;
+  let detected = opts.detectedLanguage || null;
+  if (!words) {
+    send('listen', 0);
+    const r = await transcribeVideo(input, {
+      model: models.modelPath(base, findModel),
+      language: whisperLang(language),
+      iraqi,
+      duration: info.duration,
+      signal,
+      onProgress: (p) => send('listen', p),
+    });
+    words = r.words;
+    detected = r.language;
+  }
+  check();
+  if (!words.length) return { words, language: detected, clips: [], empty: true };
+
+  send('find', 0);
+  let clips = findHighlights(words, { ...len, count: opts.smart ? Math.min(30, count * 2) : count });
+  send('find', 1);
+
+  // 3. optional re-rank
+  if (opts.smart && opts.llmModel && clips.length > 1) {
+    const llm = require('./llm');
+    send('rank', 0);
+    const srv = await llm.start(models.modelPath(base, opts.llmModel), { signal });
+    try {
+      clips = blend(await llm.rescore(srv.port, clips, { signal, onProgress: (p) => send('rank', p) })).slice(0, count);
+    } finally {
+      srv.stop();
+    }
+  } else {
+    clips = clips.slice(0, count);
+  }
+  check();
+
+  // 4. accurate captions for the chosen moments
+  if (captionModel !== findModel && !opts.skipRefine) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'h-clip-refine-'));
+    try {
+      for (let i = 0; i < clips.length; i++) {
+        const c = clips[i];
+        const from = Math.max(0, c.start - 1);
+        const to = Math.min(info.duration, c.end + 1);
+        const wav = path.join(dir, `${i}.wav`);
+        await extractAudio(input, wav, { start: from, end: to, signal });
+        const r = await transcribeWav(wav, {
+          model: models.modelPath(base, captionModel),
+          language: whisperLang(language) === 'auto' && detected ? detected : whisperLang(language),
+          iraqi,
+          offset: from,
+          signal,
+          onProgress: (p) => send('refine', (i + p) / clips.length),
+        });
+        // Swap in the better words for this stretch of the video.
+        words = words.filter((w) => w.e <= from || w.s >= to).concat(r.words).sort((a, b) => a.s - b.s);
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+  // Clip text and titles from the final words.
+  clips = clips.map((c) => {
+    const ws = words.filter((w) => w.e > c.start + 0.02 && w.s < c.end - 0.02);
+    const text = ws.map((w) => w.w).join(' ');
+    return { ...c, text: text || c.text, title: c.llmTitle || (text ? titleOf(sentenceOf(text)) : c.title) };
+  });
+  send('done', 1);
+  return { words, language: detected, clips };
+}
+
+module.exports = { analyze, LENGTHS, whisperLang, blend };

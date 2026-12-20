@@ -1,0 +1,300 @@
+'use strict';
+
+const { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme } = require('electron');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+const { probe } = require('../core/ffmpeg');
+const { planClips, planClipPreview, SHAPES } = require('../core/clips');
+const { runAll, runJob } = require('../core/runner');
+const { STYLE_IDS, STYLES } = require('../core/captions');
+const { snapToSentences, findHighlights } = require('../core/highlights');
+const { analyze, LENGTHS } = require('../core/pipeline');
+const models = require('../core/models');
+const engines = require('../core/engines');
+const { createStore, projectId } = require('../core/store');
+
+const VIDEO_EXT = ['mp4', 'mov', 'm4v', 'mkv', 'webm', 'avi', 'mts', 'm2ts', '3gp', 'wmv', 'flv', 'mpg', 'mpeg', 'ts', 'mp3', 'm4a', 'wav'];
+
+// Lets tests start each run with fresh settings and models.
+if (process.env.H_CLIP_USER_DATA) app.setPath('userData', process.env.H_CLIP_USER_DATA);
+
+let win = null;
+let task = null; // { kind, ctrl } — one long task at a time
+const allowedOpen = new Set();
+let store;
+
+if (!app.requestSingleInstanceLock()) app.quit();
+app.on('second-instance', () => {
+  if (win) {
+    if (win.isMinimized()) win.restore();
+    win.focus();
+  }
+});
+
+function base() {
+  return process.env.H_CLIP_MODELS || app.getPath('userData');
+}
+
+function createWindow() {
+  const s = store.getSettings();
+  if (s.theme) nativeTheme.themeSource = s.theme;
+  win = new BrowserWindow({
+    width: 1320,
+    height: 880,
+    minWidth: 960,
+    minHeight: 660,
+    title: 'H! Clip',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0b0b12' : '#f4f4fa',
+    icon: path.join(__dirname, '..', '..', 'resources', 'icon.png'),
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      spellcheck: false,
+    },
+  });
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+  win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+}
+
+function checkFile(p, exts) {
+  if (typeof p !== 'string' || !p) throw new Error('No file');
+  const st = fs.statSync(p);
+  if (!st.isFile()) throw new Error('Not a file');
+  const ext = path.extname(p).slice(1).toLowerCase();
+  if (exts && !exts.includes(ext)) throw new Error('This file type is not supported');
+  return st;
+}
+
+function defaultOutDir() {
+  let videos;
+  try {
+    videos = app.getPath('videos');
+  } catch {
+    videos = os.homedir();
+  }
+  return path.join(videos, 'H! Clip');
+}
+
+function modelStatus() {
+  return Object.fromEntries(Object.entries(models.MODELS).map(([id, m]) => [id, { kind: m.kind, size: m.size, ready: models.isReady(base(), id) }]));
+}
+
+function send(channel, payload) {
+  if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
+}
+
+function startTask(kind) {
+  if (task) throw new Error('Something is already running');
+  task = { kind, ctrl: new AbortController() };
+  return task.ctrl.signal;
+}
+
+ipcMain.handle('app:info', () => ({
+  locale: app.getLocale(),
+  version: app.getVersion(),
+  platform: process.platform,
+  defaultOutDir: defaultOutDir(),
+  shapes: Object.keys(SHAPES),
+  styles: STYLE_IDS.map((id) => ({ id, ...STYLES[id] })),
+  lengths: LENGTHS,
+  models: modelStatus(),
+  engines: { whisper: Boolean(engines.whisperPath()), llama: Boolean(engines.llamaPath()) },
+  settings: store.getSettings(),
+}));
+
+ipcMain.handle('settings:set', (_e, patch) => {
+  const clean = {};
+  if (patch && ['ar', 'en'].includes(patch.uiLang)) clean.uiLang = patch.uiLang;
+  if (patch && ['system', 'light', 'dark'].includes(patch.theme)) {
+    clean.theme = patch.theme;
+    nativeTheme.themeSource = patch.theme;
+  }
+  if (patch && typeof patch.outDir === 'string') clean.outDir = patch.outDir;
+  if (patch && patch.defaults && typeof patch.defaults === 'object') clean.defaults = JSON.parse(JSON.stringify(patch.defaults));
+  return store.setSettings(clean);
+});
+
+ipcMain.handle('video:pick', async () => {
+  const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'Video', extensions: VIDEO_EXT }] });
+  if (r.canceled || !r.filePaths.length) return null;
+  return r.filePaths[0];
+});
+
+ipcMain.handle('video:open', async (_e, p) => {
+  const st = checkFile(p, VIDEO_EXT);
+  const info = await probe(p);
+  const id = projectId(p, st.size, st.mtimeMs);
+  const saved = store.loadProject(id);
+  return { id, path: p, url: pathToFileURL(p).href, name: path.basename(p), size: st.size, info, saved };
+});
+
+ipcMain.handle('projects:list', () => store.listProjects());
+ipcMain.handle('projects:remove', (_e, id) => store.removeProject(String(id)));
+ipcMain.handle('project:save', (_e, p) => {
+  const cur = store.loadProject(String(p.id));
+  if (!cur) throw new Error('Unknown project');
+  const clips = Array.isArray(p.clips) ? p.clips.slice(0, 50) : cur.clips;
+  const words = Array.isArray(p.words) ? p.words : cur.words;
+  store.saveProject({ ...cur, clips, words, style: p.style || cur.style });
+  return true;
+});
+
+ipcMain.handle('models:status', () => modelStatus());
+ipcMain.handle('models:remove', (_e, id) => {
+  if (!models.MODELS[id]) throw new Error('Unknown model');
+  models.remove(base(), id);
+  return modelStatus();
+});
+ipcMain.handle('models:download', async (_e, id) => {
+  if (!models.MODELS[id]) throw new Error('Unknown model');
+  const signal = startTask('download');
+  try {
+    await models.download(base(), id, { signal, onProgress: (p) => send('task:update', { stage: 'download', model: id, progress: p.total ? p.received / p.total : 0, ...p }) });
+    return modelStatus();
+  } finally {
+    task = null;
+  }
+});
+
+ipcMain.handle('analyze:start', async (_e, o) => {
+  const st = checkFile(o.path, VIDEO_EXT);
+  const id = projectId(o.path, st.size, st.mtimeMs);
+  const info = await probe(o.path);
+  const language = ['auto', 'ar', 'iq', 'en'].includes(o.language) ? o.language : 'auto';
+  const saved = store.loadProject(id);
+  // Same video and language: skip listening again, find moments with new settings.
+  const reuse = saved && saved.words && saved.languageSetting === language && !o.fresh ? saved : null;
+  const signal = startTask('analyze');
+  try {
+    const r = await analyze(
+      {
+        input: o.path,
+        info,
+        language,
+        count: Number(o.count) || 6,
+        length: String(o.length || 'medium'),
+        smart: Boolean(o.smart),
+        llmModel: o.smart ? o.llmModel : undefined,
+        words: reuse ? reuse.words : undefined,
+        detectedLanguage: reuse ? reuse.language : undefined,
+        skipRefine: Boolean(reuse && reuse.refined),
+      },
+      { base: base(), signal, onUpdate: (u) => send('task:update', u) },
+    );
+    const project = { id, path: o.path, name: path.basename(o.path), size: st.size, duration: info.duration, languageSetting: language, language: r.language, words: r.words, clips: r.clips, refined: true, createdAt: (saved && saved.createdAt) || Date.now() };
+    store.saveProject(project);
+    return { ...project, empty: Boolean(r.empty) };
+  } finally {
+    task = null;
+  }
+});
+
+ipcMain.handle('task:cancel', () => {
+  if (task) task.ctrl.abort();
+  return true;
+});
+
+ipcMain.handle('clip:snap', (_e, { id, start, end }) => {
+  const p = store.loadProject(String(id));
+  if (!p) throw new Error('Unknown project');
+  return snapToSentences(p.words, Number(start), Number(end));
+});
+
+ipcMain.handle('clips:more', (_e, { id, length, count, exclude }) => {
+  const p = store.loadProject(String(id));
+  if (!p) throw new Error('Unknown project');
+  const taken = Array.isArray(exclude) ? exclude : [];
+  const found = findHighlights(p.words, { ...(LENGTHS[length] || LENGTHS.medium), count: Math.min(30, (Number(count) || 3) + taken.length + 5) });
+  return found.filter((c) => !taken.some((t) => !(c.end <= t.start || c.start >= t.end))).slice(0, Number(count) || 3);
+});
+
+let previewSeq = 0;
+ipcMain.handle('clip:preview', async (_e, { project, clip, shape, captions, time }) => {
+  const seq = ++previewSeq;
+  const p = store.loadProject(String(project));
+  if (!p) throw new Error('Unknown project');
+  const info = await probe(p.path);
+  const out = path.join(os.tmpdir(), `h-clip-preview-${process.pid}-${seq}.jpg`);
+  const plan = planClipPreview(clip, { input: p.path, info, words: p.words, shape, captions }, time, out);
+  try {
+    await runJob({ kind: 'preview', args: plan.args, files: plan.files, output: out, duration: 0 });
+    if (seq !== previewSeq) return null;
+    return `data:image/jpeg;base64,${fs.readFileSync(out).toString('base64')}`;
+  } finally {
+    fs.rmSync(out, { force: true });
+  }
+});
+
+ipcMain.handle('out:pick', async (_e, current) => {
+  const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'], defaultPath: current || defaultOutDir() });
+  if (r.canceled || !r.filePaths.length) return null;
+  return r.filePaths[0];
+});
+
+ipcMain.handle('export:start', async (_e, o) => {
+  const p = store.loadProject(String(o.project));
+  if (!p) throw new Error('Unknown project');
+  const info = await probe(p.path);
+  const outDir = o.outDir ? String(o.outDir) : store.getSettings().outDir || defaultOutDir();
+  fs.mkdirSync(outDir, { recursive: true });
+  const clips = (Array.isArray(o.clips) ? o.clips : []).slice(0, 50).map((c) => ({
+    id: String(c.id),
+    start: Number(c.start),
+    end: Number(c.end),
+    title: String(c.title || '').slice(0, 120),
+    framing: ['blur', 'crop', 'fit'].includes(c.framing) ? c.framing : 'blur',
+    focusX: Number(c.focusX ?? 0.5),
+    focusY: Number(c.focusY ?? 0.5),
+  }));
+  if (!clips.length) throw new Error('Pick at least one clip');
+  const words = Array.isArray(o.words) ? o.words : p.words;
+  const jobs = planClips(clips, {
+    input: p.path,
+    info,
+    words,
+    shape: SHAPES[o.shape] ? o.shape : '9:16',
+    captions: o.captions && o.captions.on !== false ? { style: String(o.captions.style || 'pulse'), position: o.captions.position, size: Number(o.captions.size) || 1, accent: o.captions.accent } : null,
+    cover: o.cover !== false,
+    srt: o.srt !== false,
+    outDir,
+    baseName: path.parse(p.path).name,
+  });
+  allowedOpen.add(path.resolve(outDir));
+  const signal = startTask('export');
+  try {
+    const results = await runAll(jobs, {
+      signal,
+      onUpdate: (u) => send('export:update', { index: u.index, total: u.total, clipId: u.job.clipId, kind: u.job.kind, progress: u.progress, status: u.status, error: u.error, output: u.job.output }),
+    });
+    for (const r of results) if (r.ok) allowedOpen.add(path.resolve(r.output));
+    return { outDir, results };
+  } finally {
+    task = null;
+  }
+});
+
+ipcMain.handle('open:folder', (_e, p) => {
+  const r = path.resolve(String(p));
+  if (!allowedOpen.has(r)) throw new Error('Not allowed');
+  return shell.openPath(r);
+});
+ipcMain.handle('open:item', (_e, p) => {
+  const r = path.resolve(String(p));
+  if (!allowedOpen.has(r)) throw new Error('Not allowed');
+  shell.showItemInFolder(r);
+  return true;
+});
+
+app.whenReady().then(() => {
+  store = createStore(app.getPath('userData'));
+  createWindow();
+});
+app.on('window-all-closed', () => {
+  if (task) task.ctrl.abort();
+  app.quit();
+});

@@ -17,16 +17,18 @@ function candidates() {
   return dirs;
 }
 
-function find(name, envVar) {
+// whisper.cpp and llama.cpp each bring their own ggml libraries, so each
+// program sits in its own folder with them: engines/whisper, engines/llama.
+function find(sub, name, envVar) {
   if (envVar && process.env[envVar] && fs.existsSync(process.env[envVar])) return process.env[envVar];
   for (const d of candidates()) {
-    const p = path.join(d, name + EXE);
+    const p = path.join(d, sub, name + EXE);
     if (fs.existsSync(p)) return p;
   }
   return null;
 }
 
-const whisperPath = () => find('whisper-cli', 'H_CLIP_WHISPER');
-const llamaPath = () => find('llama-server', 'H_CLIP_LLAMA');
+const whisperPath = () => find('whisper', 'whisper-cli', 'H_CLIP_WHISPER');
+const llamaPath = () => find('llama', 'llama-server', 'H_CLIP_LLAMA');
 
 module.exports = { whisperPath, llamaPath, candidates };

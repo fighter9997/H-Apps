@@ -1,0 +1,152 @@
+'use strict';
+// Drives the real app: open a video, find clips, edit one, export, and check
+// the files. The speech engine is a stand-in (test/fixtures/fake-whisper.js)
+// so this runs anywhere in seconds; the real engine is tested in
+// test/integration. Set H_CLIP_SHOTS to a folder to keep screenshots.
+const { test, expect, _electron: electron } = require('@playwright/test');
+const { spawnSync } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { ffmpegPath, ffprobePath } = require('../../src/core/ffmpeg');
+
+const ROOT = path.join(__dirname, '..', '..');
+const SHOTS = process.env.H_CLIP_SHOTS;
+const EXE = process.env.H_CLIP_EXECUTABLE;
+
+function makeVideo(file, seconds) {
+  const r = spawnSync(ffmpegPath(), ['-hide_banner', '-loglevel', 'error', '-y',
+    '-f', 'lavfi', '-i', `gradients=s=1280x720:c0=0x5250d4:c1=0xff6a55:c2=0x1b1b2e:x0=0:y0=0:x1=1280:y1=720:speed=0.02:r=30:d=${seconds}`,
+    '-f', 'lavfi', '-i', `sine=f=180:d=${seconds}`, '-shortest', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', file]);
+  if (r.status !== 0) throw new Error(r.stderr.toString());
+}
+
+function dims(file) {
+  const r = spawnSync(ffprobePath(), ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', file]);
+  return r.stdout.toString().trim();
+}
+
+async function launch(work, extraEnv = {}) {
+  const models = path.join(work, 'models-home');
+  fs.mkdirSync(path.join(models, 'models'), { recursive: true });
+  for (const f of ['ggml-large-v3-turbo-q5_0.bin', 'ggml-small.bin']) fs.writeFileSync(path.join(models, 'models', f), 'stand-in');
+  const args = EXE ? [] : [ROOT];
+  if (process.getuid && process.getuid() === 0) args.unshift('--no-sandbox');
+  const app = await electron.launch({
+    ...(EXE ? { executablePath: EXE } : {}),
+    args,
+    env: { ...process.env, H_CLIP_USER_DATA: fs.mkdtempSync(path.join(work, 'ud-')), H_CLIP_MODELS: models, H_CLIP_WHISPER: path.join(ROOT, 'test', 'fixtures', 'fake-whisper.js'), ...extraEnv },
+  });
+  const page = await app.firstWindow();
+  await page.setViewportSize({ width: 1360, height: 880 });
+  await page.waitForSelector('body[data-ready="1"]');
+  return { app, page };
+}
+
+async function shot(page, name) {
+  if (!SHOTS) return;
+  fs.mkdirSync(SHOTS, { recursive: true });
+  await page.waitForTimeout(600);
+  await page.screenshot({ path: path.join(SHOTS, `${name}.png`) });
+}
+
+test('long video to finished clips, Arabic interface', async () => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'h-clip-e2e-'));
+  const video = path.join(work, 'بودكاست الفلوس.mp4');
+  makeVideo(video, 150);
+  const out = path.join(work, 'out');
+  const { app, page } = await launch(work);
+  try {
+    await page.evaluate((o) => window.hclip.setSettings({ uiLang: 'ar', theme: 'dark', outDir: o }), out);
+    await page.reload();
+    await page.waitForSelector('body[data-ready="1"]');
+    await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+    await shot(page, 'ar-1-home');
+
+    await app.evaluate(({ dialog }, p) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [p] }); }, video);
+    await page.click('#drop');
+    await expect(page.locator('#go')).toBeVisible();
+    await page.locator('input[name=language][value=iq]').check({ force: true });
+    await page.locator('input[name=length][value=short]').check({ force: true });
+    await shot(page, 'ar-2-setup');
+
+    await page.click('#go');
+    await expect(page.locator('.clip').first()).toBeVisible({ timeout: 120000 });
+    const n = await page.locator('.clip').count();
+    expect(n).toBeGreaterThan(1);
+    await expect(page.locator('#cap')).toBeAttached();
+    // Iraqi letters come through to the transcript panel.
+    await expect(page.locator('#words')).not.toBeEmpty();
+    await page.click('#pp');
+    await page.waitForTimeout(1500);
+    await page.click('#pp');
+    await shot(page, 'ar-3-studio');
+
+    // Edit: title, style, trim by a sentence, framing.
+    await page.fill('#ttl', 'السر اللي غيّر حياتي');
+    await page.locator('input[name=cstyle][value=glass]').check({ force: true });
+    await page.click('[data-trim="e+"]');
+    await page.locator('input[name=framing][value=crop]').check({ force: true });
+    await page.click('#truePv');
+    await expect(page.locator('#truePvImg')).toHaveAttribute('src', /^data:image\/jpeg/, { timeout: 60000 });
+    await shot(page, 'ar-4-edit');
+
+    // Export just two clips.
+    const boxes = page.locator('[data-pick]');
+    for (let i = 2; i < n; i++) await boxes.nth(i).uncheck();
+    await page.click('#exportBtn');
+    await expect(page.locator('#exOpen')).toBeVisible({ timeout: 180000 });
+    await shot(page, 'ar-5-exported');
+    const files = fs.readdirSync(out);
+    const mp4 = files.filter((f) => f.endsWith('.mp4'));
+    expect(mp4.length).toBe(2);
+    expect(files.filter((f) => f.endsWith(' - cover.jpg')).length).toBe(2);
+    expect(files.filter((f) => f.endsWith('.srt')).length).toBe(2);
+    expect(mp4.some((f) => f.includes('السر اللي غيّر حياتي'))).toBe(true);
+    for (const f of mp4) expect(dims(path.join(out, f))).toBe('1080,1920');
+
+    // The project is kept: back home it is listed and opens straight to the clips.
+    await page.click('#exClose');
+    await page.click('#homeBtn');
+    await expect(page.locator('.recent-item')).toHaveCount(1);
+    await page.click('.recent-item');
+    await expect(page.locator('.clip').first()).toBeVisible();
+    await expect(page.locator('.clip h3').first()).toHaveText('السر اللي غيّر حياتي');
+  } finally {
+    await app.close();
+    fs.rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('English interface, light theme, settings and cancel', async () => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'h-clip-e2e-'));
+  const video = path.join(work, 'Money podcast.mp4');
+  makeVideo(video, 90);
+  const { app, page } = await launch(work);
+  try {
+    await page.evaluate(() => window.hclip.setSettings({ uiLang: 'en', theme: 'light' }));
+    await page.reload();
+    await page.waitForSelector('body[data-ready="1"]');
+    await expect(page.locator('html')).toHaveAttribute('dir', 'ltr');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+    await shot(page, 'en-1-home');
+    await page.click('#settingsBtn');
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await shot(page, 'en-2-settings');
+    await page.keyboard.press('Escape');
+    await app.evaluate(({ dialog }, p) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [p] }); }, video);
+    await page.click('#drop');
+    await page.locator('input[name=shape][value="1:1"]').check({ force: true });
+    await page.click('#go');
+    await expect(page.locator('.clip').first()).toBeVisible({ timeout: 120000 });
+    await expect(page.locator('#phone')).toBeVisible();
+    await shot(page, 'en-3-studio');
+    // Language switch keeps the work.
+    await page.click('#langBtn');
+    await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+    await expect(page.locator('.clip').first()).toBeVisible();
+  } finally {
+    await app.close();
+    fs.rmSync(work, { recursive: true, force: true });
+  }
+});

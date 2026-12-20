@@ -1,0 +1,199 @@
+name: H! Clip
+
+# Builds the two offline engines (whisper.cpp speech, llama.cpp language model)
+# for Windows, macOS (Apple silicon and Intel) and Linux, then tests and builds
+# H! Clip on each system: unit tests, real speech through the real engine,
+# the full app driven end to end from source and again from the built app.
+# Installers are kept as workflow artifacts. Nothing is published.
+
+on:
+  push:
+    branches: [main, h-clip]
+    paths: ["H-Clip/**", "!H-Clip/eval/**", ".github/workflows/clip.yaml"]
+  pull_request:
+    paths: ["H-Clip/**", "!H-Clip/eval/**", ".github/workflows/clip.yaml"]
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: clip-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  WHISPER_TAG: v1.9.6
+  LLAMA_TAG: b13558
+  HF: https://huggingface.co
+
+jobs:
+  models:
+    # Pins each model the app downloads: the size and SHA-256 that Hugging Face
+    # reports for the file, printed for H-Clip/src/core/models.js.
+    name: Model checksums
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Read size and SHA-256
+        run: |
+          for f in "ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin" \
+                   "ggerganov/whisper.cpp/resolve/main/ggml-small.bin" \
+                   "ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin"; do
+            h=$(curl -sIL --retry 5 --retry-all-errors "$HF/$f" | tr -d '\r')
+            sha=$(echo "$h" | grep -i '^x-linked-etag:' | tail -1 | sed 's/.*: *"\{0,1\}\([0-9a-f]*\)"\{0,1\}/\1/')
+            size=$(echo "$h" | grep -i '^x-linked-size:' | tail -1 | awk '{print $2}')
+            echo "MODEL $f size=$size sha256=$sha" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+
+  engines:
+    name: Engines ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux, os: ubuntu-24.04, key: linux-x64 }
+          - { name: Windows, os: windows-latest, key: win32-x64 }
+          - { name: macOS Apple silicon, os: macos-latest, key: darwin-arm64 }
+          - { name: macOS Intel, os: macos-15-intel, key: darwin-x64 }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reuse a build of the same engine versions
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: H-Clip/engines/${{ matrix.key }}
+          key: engines-${{ matrix.key }}-${{ env.WHISPER_TAG }}-${{ env.LLAMA_TAG }}-${{ hashFiles('H-Clip/tools/build-engines.sh') }}
+      - name: Build whisper-cli and llama-server
+        if: steps.cache.outputs.cache-hit != 'true'
+        shell: bash
+        working-directory: H-Clip
+        run: WORK="$RUNNER_TEMP/eng" tools/build-engines.sh "$WHISPER_TAG" "$LLAMA_TAG" "engines/${{ matrix.key }}"
+      - name: Speech test with the tiny model
+        shell: bash
+        working-directory: H-Clip
+        run: |
+          curl -sSfL --retry 8 --retry-all-errors --retry-delay 20 -o "$RUNNER_TEMP/tiny.bin" "$HF/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin"
+          curl -sSfL --retry 5 -o "$RUNNER_TEMP/jfk.wav" "https://raw.githubusercontent.com/ggml-org/whisper.cpp/$WHISPER_TAG/samples/jfk.wav"
+          w=$(ls engines/${{ matrix.key }}/whisper/whisper-cli*)
+          time "$w" -m "$RUNNER_TEMP/tiny.bin" -f "$RUNNER_TEMP/jfk.wav" -l en -np | tee out.txt
+          grep -qi "ask not what your country" out.txt
+          l=$(ls engines/${{ matrix.key }}/llama/llama-server*)
+          "$l" --version
+          du -sh engines/${{ matrix.key }}/*
+          if [ "$RUNNER_OS" = macOS ]; then file "$w" "$l"; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engines-${{ matrix.key }}
+          path: H-Clip/engines/${{ matrix.key }}
+          if-no-files-found: error
+          retention-days: 14
+
+  test-and-build:
+    name: ${{ matrix.name }}
+    needs: engines
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            os: ubuntu-24.04
+            key: linux-x64
+            dist: dist:linux
+            exe: dist/linux-unpacked/h-clip
+            wrap: xvfb-run -a
+          - name: Windows
+            os: windows-latest
+            key: win32-x64
+            dist: dist:win
+            exe: dist/win-unpacked/H! Clip.exe
+            wrap: ""
+          - name: macOS Apple silicon
+            os: macos-latest
+            key: darwin-arm64
+            dist: dist:mac
+            exe: dist/mac-arm64/H! Clip.app/Contents/MacOS/H! Clip
+            wrap: ""
+          - name: macOS Intel
+            os: macos-15-intel
+            key: darwin-x64
+            dist: dist:mac
+            exe: dist/mac/H! Clip.app/Contents/MacOS/H! Clip
+            wrap: ""
+    defaults:
+      run:
+        working-directory: H-Clip
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: engines-${{ matrix.key }}
+          path: H-Clip/engines/${{ matrix.key }}
+      - name: Engines are runnable
+        shell: bash
+        run: chmod +x engines/${{ matrix.key }}/*/whisper-cli* engines/${{ matrix.key }}/*/llama-server* || true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: H-Clip/package-lock.json
+      - name: Install
+        run: npm ci
+      - name: Unit tests
+        run: npm test
+      - name: Real speech tests (tiny model)
+        shell: bash
+        run: |
+          curl -sSfL --retry 8 --retry-all-errors --retry-delay 20 -o "$RUNNER_TEMP/tiny.bin" "$HF/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin"
+          curl -sSfL --retry 5 -o "$RUNNER_TEMP/jfk.wav" "https://raw.githubusercontent.com/ggml-org/whisper.cpp/$WHISPER_TAG/samples/jfk.wav"
+          H_CLIP_TEST_MODEL="$RUNNER_TEMP/tiny.bin" H_CLIP_TEST_SPEECH="$RUNNER_TEMP/jfk.wav" npm run test:integration 2>&1 | tee it.log
+          grep -q "^# skipped 0" it.log
+      - name: App tests (from source)
+        shell: bash
+        run: ${{ matrix.wrap }} npm run test:e2e
+      - name: Build installer
+        shell: bash
+        run: npm run ${{ matrix.dist }}
+      - name: App tests (built app)
+        shell: bash
+        env:
+          H_CLIP_EXECUTABLE: ${{ github.workspace }}/H-Clip/${{ matrix.exe }}
+          H_CLIP_SHOTS: ${{ github.workspace }}/H-Clip/e2e-results/screens
+        run: |
+          test -f "$H_CLIP_EXECUTABLE"
+          ${{ matrix.wrap }} npm run test:e2e
+      - name: The built app carries working engines
+        shell: bash
+        run: |
+          w=$(find dist -path '*esources/engines/whisper/whisper-cli*' -type f | head -1)
+          l=$(find dist -path '*esources/engines/llama/llama-server*' -type f | head -1)
+          test -n "$w" && test -n "$l"
+          echo "$w"; echo "$l"
+          "$w" -m "$RUNNER_TEMP/tiny.bin" -f "$RUNNER_TEMP/jfk.wav" -l en -np | grep -qi "ask not what your country"
+          "$l" --version
+          if [ "$RUNNER_OS" = macOS ]; then
+            if [ "$(uname -m)" = arm64 ]; then file "$w" | grep -q arm64 || { echo "not arm64"; exit 1; }; fi
+            codesign -dv "$w" 2>&1 | head -3 || true
+          fi
+      - name: Keep the installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: H-Clip-${{ matrix.name }}
+          path: |
+            H-Clip/dist/*.exe
+            H-Clip/dist/*.dmg
+            H-Clip/dist/*.zip
+            H-Clip/dist/*.AppImage
+          if-no-files-found: error
+          retention-days: 30
+      - name: Keep test screenshots and failures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: H-Clip-tests-${{ matrix.name }}
+          path: H-Clip/e2e-results
+          if-no-files-found: ignore
+          retention-days: 14
