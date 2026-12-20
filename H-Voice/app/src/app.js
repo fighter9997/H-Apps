@@ -21,6 +21,7 @@
       installed: "منزّل",
       checking: "دا أتأكد من الملف…",
       dlError: "ما گدرت أنزله: ",
+      noNet: "ما گدرت أوصل للإنترنت. تأكد من النت وجرب مرة ثانية.",
       settingsTitle: "الإعدادات",
       language: "لغة الكلام",
       shortcut: "الاختصار",
@@ -85,6 +86,7 @@
       installed: "Installed",
       checking: "Checking the file…",
       dlError: "Download failed: ",
+      noNet: "Could not reach the internet. Check your connection and try again.",
       settingsTitle: "Settings",
       language: "Spoken language",
       shortcut: "Shortcut",
@@ -225,12 +227,17 @@
       msg.className = "hint";
       msg.id = "msg-" + m.id;
       msg.style.gridColumn = "1 / -1";
+      if (dlErrors[m.id]) {
+        const e = dlErrors[m.id];
+        msg.textContent = /sending request|dns|connect|timed out/i.test(e) ? t("noNet") : t("dlError") + e;
+      }
       row.append(radio, info, btn, prog, msg);
       box.append(row);
     }
   }
 
   let downloading = null;
+  const dlErrors = {}; // model id -> last download error, kept across redraws
   async function startDownload(id, btn) {
     if (downloading) {
       await invoke("cancel_download");
@@ -240,6 +247,7 @@
     btn.textContent = t("cancel");
     btn.className = "ghost";
     $("prog-" + id).style.display = "block";
+    delete dlErrors[id];
     try {
       await invoke("download_model", { id });
       if (!state.model_ready || !state.models.find((m) => m.id === state.settings.model)?.installed) {
@@ -247,7 +255,7 @@
         await save();
       }
     } catch (e) {
-      if (String(e) !== "cancelled") $("msg-" + id).textContent = t("dlError") + e;
+      if (String(e) !== "cancelled") dlErrors[id] = String(e);
     }
     downloading = null;
     await refresh();
@@ -429,7 +437,16 @@
     return [...mods, key].join("+");
   }
 
-  applyText();
   bind();
-  refresh().catch((e) => ($("statusText").textContent = String(e)));
+  invoke("get_state")
+    .then((st) => {
+      // First run on this computer: follow the saved setting.
+      if (!localStorage.getItem("ui") && st.settings.ui_language) {
+        ui = st.settings.ui_language;
+        localStorage.setItem("ui", ui);
+      }
+      applyText();
+      return refresh();
+    })
+    .catch((e) => ($("statusText").textContent = String(e)));
 })();

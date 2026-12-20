@@ -298,6 +298,7 @@ pub fn options_from(s: &Settings) -> Options {
         spoken_commands: s.spoken_commands,
         quality: s.quality,
         threads: s.thread_count(),
+        short_window: false,
     }
 }
 

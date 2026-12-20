@@ -75,6 +75,7 @@ fn options(a: &mut Args) -> engine::Options {
         o.vocabulary = v;
     }
     o.spoken_commands = !a.flag("--no-commands");
+    o.short_window = a.flag("--short-window");
     o.threads = a
         .value("--threads")
         .and_then(|t| t.parse().ok())
@@ -151,7 +152,8 @@ fn main() -> ExitCode {
                     println!(
                         "{}",
                         serde_json::json!({"text": t.text, "raw": t.raw, "language": t.language,
-                            "audio_secs": secs, "elapsed_ms": t.elapsed_ms as u64})
+                            "audio_secs": secs, "elapsed_ms": t.elapsed_ms as u64,
+                            "detect_ms": t.detect_ms as u64, "system": engine::system_info()})
                     );
                     ExitCode::SUCCESS
                 }
@@ -187,6 +189,7 @@ fn main() -> ExitCode {
             let mut total = eval::Counts::default();
             let mut audio_secs = 0f64;
             let mut elapsed = 0f64;
+            let mut detect = 0f64;
             let mut items = Vec::new();
             let mut wrong_lang = 0usize;
             for line in text.lines().filter(|l| !l.trim().is_empty()).take(limit) {
@@ -211,6 +214,7 @@ fn main() -> ExitCode {
                 total.add(c);
                 audio_secs += secs as f64;
                 elapsed += t.elapsed_ms as f64 / 1000.0;
+                detect += t.detect_ms as f64 / 1000.0;
                 items.push(
                     serde_json::json!({"file": file, "ref": reference, "hyp": t.text,
                     "lang": t.language, "wer": c.wer(), "secs": secs, "ms": t.elapsed_ms as u64}),
@@ -224,7 +228,9 @@ fn main() -> ExitCode {
             }
             let summary = serde_json::json!({
                 "model": model, "language": o.language, "quality": format!("{:?}", o.quality),
-                "iraqi_hint": o.iraqi_hint, "clips": items.len(),
+                "iraqi_hint": o.iraqi_hint, "short_window": o.short_window,
+                "threads": o.threads, "system": engine::system_info(),
+                "clips": items.len(), "detect_secs": detect,
                 "wer": total.wer(), "cer": total.cer(), "words": total.words,
                 "audio_secs": audio_secs, "elapsed_secs": elapsed,
                 "realtime_factor": if audio_secs > 0.0 { elapsed / audio_secs } else { 0.0 },

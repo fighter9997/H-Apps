@@ -24,6 +24,9 @@ pub struct Options {
     pub spoken_commands: bool,
     pub quality: Quality,
     pub threads: usize,
+    /// Encode only as much of Whisper's 30-second window as the clip needs.
+    /// Much faster for short dictation; accuracy is checked in CI.
+    pub short_window: bool,
 }
 
 impl Default for Options {
@@ -36,6 +39,7 @@ impl Default for Options {
             spoken_commands: true,
             quality: Quality::Fast,
             threads: 4,
+            short_window: false,
         }
     }
 }
@@ -49,11 +53,27 @@ pub struct Transcript {
     pub language: String,
     pub audio_secs: f32,
     pub elapsed_ms: u128,
+    /// Time spent choosing the language (part of elapsed_ms).
+    pub detect_ms: u128,
 }
 
 pub struct Engine {
     ctx: WhisperContext,
     pub gpu: bool,
+}
+
+/// whisper.cpp build flags (AVX2, NEON, Metal, ...), for diagnostics.
+pub fn system_info() -> String {
+    whisper_rs::print_system_info().trim().to_string()
+}
+
+/// Encoder context for a clip: 50 positions per second of audio, plus a
+/// margin, never more than Whisper's full 1500 (30 s).
+pub fn short_audio_ctx(samples16k: usize) -> i32 {
+    let secs = samples16k as f32 / audio::WHISPER_RATE as f32;
+    let ctx = ((secs + 1.0) * 50.0).ceil() as i32;
+    let ctx = (ctx + 63) / 64 * 64;
+    ctx.clamp(128, 1500)
 }
 
 static LOG_HOOK: std::sync::Once = std::sync::Once::new();
@@ -92,6 +112,7 @@ impl Engine {
             language: lang.to_string(),
             audio_secs,
             elapsed_ms: start.elapsed().as_millis(),
+            detect_ms: 0,
         };
         if audio::is_silent(samples16k, audio::WHISPER_RATE) {
             return Ok(empty(&o.language));
@@ -103,6 +124,7 @@ impl Engine {
             .map_err(|e| EngineError::Run(e.to_string()))?;
         let threads = o.threads.max(1);
 
+        let detect_start = Instant::now();
         let lang = if o.language == "auto" && self.is_multilingual() {
             self.pick_language(&mut state, &samples, &o.auto_languages, threads)?
         } else if self.is_multilingual() {
@@ -110,6 +132,7 @@ impl Engine {
         } else {
             "en".to_string()
         };
+        let detect_ms = detect_start.elapsed().as_millis();
 
         let strategy = match o.quality {
             Quality::Fast => SamplingStrategy::Greedy { best_of: 1 },
@@ -121,7 +144,7 @@ impl Engine {
         let mut params = FullParams::new(strategy);
         params.set_n_threads(threads as i32);
         params.set_translate(false);
-        params.set_language(Some(Box::leak(lang.clone().into_boxed_str())));
+        params.set_language(Some(&lang));
         params.set_print_special(false);
         params.set_print_progress(false);
         params.set_print_realtime(false);
@@ -130,6 +153,9 @@ impl Engine {
         params.set_suppress_blank(true);
         params.set_suppress_nst(true);
         params.set_no_context(true);
+        if o.short_window {
+            params.set_audio_ctx(short_audio_ctx(samples.len()));
+        }
         let prompt_text = prompt::build(&lang, o.iraqi_hint, &o.vocabulary);
         if let Some(p) = &prompt_text {
             params.set_initial_prompt(p);
@@ -158,6 +184,7 @@ impl Engine {
             language: lang,
             audio_secs,
             elapsed_ms: start.elapsed().as_millis(),
+            detect_ms,
         })
     }
 
@@ -190,5 +217,21 @@ impl Engine {
             }
         }
         Ok(choice)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::short_audio_ctx;
+
+    #[test]
+    fn short_window_grows_with_audio_and_stops_at_full() {
+        let r = crate::audio::WHISPER_RATE as usize;
+        let a = short_audio_ctx(r * 2);
+        let b = short_audio_ctx(r * 10);
+        assert!(a >= 150 && a % 64 == 0, "{a}");
+        assert!(b > a && b >= 550);
+        assert_eq!(short_audio_ctx(r * 40), 1500);
+        assert_eq!(short_audio_ctx(0), 128);
     }
 }

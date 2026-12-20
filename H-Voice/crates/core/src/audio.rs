@@ -109,18 +109,34 @@ pub fn peak(samples: &[f32]) -> f32 {
     samples.iter().fold(0.0f32, |m, s| m.max(s.abs()))
 }
 
-/// Level (0..1) that counts as "someone is speaking" for a 30 ms window.
-pub const SPEECH_RMS: f32 = 0.01;
+/// If no 30 ms window is louder than this, the clip is silence (or a faint hum).
+/// Quiet microphones still put normal speech well above it.
+pub const SPEECH_RMS: f32 = 0.006;
+
+/// When trimming, keep everything louder than this share of the loudest
+/// window. Relative, so quiet recordings do not lose their quieter words.
+pub const TRIM_RELATIVE: f32 = 0.05;
+/// ... but never treat anything below this as speech.
+pub const TRIM_FLOOR: f32 = 0.002;
+
+fn window(rate: u32) -> usize {
+    ((rate as usize) * 30 / 1000).max(1)
+}
+
+/// RMS of the loudest 30 ms window.
+pub fn loudest_window(samples: &[f32], rate: u32) -> f32 {
+    samples.chunks(window(rate)).map(rms).fold(0.0, f32::max)
+}
 
 /// True when no 30 ms window in the clip gets loud enough to be speech.
 /// Whisper tends to invent sentences for silence, so we never send it silence.
 pub fn is_silent(samples: &[f32], rate: u32) -> bool {
-    speech_bounds(samples, rate, SPEECH_RMS).is_none()
+    loudest_window(samples, rate) < SPEECH_RMS
 }
 
 /// First and last sample index of windows above `threshold`.
 pub fn speech_bounds(samples: &[f32], rate: u32, threshold: f32) -> Option<(usize, usize)> {
-    let win = ((rate as usize) * 30 / 1000).max(1);
+    let win = window(rate);
     let mut first = None;
     let mut last = None;
     for (i, chunk) in samples.chunks(win).enumerate() {
@@ -138,8 +154,14 @@ pub fn speech_bounds(samples: &[f32], rate: u32, threshold: f32) -> Option<(usiz
 }
 
 /// Cut leading and trailing silence, keeping `pad_ms` around the speech.
+/// Returns nothing for a silent clip.
 pub fn trim_silence(samples: &[f32], rate: u32, pad_ms: u32) -> Vec<f32> {
-    match speech_bounds(samples, rate, SPEECH_RMS) {
+    let loud = loudest_window(samples, rate);
+    if loud < SPEECH_RMS {
+        return Vec::new();
+    }
+    let threshold = (loud * TRIM_RELATIVE).max(TRIM_FLOOR);
+    match speech_bounds(samples, rate, threshold) {
         None => Vec::new(),
         Some((a, b)) => {
             let pad = (rate as usize) * pad_ms as usize / 1000;
@@ -183,7 +205,7 @@ pub fn normalize(samples: &mut [f32], target: f32) {
 pub fn prepare_for_whisper(interleaved: &[f32], channels: usize, rate: u32) -> Option<Vec<f32>> {
     let mono = to_mono(interleaved, channels);
     let s = resample(&mono, rate, WHISPER_RATE);
-    let trimmed = trim_silence(&s, WHISPER_RATE, 300);
+    let trimmed = trim_silence(&s, WHISPER_RATE, 500);
     if trimmed.is_empty() {
         return None;
     }
@@ -287,6 +309,24 @@ mod tests {
             t.len()
         );
         assert!(trim_silence(&vec![0.0; 1000], 16_000, 200).is_empty());
+    }
+
+    #[test]
+    fn trim_keeps_quiet_words_after_loud_ones() {
+        // A quiet recording: a word, a short pause, then a much quieter word.
+        // Both must survive (an absolute threshold cut sentences short).
+        let mut s = vec![0.0f32; 8_000];
+        s.extend(sine(200.0, 16_000, 0.6, 0.05));
+        s.extend(vec![0.0005f32; 4_000]);
+        s.extend(sine(180.0, 16_000, 0.8, 0.006));
+        let quiet_end = s.len();
+        s.extend(vec![0.0f32; 16_000]);
+        let t = trim_silence(&s, 16_000, 0);
+        // From the start of the first word to the end of the quiet word.
+        let spoken = quiet_end - 8_000;
+        assert!(t.len() + 480 >= spoken, "kept {} of {}", t.len(), spoken);
+        // A whole clip this quiet is still speech, not silence.
+        assert!(!is_silent(&sine(200.0, 16_000, 1.0, 0.012), 16_000));
     }
 
     #[test]

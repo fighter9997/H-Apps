@@ -64,6 +64,10 @@ jobs:
     needs: [unit, data]
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        model: [turbo, small, base]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -82,6 +86,7 @@ jobs:
       - name: Build the command-line tester
         run: cargo build --release -p hvoice-cli --manifest-path H-Voice/Cargo.toml
       - name: Model sizes and checksums
+        if: matrix.model == 'turbo'
         run: |
           echo '### Model files' >> $GITHUB_STEP_SUMMARY
           echo '```' >> $GITHUB_STEP_SUMMARY
@@ -91,27 +96,33 @@ jobs:
         run: |
           mkdir -p results
           CLI=H-Voice/target/release/hvoice-cli
-          run() { name=$1; shift; HVOICE_EXPECT_LANG=$EXPECT $CLI eval --out results/$name.json "$@" 2>results/$name.log | tail -1; }
-          EXPECT=ar run turbo-ar-auto      --model models/ggml-large-v3-turbo-q5_0.bin --lang auto --manifest data/ar/manifest.tsv --audio-dir data/ar
-          EXPECT=ar run turbo-ar-nohint    --model models/ggml-large-v3-turbo-q5_0.bin --lang ar --no-hint --manifest data/ar/manifest.tsv --audio-dir data/ar
-          EXPECT=ar run turbo-ar-hint      --model models/ggml-large-v3-turbo-q5_0.bin --lang ar --manifest data/ar/manifest.tsv --audio-dir data/ar
-          EXPECT=en run turbo-en-auto      --model models/ggml-large-v3-turbo-q5_0.bin --lang auto --manifest data/en/manifest.tsv --audio-dir data/en
-          EXPECT=ar run turbo-iraqi-hint   --model models/ggml-large-v3-turbo-q5_0.bin --lang auto --manifest data/iq/manifest.tsv --audio-dir data/iq
-          EXPECT=ar run turbo-iraqi-nohint --model models/ggml-large-v3-turbo-q5_0.bin --lang auto --no-hint --manifest data/iq/manifest.tsv --audio-dir data/iq
-          EXPECT=ar run small-ar-auto      --model models/ggml-small-q5_1.bin --lang auto --manifest data/ar/manifest.tsv --audio-dir data/ar
-          EXPECT=en run small-en-auto      --model models/ggml-small-q5_1.bin --lang auto --manifest data/en/manifest.tsv --audio-dir data/en
-          EXPECT=ar run base-ar-auto       --model models/ggml-base-q5_1.bin --lang auto --manifest data/ar/manifest.tsv --audio-dir data/ar
-          EXPECT=en run base-en-auto       --model models/ggml-base-q5_1.bin --lang auto --manifest data/en/manifest.tsv --audio-dir data/en
-          EXPECT=ar run turbo-ar-accurate  --model models/ggml-large-v3-turbo-q5_0.bin --lang auto --accurate --manifest data/ar/manifest.tsv --audio-dir data/ar
+          nproc; lscpu | grep -E "Model name|Flags" | cut -c1-200
+          run() { name=$1; shift; echo "== $name"; HVOICE_EXPECT_LANG=$EXPECT timeout 40m $CLI eval --out results/$name.json "$@" 2>results/$name.log | tail -1 || echo "$name did not finish"; }
+          case ${{ matrix.model }} in
+            turbo) M=models/ggml-large-v3-turbo-q5_0.bin ;;
+            small) M=models/ggml-small-q5_1.bin ;;
+            base)  M=models/ggml-base-q5_1.bin ;;
+          esac
+          P=${{ matrix.model }}
+          EXPECT=ar run $P-ar-short      --model $M --lang auto --short-window --manifest data/ar/manifest.tsv --audio-dir data/ar
+          EXPECT=en run $P-en-short      --model $M --lang auto --short-window --manifest data/en/manifest.tsv --audio-dir data/en
+          EXPECT=ar run $P-iraqi-short   --model $M --lang auto --short-window --manifest data/iq/manifest.tsv --audio-dir data/iq
+          EXPECT=ar run $P-ar-auto       --model $M --lang auto --manifest data/ar/manifest.tsv --audio-dir data/ar
+          EXPECT=en run $P-en-auto       --model $M --lang auto --manifest data/en/manifest.tsv --audio-dir data/en
+          EXPECT=ar run $P-iraqi-hint    --model $M --lang auto --manifest data/iq/manifest.tsv --audio-dir data/iq
+          if [ "$P" = turbo ]; then
+            EXPECT=ar run turbo-iraqi-nohint --model $M --lang auto --no-hint --manifest data/iq/manifest.tsv --audio-dir data/iq
+            EXPECT=ar run turbo-ar-nohint    --model $M --lang ar --no-hint --short-window --manifest data/ar/manifest.tsv --audio-dir data/ar
+          fi
       - name: Summary
         if: always()
         run: |
-          echo '### Accuracy (lower WER is better)' >> $GITHUB_STEP_SUMMARY
+          echo '### Accuracy, ${{ matrix.model }} (lower WER is better)' >> $GITHUB_STEP_SUMMARY
           python3 H-Voice/tools/ci/summarize.py results/*.json >> $GITHUB_STEP_SUMMARY
           cat $GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: voice-accuracy, path: results, retention-days: 14 }
+        with: { name: "voice-accuracy-${{ matrix.model }}", path: results, retention-days: 14 }
 
   build:
     needs: [unit, data]
@@ -120,7 +131,7 @@ jobs:
       matrix:
         include:
           - { os: windows-latest, name: windows }
-          - { os: macos-14, name: macos-arm64 }
+          - { os: macos-latest, name: macos-arm64 }
           - { os: ubuntu-22.04, name: linux }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
@@ -144,7 +155,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p out
-          find H-Voice/target/release/bundle -type f \( -name "*.exe" -o -name "*.msi" -o -name "*.dmg" -o -name "*.deb" -o -name "*.AppImage" \) -exec cp {} out/ \;
+          find H-Voice/target/release/bundle -type f \( -name "*.exe" -o -name "*.msi" -o -name "*.dmg" -o -name "*.deb" -o -name "*.AppImage" \) ! -name "linuxdeploy*" -exec cp {} out/ \;
           ls -la out
       - uses: actions/upload-artifact@v4
         with: { name: "H-Voice-${{ matrix.name }}", path: out, retention-days: 7 }
@@ -171,13 +182,13 @@ jobs:
       - name: Smoke test (Linux AppImage)
         if: runner.os == 'Linux'
         run: |
-          chmod +x out/*.AppImage
+          chmod +x out/H*.AppImage
           en=$(ls data/en/*.wav | head -1); ar=$(ls data/ar/*.wav | head -1)
           export APPIMAGE_EXTRACT_AND_RUN=1
           mkdir -p smoke
-          for t in "info info" "en transcribe --model models/ggml-small-q5_1.bin --wav $en --lang auto" "ar transcribe --model models/ggml-small-q5_1.bin --wav $ar --lang auto"; do
+          for t in "info info" "en transcribe --model models/ggml-small-q5_1.bin --wav $en --lang auto" "ar transcribe --model models/ggml-small-q5_1.bin --wav $ar --lang auto" "en-short transcribe --model models/ggml-small-q5_1.bin --wav $en --lang auto --short-window" "ar-short transcribe --model models/ggml-small-q5_1.bin --wav $ar --lang auto --short-window"; do
             set -- $t; n=$1; shift
-            out/*.AppImage --self-test "$@" --out smoke/$n.json; echo "$n: $(cat smoke/$n.json)"
+            out/H*.AppImage --self-test "$@" --out smoke/$n.json; echo "$n: $(cat smoke/$n.json)"
           done
           grep -q '"ok": true' smoke/en.json && grep -q '"language": "ar"' smoke/ar.json
           sudo dpkg -i out/*.deb && /usr/bin/h-voice --self-test info --out smoke/deb.json && cat smoke/deb.json

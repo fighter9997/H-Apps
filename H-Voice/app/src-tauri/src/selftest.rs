@@ -58,7 +58,8 @@ fn transcribe(args: &[String]) -> Result<Value, String> {
     if let Some(l) = arg(args, "--lang") {
         s.language = l;
     }
-    let o: Options = crate::options_from(&s);
+    let mut o: Options = crate::options_from(&s);
+    o.short_window = args.iter().any(|a| a == "--short-window");
     let (v, ch, rate) = read_wav(Path::new(&wav))?;
     let samples = hvoice_core::audio::prepare_for_whisper(&v, ch as usize, rate)
         .ok_or("no speech in file")?;
@@ -69,7 +70,9 @@ fn transcribe(args: &[String]) -> Result<Value, String> {
     let t = e.transcribe(&samples, &o).map_err(|e| e.to_string())?;
     Ok(
         json!({"text": t.text, "language": t.language, "load_ms": load_ms,
-        "elapsed_ms": t.elapsed_ms as u64, "audio_secs": t.audio_secs, "gpu": gpu}),
+        "elapsed_ms": t.elapsed_ms as u64, "detect_ms": t.detect_ms as u64,
+        "audio_secs": t.audio_secs, "gpu": gpu, "threads": o.threads,
+        "system": hvoice_core::engine::system_info()}),
     )
 }
 
@@ -145,7 +148,8 @@ fn info() -> Result<Value, String> {
     Ok(
         json!({"version": env!("CARGO_PKG_VERSION"), "os": std::env::consts::OS,
         "arch": std::env::consts::ARCH, "cpu_supported": cpu_supported(),
-        "devices": recorder::input_devices()}),
+        "devices": recorder::input_devices(),
+        "system": hvoice_core::engine::system_info()}),
     )
 }
 

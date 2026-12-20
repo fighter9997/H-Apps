@@ -18,6 +18,8 @@ st load-cpu load --model "$MODEL" --cpu || fail=1
 st en transcribe --model "$MODEL" --wav "$EN" --lang auto || fail=1
 st ar transcribe --model "$MODEL" --wav "$AR" --lang auto || fail=1
 grep -q '"language": "ar"' "$OUT/ar.json" || { echo "FAIL: Arabic not detected"; fail=1; }
+st en-short transcribe --model "$MODEL" --wav "$EN" --lang auto --short-window || true
+st ar-short transcribe --model "$MODEL" --wav "$AR" --lang auto --short-window || true
 
 echo "== clipboard copy"
 st clip paste --text "هلو شلونك Hello" --how clipboard --delay-ms 100 || fail=1

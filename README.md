@@ -7,6 +7,7 @@ Free apps from H!: no ads, no subscriptions, no data collection. All the code is
 | التطبيق | شنو يسوي | التنزيل |
 | --- | --- | --- |
 | [H! Plainsy](H-Plainsy) | يمسح المعلومات المخفية من الصور (الموقع، نوع التلفون، التاريخ) والأحرف المخفية من النصوص. يشتغل بدون إنترنت. | [أندرويد](https://github.com/fighter9997/H-Apps/releases/latest) |
+| [H! Voice](H-Voice) | تحچي والحاسبة تكتب بأي برنامج، بالعربي (وبالعراقي) والإنكليزي. يشتغل بدون إنترنت. بديل مجاني لـ Wispr Flow. | قريباً (Windows، Mac، Linux) |
 
 ## كل تطبيق بمجلده
 

@@ -12,7 +12,9 @@ Write-Host "installed at $($exe.FullName)"
 
 function SelfTest($name, $argList) {
   $json = Join-Path $Out "$name.json"
-  $p = Start-Process -FilePath $exe.FullName -ArgumentList (@("--self-test") + $argList + @("--out", $json)) -Wait -PassThru
+  # Start-Process joins arguments with spaces, so quote any that contain one.
+  $all = (@("--self-test") + $argList + @("--out", $json)) | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }
+  $p = Start-Process -FilePath $exe.FullName -ArgumentList $all -Wait -PassThru
   $r = Get-Content $json -Raw -Encoding UTF8
   Write-Host "$name (exit $($p.ExitCode)): $r"
   return @($p.ExitCode, ($r | ConvertFrom-Json))
@@ -25,6 +27,9 @@ if ($x[0] -ne 0 -or -not $x[1].result.text) { Write-Host "FAIL: English transcri
 $x = SelfTest "ar" @("transcribe", "--model", $Model, "--wav", $WavAr, "--lang", "auto")
 if ($x[0] -ne 0 -or -not $x[1].result.text) { Write-Host "FAIL: Arabic transcription"; $fail = 1 }
 if ($x[1].result.language -ne "ar") { Write-Host "FAIL: Arabic clip detected as $($x[1].result.language)"; $fail = 1 }
+# Same clips with the faster short window, to compare speed (not a pass/fail check).
+$x = SelfTest "en-short" @("transcribe", "--model", $Model, "--wav", $WavEn, "--lang", "auto", "--short-window")
+$x = SelfTest "ar-short" @("transcribe", "--model", $Model, "--wav", $WavAr, "--lang", "auto", "--short-window")
 
 Write-Host "== paste into another app"
 $box = Join-Path $Out "box.txt"
