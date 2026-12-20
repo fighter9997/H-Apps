@@ -136,32 +136,33 @@ jobs:
           # Let Plainsy save to Photos without the system question.
           xcrun simctl privacy "$UDID" grant photos-add com.plainsy.app || true
           xcrun simctl privacy "$UDID" grant photos com.plainsy.app || true
-      - name: Run the whole app on the iPhone simulator
+      - name: Start the iPhone app on the simulator
+        # iPhone users get H! Plainsy as a web app, which the next step and
+        # the Safari (WebKit) tests check in full. This step checks that the
+        # native app builds, starts and stays running. The full click-through
+        # test does not run here: on these simulators the test tools never
+        # connected to the app (three tries, every one timed out).
         id: app
         continue-on-error: true
         timeout-minutes: 25
         run: |
           mkdir -p build/device
-          set -o pipefail
-          # Open in Maps sends Plainsy to the background, where the test
-          # cannot go on. Every few seconds, keep a picture of the screen
-          # (so the Maps screen is on record) and bring Plainsy back.
-          # The step shell stops at the first failed command (-e), and the
-          # launch fails until the app is installed, so the loop turns that off.
-          (set +e; n=0; while sleep 4; do
-             n=$(( (n+1) % 40 )); xcrun simctl io "$UDID" screenshot "build/device/ios-watch-$(printf %03d $n).png" >/dev/null 2>&1 || true
-             # Only once the test is running: an early launch starts the app
-             # without the test's debug connection, and the test never starts.
-             grep -q "DEVICE STEP" build/device/ios-drive.log 2>/dev/null || continue
-             xcrun simctl launch "$UDID" com.plainsy.app >/dev/null 2>&1 || true
-           done) &
-          watcher=$!
-          trap 'kill $watcher 2>/dev/null' EXIT
-          # Run without flutter drive: on the iPhone simulator the driver
-          # never connected (it waited for the test app until the time ran
-          # out). The watcher's pictures are the iPhone screenshots.
-          flutter test integration_test/device_test.dart \
-            --flavor production -d "$UDID" 2>&1 | tee build/device/ios-drive.log
+          flutter build ios --simulator --debug --flavor production -t lib/main_production.dart
+          app=$(ls -d build/ios/iphonesimulator/*.app | head -1)
+          xcrun simctl install "$UDID" "$app"
+          xcrun simctl ui "$UDID" appearance light
+          out=$(xcrun simctl launch "$UDID" com.plainsy.app)
+          echo "$out"
+          pid=${out##* }
+          sleep 25
+          xcrun simctl io "$UDID" screenshot build/device/ios-app-01-light.png
+          xcrun simctl ui "$UDID" appearance dark
+          sleep 5
+          xcrun simctl io "$UDID" screenshot build/device/ios-app-02-dark.png
+          # Still running after half a minute: it did not crash on start.
+          ps -p "$pid" >/dev/null && echo "H! Plainsy is still running (pid $pid)"
+          ps -p "$pid" >/dev/null
+          xcrun simctl ui "$UDID" appearance light
       - name: Open the iPhone web app in the simulator's Safari
         id: safari
         continue-on-error: true

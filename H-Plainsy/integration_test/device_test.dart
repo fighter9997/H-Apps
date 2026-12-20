@@ -194,7 +194,8 @@ void main() {
     // Clean everything and save it to the real gallery.
     await _show(tester, find.textContaining('إزالة البيانات من'));
     await tester.tap(find.textContaining('إزالة البيانات من'));
-    await _waitFor(tester, find.text('أصبحت صورك نظيفة'), seconds: 60);
+    // The emulator has no graphics card, so cleaning 7 photos is slow.
+    await _waitFor(tester, find.text('أصبحت صورك نظيفة'), seconds: 240);
     await _show(tester, find.text('أصبحت صورك نظيفة'));
     await shot(tester, 'cleaned');
     await tester.tap(find.text('حفظ في الصور'));

@@ -17,7 +17,7 @@ Set `CHROMIUM_PATH` to a Chrome binary for the browser check.
 
 Actions > **H! release gate** > Run workflow > pick the app. It runs the app's
 full CI (APK build, web in Chrome and Safari, iPhone build check) and its device
-tests (real Android emulator, real iPhone simulator). The verdict job passes
+tests (real Android emulator: the whole app plus Share and Open with from outside; real iPhone simulator: the native app starts and keeps running, and the web app opens in Safari). The verdict job passes
 only when all of them pass. Nothing is published: files go to draft releases.
 
 ## After both parts pass
