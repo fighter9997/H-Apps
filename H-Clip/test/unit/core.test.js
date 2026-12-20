@@ -10,8 +10,10 @@ const cap = require('../../src/core/captions');
 const { findHighlights, snapToSentences, titleOf } = require('../../src/core/highlights');
 const { planClip, planClips, SHAPES, safeName } = require('../../src/core/clips');
 const { createStore, projectId } = require('../../src/core/store');
-const { whisperLang, blend } = require('../../src/core/pipeline');
-const { buildArgs, IRAQI_PROMPT } = require('../../src/core/whisper');
+const { whisperLang, speechPlan } = require('../../src/core/pipeline');
+const { MODELS } = require('../../src/core/models');
+const { buildArgs } = require('../../src/core/whisper');
+const { candidatePool, pickRated } = require('../../src/core/highlights');
 const models = require('../../src/core/models');
 
 function words(text, start = 0, step = 0.45) {
@@ -170,19 +172,39 @@ test('store keeps projects and settings, and refuses odd ids', () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('language choices map to whisper; Iraqi uses Arabic with the dialect prompt', () => {
+test('language choices map to whisper and pick the speech models', () => {
   assert.equal(whisperLang('iq'), 'ar');
   assert.equal(whisperLang('xx'), 'auto');
-  const a = buildArgs({ model: 'm', wav: 'w', outBase: 'o', language: 'ar', iraqi: true });
-  assert.equal(a[a.indexOf('--prompt') + 1], IRAQI_PROMPT);
-  assert.ok(a.includes('-sow') && a.includes('-oj'));
-  assert.ok(!buildArgs({ model: 'm', wav: 'w', outBase: 'o', language: 'en' }).includes('--prompt'));
+  assert.deepEqual(speechPlan('en'), { findModel: 'whisper-base', captionModel: 'whisper-turbo', greedyFind: true });
+  for (const l of ['ar', 'iq', 'auto']) assert.deepEqual(speechPlan(l), { findModel: 'whisper-turbo', captionModel: 'whisper-turbo', greedyFind: false });
+  for (const id of ['whisper-base', 'whisper-turbo']) assert.ok(MODELS[id], id);
+  const beam = buildArgs({ model: 'm', wav: 'w', outBase: 'o', language: 'ar' });
+  assert.ok(beam.includes('-sow') && beam.includes('-oj'));
+  assert.ok(!beam.includes('-bs') && !beam.includes('--prompt'));
+  const greedy = buildArgs({ model: 'm', wav: 'w', outBase: 'o', language: 'en', greedy: true });
+  assert.equal(greedy[greedy.indexOf('-bs') + 1], '1');
 });
 
-test('smart ranking blends scores and keeps titles', () => {
-  const r = blend([{ id: 'a', score: 90, title: 'A' }, { id: 'b', score: 60, title: 'B', llmScore: 10, llmTitle: 'Best' }]);
-  assert.equal(r[0].id, 'b');
-  assert.equal(r[0].title, 'Best');
+test('smart ranking keeps the best-rated candidates that do not overlap', () => {
+  const r = pickRated([
+    { start: 0, end: 30, heur: 9, title: 'A' },
+    { start: 10, end: 40, heur: 1, title: 'B', llmScore: 9, llmTitle: 'Best' },
+    { start: 35, end: 60, heur: 5, title: 'C', llmScore: 7 },
+    { start: 60, end: 90, heur: 8, title: 'D', llmScore: 7 },
+  ], 3);
+  // B wins; C and A overlap B; D is next best on its own.
+  assert.deepEqual(r.map((c) => c.title), ['Best', 'D']);
+  assert.equal(r[0].score, 90);
+});
+
+test('smart ranking pool: one candidate per 30 seconds, up to the limit', () => {
+  const words = [];
+  for (let k = 0; k < 600; k++) words.push({ w: k % 12 === 11 ? 'done.' : 'word', s: k * 0.5, e: k * 0.5 + 0.4 });
+  const pool = candidatePool(words, { min: 15, target: 25, max: 40, limit: 40 });
+  const slots = pool.map((c) => Math.floor(c.start / 30));
+  assert.equal(new Set(slots).size, slots.length);
+  assert.ok(pool.length > 3 && pool.length <= 40);
+  assert.ok(pool.every((c) => c.text && c.end > c.start));
 });
 
 test('models: every download is https from Hugging Face', () => {

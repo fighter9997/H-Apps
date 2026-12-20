@@ -96,6 +96,7 @@ function startTask(kind) {
 
 ipcMain.handle('app:info', () => ({
   locale: app.getLocale(),
+  cores: os.cpus().length,
   version: app.getVersion(),
   platform: process.platform,
   defaultOutDir: defaultOutDir(),

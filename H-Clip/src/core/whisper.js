@@ -12,7 +12,6 @@ const { parseWhisperJson } = require('./transcript');
 
 // A short Iraqi line as the initial prompt nudges spelling toward the dialect
 // (گ, چ, شلون, هواية) instead of formal Arabic. Measured in eval/.
-const IRAQI_PROMPT = 'هلو شلونكم، اليوم راح نحچي باللهجة العراقية.';
 
 function threads() {
   const n = typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length;
@@ -30,22 +29,25 @@ async function extractAudio(input, out, { start, end, signal, onProgress, durati
   return out;
 }
 
-function buildArgs({ model, wav, outBase, language, iraqi, prompt }) {
+// greedy: one guess per step instead of whisper.cpp's default beam search of
+// five. Only for the small fast model: on long audio the large model drifted
+// with greedy decoding (33% word errors on a 21-minute talk, 3.2% with beam).
+function buildArgs({ model, wav, outBase, language, prompt, greedy }) {
   const args = ['-m', model, '-f', wav, '-t', String(threads()), '-l', language || 'auto', '-ml', '1', '-sow', '-oj', '-of', outBase, '-pp', '-np'];
   // -np hides everything but results; -pp brings back the progress lines.
-  const p = prompt || (iraqi ? IRAQI_PROMPT : '');
-  if (p) args.push('--prompt', p);
+  if (greedy) args.push('-bs', '1', '-bo', '1');
+  if (prompt) args.push('--prompt', prompt);
   return args;
 }
 
 // Runs whisper-cli on a WAV. onProgress gets 0..1. Resolves with
 // { words, language }. offset (seconds) is added to every time.
-function transcribeWav(wav, { model, language, iraqi, prompt, offset = 0, onProgress, signal } = {}) {
+function transcribeWav(wav, { model, language, prompt, greedy, offset = 0, onProgress, signal } = {}) {
   const exe = whisperPath();
   if (!exe) return Promise.reject(new Error('The speech engine is missing from this install.'));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'h-clip-asr-'));
   const outBase = path.join(dir, 'out');
-  const args = buildArgs({ model, wav, outBase, language, iraqi, prompt });
+  const args = buildArgs({ model, wav, outBase, language, prompt, greedy });
   return new Promise((resolve, reject) => {
     // Tests point H_CLIP_WHISPER at a stand-in script; run it with the app's own Node.
     const child = exe.endsWith('.js')
@@ -94,15 +96,15 @@ function transcribeWav(wav, { model, language, iraqi, prompt, offset = 0, onProg
 }
 
 // Whole video: audio first (5% of the bar), then speech (95%).
-async function transcribeVideo(input, { model, language, iraqi, duration, onProgress, signal } = {}) {
+async function transcribeVideo(input, { model, language, greedy, duration, onProgress, signal } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'h-clip-wav-'));
   const wav = path.join(dir, 'audio.wav');
   try {
     await extractAudio(input, wav, { signal, duration, onProgress: (p) => onProgress && onProgress(0.05 * p, 'audio') });
-    return await transcribeWav(wav, { model, language, iraqi, signal, onProgress: (p) => onProgress && onProgress(0.05 + 0.95 * p, 'speech') });
+    return await transcribeWav(wav, { model, language, greedy, signal, onProgress: (p) => onProgress && onProgress(0.05 + 0.95 * p, 'speech') });
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 }
 
-module.exports = { transcribeVideo, transcribeWav, extractAudio, buildArgs, IRAQI_PROMPT, threads };
+module.exports = { transcribeVideo, transcribeWav, extractAudio, buildArgs, threads };

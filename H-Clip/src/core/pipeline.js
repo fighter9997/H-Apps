@@ -13,7 +13,7 @@ const os = require('node:os');
 const path = require('node:path');
 const models = require('./models');
 const { transcribeVideo, transcribeWav, extractAudio } = require('./whisper');
-const { findHighlights, titleOf } = require('./highlights');
+const { findHighlights, candidatePool, pickRated, titleOf } = require('./highlights');
 
 function sentenceOf(text) {
   const m = /^.*?[.!?؟…](\s|$)/.exec(text);
@@ -26,26 +26,32 @@ const LENGTHS = {
   long: { min: 45, target: 75, max: 110 },
 };
 
-// language: 'auto' | 'ar' | 'iq' (Iraqi Arabic) | 'en'
+// language: 'auto' | 'ar' | 'en'. Older projects may say 'iq' (Iraqi), which
+// is Arabic: a hint for Iraqi words made no difference on real Iraqi speech.
 function whisperLang(language) {
   if (language === 'iq') return 'ar';
   return ['ar', 'en'].includes(language) ? language : 'auto';
 }
 
-// Weights the editor-style score with the model's 1..10; a clip the model
-// did not answer for counts as a middling 5, so it is neither helped nor hurt.
-function blend(clips) {
-  return clips
-    .map((c) => ({ ...c, score: Math.round(0.4 * c.score + 0.6 * (40 + (c.llmScore || 5) * 6)), title: c.llmTitle || c.title }))
-    .sort((a, b) => b.score - a.score);
+// Which speech model listens to the whole video, and which one writes the
+// captions of the chosen clips. Measured on GitHub's 4-core machines:
+// - English: the base model (about 150 MB) gets 4.3% of words wrong on a
+//   21-minute talk and takes 1 minute; good enough to find moments. The
+//   accurate model then writes the captions for the clips only.
+// - Arabic and auto: the small models get half the words wrong on Arabic
+//   talk, so the accurate model (turbo) listens to everything.
+function speechPlan(language) {
+  if (whisperLang(language) === 'en') return { findModel: 'whisper-base', captionModel: 'whisper-turbo', greedyFind: true };
+  return { findModel: 'whisper-turbo', captionModel: 'whisper-turbo', greedyFind: false };
 }
 
 async function analyze(opts, { base, onUpdate, signal } = {}) {
   const { input, info } = opts;
   const language = opts.language || 'auto';
-  const iraqi = language === 'iq';
-  const findModel = opts.findModel || 'whisper-turbo';
-  const captionModel = opts.captionModel || 'whisper-turbo';
+  const plan = speechPlan(language);
+  const findModel = opts.findModel || plan.findModel;
+  const captionModel = opts.captionModel || plan.captionModel;
+  const greedyFind = findModel === plan.findModel ? plan.greedyFind : false;
   const count = Math.max(1, Math.min(20, Number(opts.count) || 6));
   const len = LENGTHS[opts.length] || LENGTHS.medium;
   const send = (stage, progress, extra) => onUpdate && onUpdate({ stage, progress, ...extra });
@@ -70,7 +76,7 @@ async function analyze(opts, { base, onUpdate, signal } = {}) {
     const r = await transcribeVideo(input, {
       model: models.modelPath(base, findModel),
       language: whisperLang(language),
-      iraqi,
+      greedy: greedyFind,
       duration: info.duration,
       signal,
       onProgress: (p) => send('listen', p),
@@ -82,21 +88,23 @@ async function analyze(opts, { base, onUpdate, signal } = {}) {
   if (!words.length) return { words, language: detected, clips: [], empty: true };
 
   send('find', 0);
-  let clips = findHighlights(words, { ...len, count: opts.smart ? Math.min(30, count * 2) : count });
+  let clips = findHighlights(words, { ...len, count });
   send('find', 1);
 
-  // 3. optional re-rank
+  // 3. optional smart ranking: the language model rates up to 40 candidates
+  // (the best window in each 30 seconds) and the best-rated ones are kept.
+  // On three hand-marked TED talks this found 9 of the 15 best moments,
+  // against 7 for the editor score alone and about 5 for random picks.
   if (opts.smart && opts.llmModel && clips.length > 1) {
     const llm = require('./llm');
     send('rank', 0);
+    const pool = candidatePool(words, { ...len, limit: 40 });
     const srv = await llm.start(models.modelPath(base, opts.llmModel), { signal });
     try {
-      clips = blend(await llm.rescore(srv.port, clips, { signal, onProgress: (p) => send('rank', p) })).slice(0, count);
+      clips = pickRated(await llm.rescore(srv.port, pool, { signal, onProgress: (p) => send('rank', p) }), count);
     } finally {
       srv.stop();
     }
-  } else {
-    clips = clips.slice(0, count);
   }
   check();
 
@@ -113,7 +121,6 @@ async function analyze(opts, { base, onUpdate, signal } = {}) {
         const r = await transcribeWav(wav, {
           model: models.modelPath(base, captionModel),
           language: whisperLang(language) === 'auto' && detected ? detected : whisperLang(language),
-          iraqi,
           offset: from,
           signal,
           onProgress: (p) => send('refine', (i + p) / clips.length),
@@ -135,4 +142,4 @@ async function analyze(opts, { base, onUpdate, signal } = {}) {
   return { words, language: detected, clips };
 }
 
-module.exports = { analyze, LENGTHS, whisperLang, blend };
+module.exports = { analyze, LENGTHS, whisperLang, speechPlan };

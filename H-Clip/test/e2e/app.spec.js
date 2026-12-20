@@ -68,7 +68,7 @@ test('long video to finished clips, Arabic interface', async () => {
     await app.evaluate(({ dialog }, p) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [p] }); }, video);
     await page.click('#drop');
     await expect(page.locator('#go')).toBeVisible();
-    await page.locator('input[name=language][value=iq]').check({ force: true });
+    await page.locator('input[name=language][value=ar]').check({ force: true });
     await page.locator('input[name=length][value=short]').check({ force: true });
     await shot(page, 'ar-2-setup');
 

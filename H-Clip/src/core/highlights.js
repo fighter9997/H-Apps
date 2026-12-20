@@ -131,6 +131,60 @@ function findHighlights(words, opts = {}) {
   });
 }
 
+// For smart ranking: the best-scoring window that starts in each 30-second
+// stretch, the top `limit` of them. Overlaps are allowed; the language model's
+// ratings decide which survive (see pickRated).
+function candidatePool(words, opts = {}) {
+  const cfg = { ...DEFAULTS, ...opts };
+  const limit = Math.max(1, Number(opts.limit) || 40);
+  const sents = toSentences(words);
+  if (!sents.length) return [];
+  const { df, n } = docFreq(sents);
+  const slots = new Map();
+  for (const [i, j] of windows(sents, cfg)) {
+    const sc = scoreWindow(sents, i, j, df, n);
+    const key = Math.floor(sents[i].start / 30);
+    if (!slots.has(key) || sc.score > slots.get(key).score) slots.set(key, { i, j, ...sc });
+  }
+  const pool = [...slots.values()].sort((a, b) => b.score - a.score).slice(0, limit);
+  return pool.map((c, k) => {
+    const start = sents[c.i].start;
+    const end = sents[c.j].end;
+    return {
+      id: `p${k + 1}`,
+      start: Math.round(start * 100) / 100,
+      end: Math.round(end * 100) / 100,
+      duration: Math.round((end - start) * 10) / 10,
+      heur: c.score,
+      reasons: c.reasons,
+      title: titleOf(sents[c.i].text),
+      text: sents.slice(c.i, c.j + 1).map((s) => s.text).join(' '),
+    };
+  });
+}
+
+// Keeps the best-rated candidates that don't overlap. A candidate the model
+// gave no rating to goes after every rated one; ties go to the editor score.
+function pickRated(cands, count) {
+  const key = (c) => (c.llmScore || 0) + 0.01 * (c.heur || 0);
+  const chosen = [];
+  for (const c of [...cands].sort((a, b) => key(b) - key(a))) {
+    if (chosen.some((x) => !(c.end <= x.start || c.start >= x.end))) continue;
+    chosen.push(c);
+    if (chosen.length >= count) break;
+  }
+  return chosen.map((c, rank) => ({
+    id: `c${rank + 1}`,
+    start: c.start,
+    end: c.end,
+    duration: c.duration,
+    score: c.llmScore ? c.llmScore * 10 : 50,
+    reasons: c.reasons,
+    title: c.llmTitle || c.title,
+    text: c.text,
+  }));
+}
+
 // Moves a clip's edges to the nearest sentence edges, so a trim never cuts a word.
 function snapToSentences(words, start, end) {
   const sents = toSentences(words);
@@ -142,4 +196,4 @@ function snapToSentences(words, start, end) {
   return { start: s, end: e };
 }
 
-module.exports = { findHighlights, snapToSentences, scoreWindow, titleOf, DEFAULTS };
+module.exports = { findHighlights, candidatePool, pickRated, snapToSentences, scoreWindow, titleOf, DEFAULTS };

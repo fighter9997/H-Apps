@@ -182,12 +182,25 @@
       i.style.height = `${i.dataset.h}px`;
     });
   }
+  // Mirrors speechPlan in src/core/pipeline.js: English listens with the small
+  // base model and writes captions with the accurate one; Arabic and auto use
+  // the accurate one throughout.
+  function planModels(language) {
+    return language === 'en' ? ['whisper-base', 'whisper-turbo'] : ['whisper-turbo'];
+  }
+  // Minutes, from speeds measured on a 4-core computer (accurate model about
+  // 1.75 times the video's length, base model 0.05), scaled by this computer's cores.
+  function estimateMinutes(duration, st) {
+    const k = 4 / Math.max(2, Math.min(12, S.info.cores || 4));
+    const len = (S.info.lengths && S.info.lengths[st.length]) || { target: 45 };
+    const sec = st.language === 'en' ? duration * 0.05 + st.count * (len.target + 2) * 1.75 : duration * 1.75;
+    return Math.max(1, Math.round((sec * k) / 60));
+  }
   function renderSetup() {
+    if (S.setup.language === 'iq') S.setup.language = 'ar';
     const v = S.video;
     const st = S.setup;
     setCrumb(v.name);
-    const est = Math.max(1, Math.round((v.info.duration * 0.55) / 60));
-    const speechReady = S.info.models['whisper-turbo'] && S.info.models['whisper-turbo'].ready;
     view.innerHTML = `
       <section class="screen setup">
         <div class="card">
@@ -196,7 +209,6 @@
           <fieldset class="field"><legend>${esc(T.langLabel)}</legend><div class="choices">
             ${choice('language', 'auto', T.lAuto, T.lAutoS, st.language === 'auto')}
             ${choice('language', 'ar', T.lAr, T.lArS, st.language === 'ar')}
-            ${choice('language', 'iq', T.lIq, T.lIqS, st.language === 'iq')}
             ${choice('language', 'en', T.lEn, T.lEnS, st.language === 'en')}
           </div></fieldset>
           <fieldset class="field"><legend>${esc(T.lengthLabel)}</legend><div class="choices">
@@ -228,9 +240,9 @@
           <div class="card">
             <dl class="summary">
               <div><dt>${esc(T.sLength)}</dt><dd class="num">${fmt(v.info.duration)}</dd></div>
-              <div><dt>${esc(T.sEstimate)}</dt><dd>${esc(T.estimate(est))}</dd></div>
+              <div><dt>${esc(T.sEstimate)}</dt><dd id="est"></dd></div>
             </dl>
-            ${speechReady ? '' : `<p class="note">${ICON.spark}<span>${esc(T.firstTime)}</span></p>`}
+            <p class="note hidden" id="firstTime">${ICON.spark}<span></span></p>
             <p class="note">${ICON.lock}<span>${esc(T.privacyNote)}</span></p>
             <button class="btn primary lg" id="go" type="button">${esc(T.start)}</button>
             <button class="btn quiet" id="back" type="button">${esc(T.back)}</button>
@@ -238,10 +250,22 @@
         </div>
       </section>`;
     sizeShapeIcons(view);
-    view.querySelectorAll('input[type=radio]').forEach((r) => r.addEventListener('change', () => (st[r.name] = r.value)));
+    // Time and first-download size follow the language and the count.
+    const summary = () => {
+      $('#est').textContent = T.estimate(estimateMinutes(v.info.duration, st));
+      const mb = Math.round(planModels(st.language).filter((id) => !(S.info.models[id] || {}).ready).reduce((n, id) => n + (S.info.models[id].size || 0), 0) / 1e6);
+      $('#firstTime').classList.toggle('hidden', !mb);
+      $('#firstTime span').textContent = mb ? T.firstTime(mb) : '';
+    };
+    summary();
+    view.querySelectorAll('input[type=radio]').forEach((r) => r.addEventListener('change', () => {
+      st[r.name] = r.value;
+      summary();
+    }));
     const setCount = (n) => {
       st.count = Math.max(1, Math.min(20, n));
       $('#cOut').textContent = st.count;
+      summary();
     };
     $('#cMinus').addEventListener('click', () => setCount(st.count - 1));
     $('#cPlus').addEventListener('click', () => setCount(st.count + 1));
@@ -257,7 +281,7 @@
   function renderWorking() {
     setCrumb(S.video ? S.video.name : '');
     const t = S.task || {};
-    const shown = STAGES.filter((s) => s !== 'rank' || S.setup.smart).filter((s) => s !== 'download' || t.needsDownload);
+    const shown = STAGES.filter((s) => s !== 'rank' || S.setup.smart).filter((s) => s !== 'download' || t.needsDownload).filter((s) => s !== 'refine' || S.setup.language === 'en');
     const idx = shown.indexOf(t.stage);
     const pct = Math.round(100 * overall(t, shown));
     const C = 2 * Math.PI * 64;
@@ -300,7 +324,7 @@
 
   async function startAnalyze() {
     const st = S.setup;
-    S.task = { stage: 'listen', progress: 0, needsDownload: !(S.info.models['whisper-turbo'] || {}).ready };
+    S.task = { stage: 'listen', progress: 0, needsDownload: planModels(st.language).some((id) => !(S.info.models[id] || {}).ready) };
     go('working');
     const off = api.onTask((u) => {
       if (u.stage === 'download') S.task.needsDownload = true;
@@ -896,7 +920,7 @@
       <p class="txt">${esc(T.outFolder)}</p>
       <div class="row-item"><span class="grow ellipsis num" id="outDir" dir="ltr">${esc(s.outDir || S.info.defaultOutDir)}</span><button class="btn" type="button" id="chOut">${esc(T.changeFolder)}</button></div>
       <p class="txt">${esc(T.models)}</p>
-      <div class="rows">${modelRow('whisper-turbo', T.mWhisperTurbo)}${modelRow('whisper-small', T.mWhisperSmall)}</div>
+      <div class="rows">${modelRow('whisper-turbo', T.mWhisperTurbo)}${modelRow('whisper-base', T.mWhisperBase)}</div>
       <p class="muted small">${esc(T.about)} v${esc(S.info.version)}</p>
       <div class="actions"><button class="btn primary" type="button" id="setClose">${esc(T.close)}</button></div>
     </div></div>`;

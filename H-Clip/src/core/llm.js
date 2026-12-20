@@ -10,11 +10,13 @@ const { spawn } = require('node:child_process');
 const { llamaPath } = require('./engines');
 const { threads } = require('./whisper');
 
+// Same instructions as the evaluation that measured this (H-Clip/eval/highlights.py, llm-score).
 const SYSTEM =
-  'You are a senior short-form video editor. You judge moments from long videos (podcasts, talks, lessons) ' +
-  'as standalone vertical clips for TikTok, Reels and Shorts. A great clip opens with a hook, makes sense ' +
-  'without the rest of the video, and ends on a payoff (a punchline, an insight, a surprising fact or a ' +
-  'strong emotion). Greetings, sponsor reads and housekeeping score low.';
+  'You are a senior short-form video editor. You pick moments from long videos (podcasts, talks, ' +
+  'lessons) that work as standalone vertical clips on TikTok, Reels and Shorts. A great clip opens with ' +
+  'a hook in its first sentence, makes sense without the rest of the video, and ends on a payoff ' +
+  '(a punchline, an insight, a surprising fact or a strong emotion). It must start at the start of a ' +
+  'sentence and end at the end of one. Never pick greetings, sponsor reads, or housekeeping.';
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -91,7 +93,7 @@ async function chat(port, messages, schema, { signal, maxTokens = 700 } = {}) {
   return JSON.parse(js.choices[0].message.content);
 }
 
-// candidates: findHighlights output. Returns the same list with llmScore (1..10)
+// candidates: candidatePool output. Returns the same list with llmScore (1..10)
 // and llmTitle added where the model answered. Batches of 5 keep prompts short.
 async function rescore(port, candidates, { signal, onProgress } = {}) {
   const schema = {
@@ -102,8 +104,12 @@ async function rescore(port, candidates, { signal, onProgress } = {}) {
   const out = candidates.map((c) => ({ ...c }));
   for (let b = 0; b < out.length; b += 5) {
     const batch = out.slice(b, b + 5);
-    const list = batch.map((c, k) => `#${k + 1} (${Math.round(c.duration)}s): ${c.text.slice(0, 1200)}`).join('\n\n');
-    const user = `Score each clip 1-10 for how well it works on its own as a short video, and give it a short catchy title (under 8 words) in the clip's own language.\n\n${list}`;
+    const list = batch.map((c, k) => `Clip ${k + 1}: ${c.text.slice(0, 1500)}`).join('\n\n');
+    const user =
+      `Here are ${batch.length} candidate clips cut from one long video.\n\n${list}\n\n` +
+      'Rate every clip 1-10 for how well it would do on its own as a short vertical video: hook in ' +
+      'the first sentence, makes sense alone, clear payoff. Be strict: most clips are 3-6. Also give each ' +
+      "clip a short title (under 8 words) in the clip's own language.";
     try {
       const res = await chat(port, [{ role: 'system', content: SYSTEM }, { role: 'user', content: user }], schema, { signal });
       for (const it of res.items || []) {

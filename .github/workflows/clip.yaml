@@ -37,7 +37,7 @@ jobs:
       - name: Read size and SHA-256
         run: |
           for f in "ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin" \
-                   "ggerganov/whisper.cpp/resolve/main/ggml-small.bin" \
+                   "ggerganov/whisper.cpp/resolve/main/ggml-base.bin" \
                    "ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin"; do
             h=$(curl -sIL --retry 5 --retry-all-errors "$HF/$f" | tr -d '\r')
             sha=$(echo "$h" | grep -i '^x-linked-etag:' | tail -1 | sed 's/.*: *"\{0,1\}\([0-9a-f]*\)"\{0,1\}/\1/')

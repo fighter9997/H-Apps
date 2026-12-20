@@ -13,7 +13,7 @@ const https = require('node:https');
 const HF = 'https://huggingface.co';
 
 // sha256 and size come from the Hugging Face file pages (x-linked-etag /
-// x-linked-size) by CI; see .github/workflows/clip_eval.yaml "model-hashes".
+// x-linked-size), read by CI: the "Model checksums" job in .github/workflows/clip.yaml.
 const MODELS = {
   'whisper-turbo': {
     kind: 'speech',
@@ -23,12 +23,14 @@ const MODELS = {
     size: 574041195,
     license: 'MIT',
   },
-  'whisper-small': {
+  // Listens to English videos to find the moments (4.3% of words wrong on a
+  // 21-minute talk, about a minute on 4 cores); turbo then writes the captions.
+  'whisper-base': {
     kind: 'speech',
-    file: 'ggml-small.bin',
-    url: `${HF}/ggerganov/whisper.cpp/resolve/main/ggml-small.bin`,
-    sha256: '1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b',
-    size: 487601967,
+    file: 'ggml-base.bin',
+    url: `${HF}/ggerganov/whisper.cpp/resolve/main/ggml-base.bin`,
+    sha256: '60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe',
+    size: 147951465,
     license: 'MIT',
   },
 };
