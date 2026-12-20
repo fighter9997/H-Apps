@@ -6,12 +6,11 @@ name: H! Plainsy device tests
 #   rotation and dark mode (tool/device/android_check.py);
 # - the iPhone web app in the simulator's own Safari.
 # Screenshots and reports go to draft releases, seen only by the repo owner.
+# They take about an hour, so they run from the release gate (or by hand),
+# not on every push.
 on:
   workflow_call:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ["H-Plainsy/**", ".github/workflows/plainsy_device_tests.yaml"]
 
 defaults:
   run:
@@ -145,12 +144,17 @@ jobs:
           # launch fails until the app is installed, so the loop turns that off.
           (set +e; n=0; while sleep 4; do
              n=$(( (n+1) % 40 )); xcrun simctl io "$UDID" screenshot "build/device/ios-watch-$(printf %03d $n).png" >/dev/null 2>&1 || true
+             # Only once the test is running: an early launch starts the app
+             # without the test's debug connection, and the test never starts.
+             grep -q "DEVICE STEP" build/device/ios-drive.log 2>/dev/null || continue
              xcrun simctl launch "$UDID" com.plainsy.app >/dev/null 2>&1 || true
            done) &
           watcher=$!
           trap 'kill $watcher 2>/dev/null' EXIT
-          flutter drive --driver=test_driver/integration_test.dart \
-            --target=integration_test/device_test.dart \
+          # Run without flutter drive: on the iPhone simulator the driver
+          # never connected (it waited for the test app until the time ran
+          # out). The watcher's pictures are the iPhone screenshots.
+          flutter test integration_test/device_test.dart \
             --flavor production -d "$UDID" 2>&1 | tee build/device/ios-drive.log
       - name: Open the iPhone web app in the simulator's Safari
         id: safari

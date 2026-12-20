@@ -130,9 +130,11 @@ void main() {
       await _settle(tester);
     }
     shots++;
-    final platform = Platform.isIOS ? 'ios' : 'android';
+    // On the iPhone the test runs without a driver to receive pictures; the
+    // workflow keeps pictures of the simulator screen instead.
+    if (Platform.isIOS) return;
     await binding.takeScreenshot(
-      '$platform-${shots.toString().padLeft(2, '0')}-$name',
+      'android-${shots.toString().padLeft(2, '0')}-$name',
     );
   }
 
