@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       part:
-        description: "all, iraqi (real Iraqi dialect accuracy + Arabic long-video search), speed, longfix, longbeam, longapp, sums, smartcheck, or highlights2"
+        description: "all, iraqi (real Iraqi dialect accuracy + Arabic long-video search), speed, longfix, longbeam, longapp, longapp-greedy, sums, smartcheck, or highlights2"
         default: all
 
 permissions:
@@ -373,7 +373,8 @@ jobs:
     # moments into pieces of up to 28 s, each heard on its own, the model
     # loaded once per run of pieces. Same audio and scoring as longbeam.
     name: longapp ${{ matrix.name }}
-    if: inputs.part == 'longapp'
+    # longapp-greedy reruns only the two greedy entries.
+    if: inputs.part == 'longapp' || inputs.part == 'longapp-greedy'
     runs-on: ubuntu-24.04
     timeout-minutes: 170
     strategy:
@@ -384,35 +385,47 @@ jobs:
           - { name: app-armedia-long-turbo-greedy, set: armedia-long, lang: ar, model: ggml-large-v3-turbo-q5_0.bin, extra: "--greedy" }
           - { name: app-ted-turbo-beam, set: ted, lang: en, model: ggml-large-v3-turbo-q5_0.bin, extra: "" }
           - { name: app-ted-base-greedy, set: ted, lang: en, model: ggml-base.bin, extra: "--greedy" }
+    env:
+      RUN_IT: ${{ inputs.part == 'longapp' || matrix.extra == '--greedy' }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - if: env.RUN_IT == 'true'
+        uses: actions/checkout@v4
+      - if: env.RUN_IT == 'true'
+        uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
-      - run: pip install -q huggingface_hub pyarrow
-      - uses: actions/cache@v4
+      - if: env.RUN_IT == 'true'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+      - if: env.RUN_IT == 'true'
+        run: pip install -q huggingface_hub pyarrow
+      - if: env.RUN_IT == 'true'
+        uses: actions/cache@v4
         with: { path: H-Clip/eval/whisper.cpp/build/bin, key: "whisper-${{ env.WHISPER_TAG }}-avx2" }
-      - run: ./build_whisper.sh
-      - uses: actions/cache@v4
+      - if: env.RUN_IT == 'true'
+        run: ./build_whisper.sh
+      - if: env.RUN_IT == 'true'
+        uses: actions/cache@v4
         with: { path: H-Clip/eval/models, key: "clip-asr-${{ matrix.model }}" }
-      - name: Model
+      - if: env.RUN_IT == 'true'
+        name: Model
         run: |
           mkdir -p models
           [ -f models/${{ matrix.model }} ] || curl -sSfL --retry 8 --retry-all-errors --retry-delay 30 -o models/${{ matrix.model }} "$MODEL_BASE/${{ matrix.model }}"
           ls -l models
-      - name: Audio
+      - if: env.RUN_IT == 'true'
+        name: Audio
         run: |
           case "${{ matrix.set }}" in
             ted) python3 data.py tedlium data 1 ;;
             armedia-long) python3 data.py concat karimBD/Iraqi_shiekh_hara_sawtarabi_MediaSpeech data 15 ;;
           esac
           cat data/manifest.tsv | cut -f1,3
-      - name: Transcribe with the app's code and score
+      - if: env.RUN_IT == 'true'
+        name: Transcribe with the app's code and score
         run: |
           printf '#!/bin/sh\nexec node "$(dirname "$0")/app_cli.js" "$@"\n' > app_whisper.sh && chmod +x app_whisper.sh
           export H_CLIP_WHISPER="$PWD/whisper.cpp/build/bin/whisper-cli"
           export WHISPER_CLI="$PWD/app_whisper.sh"
-          python3 asr.py ${{ matrix.name }} models/${{ matrix.model }} data ${{ matrix.lang }} --json-out --extra "${{ matrix.extra }}"
+          python3 asr.py ${{ matrix.name }} models/${{ matrix.model }} data ${{ matrix.lang }} --json-out --extra="${{ matrix.extra }}"
 
   sums:
     # Size and SHA-256 that Hugging Face reports for more model files.
