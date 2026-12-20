@@ -129,13 +129,10 @@ def media_rows(where=''):
     return rows
 
 
-def share_image(uri, mime='image/jpeg', action='SEND'):
-    if action == 'SEND':
-        return sh(f'am start -W -a android.intent.action.SEND -t {mime} '
-                  f'--eu android.intent.extra.STREAM {uri} '
-                  f'--grant-read-uri-permission -n {ACT}')
-    return sh(f'am start -W -a android.intent.action.VIEW -d {uri} -t {mime} '
-              f'--grant-read-uri-permission -n {ACT}')
+def share_image(name, mime='image/jpeg', action='SEND'):
+    """Shares one photo to Plainsy from the test sender app."""
+    return sh(f'am start -W -n com.happs.sender/.Share --es name {name} '
+              f'--es mime {mime} --es action {action}')
 
 
 def main():
@@ -160,20 +157,18 @@ def main():
     ids = {name: i for i, name, path in media_rows()
            if name in names and 'PlainsyTest' in path}
     step('test photos are in the gallery', len(ids) == len(names), ids)
-    # The gallery's own addresses (content://media/...) cannot be handed to
-    # another app from adb on Android 14: MediaStore refuses the grant even
-    # as root. So the photos are handed over the way the Files app does, by
-    # the system's storage provider, which accepts a grant from root.
-    uri = {n: 'content://com.android.externalstorage.documents/document/'
-              'primary%3APictures%2FPlainsyTest%2F' + n for n in ids}
-
-    # The shell user may not hand gallery photos to an app (Android 14 drops
-    # its grant and Plainsy gets "no access"). A real gallery app may, so the
-    # shares are sent as root, which may grant like the gallery does.
-    out = adb('root')
-    time.sleep(3)
-    adb('wait-for-device')
-    step('adb runs as root for the shares', 'root' in adb('shell', 'id'), out.strip())
+    # adb cannot hand photos to another app on Android 14 (the system drops
+    # the grant), so a tiny test app shares them, as a gallery would: from
+    # its own content provider, with a read grant (tool/device/sender).
+    sender_apk = 'build/device-sender.apk'
+    step('install the test sender app', 'Success' in adb('install', '-r', str(sender_apk)))
+    # Opened once with nothing to share, it makes its own files folder.
+    sh('am start -W -n com.happs.sender/.Share')
+    time.sleep(1)
+    sender_dir = '/sdcard/Android/data/com.happs.sender/files'
+    for n in names:
+        adb('push', str(FIX / n), f'{sender_dir}/{n}')
+    uri = {n: n for n in ids}
 
     # Share from another app, one photo at a time (adb cannot send a list).
     # Each share from outside opens Plainsy with that photo.

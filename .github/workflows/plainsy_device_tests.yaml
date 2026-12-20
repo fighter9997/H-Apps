@@ -78,6 +78,8 @@ jobs:
           # The test app too, before the emulator starts: Gradle and the
           # emulator together run the runner out of memory.
           build --debug --flavor production -t integration_test/device_test.dart --target-platform android-x64
+          # A tiny test-only app that shares photos to Plainsy like a gallery.
+          bash tool/device/sender/build.sh build/device-sender.apk
           (cd android && ./gradlew --stop) || true
           rm -rf "$PWD/build/app/intermediates" "$PWD/build/app/tmp" "$HOME/.gradle/caches"
           df -h / | tail -1
