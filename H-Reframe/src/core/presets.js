@@ -26,7 +26,7 @@ function getPlatform(id) {
 function captionLayout(platform) {
   const { width, height } = platform;
   const vertical = height > width;
-  const fontSize = Math.round(Math.min(width, height) * (vertical ? 0.07 : 0.055));
+  const fontSize = Math.round(Math.min(width, height) * (vertical ? 0.095 : 0.075));
   const marginV = Math.round(height * (vertical ? 0.2 : 0.07));
   const marginH = Math.round(width * 0.08);
   return { fontSize, marginV, marginH, outline: Math.max(2, Math.round(fontSize / 16)) };

@@ -19,7 +19,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: reframe-${{ github.ref }}
+  group: reframe-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 defaults:
@@ -83,13 +83,16 @@ jobs:
           test -f "$H_REFRAME_EXECUTABLE"
           ${{ matrix.wrap }} npm run test:e2e
       - name: Check the built app's ffmpeg runs
+        if: always()
         shell: bash
         run: |
-          f=$(find dist -path '*app.asar.unpacked/node_modules/ffmpeg-static/ffmpeg*' -type f | head -1)
-          p=$(find dist -path '*app.asar.unpacked/node_modules/ffprobe-static/bin/*' -type f -name 'ffprobe*' | head -1)
+          f=$(find dist -path '*app.asar.unpacked/node_modules/ffmpeg-static/*' -type f \( -name ffmpeg -o -name ffmpeg.exe \) | head -1)
+          p=$(find dist -path '*app.asar.unpacked/node_modules/ffprobe-static/bin/*' -type f \( -name ffprobe -o -name ffprobe.exe \) | head -1)
+          test -n "$f" && test -n "$p"
           echo "ffmpeg: $f"; echo "ffprobe: $p"
-          "$f" -hide_banner -version | head -1
-          "$p" -hide_banner -version | head -1
+          time "$f" -hide_banner -version | head -1
+          time "$p" -hide_banner -version | head -1
+          if [ "$RUNNER_OS" = macOS ]; then codesign -dv "$f" 2>&1 | head -4; codesign -dv "$p" 2>&1 | head -4; fi
       - name: Keep the installers
         uses: actions/upload-artifact@v4
         with:

@@ -63,7 +63,9 @@ test('Arabic flow: pick video, preview, captions, crop, export every file', asyn
 
   await stubOpen(app, video);
   await page.click('#pickVideo');
-  await expect(page.locator('#videoName')).toHaveText('مقطع العيد.mp4');
+  // The first run of a new app's bundled ffprobe can be slow while macOS checks it.
+  await expect(page.locator('#videoName')).toHaveText('مقطع العيد.mp4', { timeout: 30000 })
+    .catch(async (e) => { throw new Error(`${e.message}\nApp said: ${await page.locator('#videoMsg').textContent()}`); });
   await expect(page.locator('#fSize')).toHaveText('1280×720');
   await expect(page.locator('#fLen')).toHaveText('0:06');
   await expect(page.locator('#previewImg')).toHaveAttribute('src', /^data:image\/jpeg/);

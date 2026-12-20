@@ -6,6 +6,8 @@ name: H! release gate
 #   (WebKit) end-to-end tests, and an iPhone build check (plainsy.yaml);
 # - the app on a real Android emulator and a real iPhone simulator
 #   (plainsy_device_tests.yaml).
+# For H-Reframe it runs reframe.yaml: unit, real-video and app tests on
+# Linux, Windows and macOS (Apple silicon and Intel), then the installers.
 # The verdict job passes only when every part passed. Nothing is published:
 # built files go to draft releases that only the repo owner sees.
 
@@ -15,7 +17,7 @@ on:
       app:
         description: "App to check"
         type: choice
-        options: [H-Plainsy]
+        options: [H-Plainsy, H-Reframe]
         default: H-Plainsy
 
 permissions:
@@ -36,22 +38,34 @@ jobs:
     uses: ./.github/workflows/plainsy_device_tests.yaml
     secrets: inherit
 
+  reframe:
+    if: inputs.app == 'H-Reframe'
+    uses: ./.github/workflows/reframe.yaml
+
   verdict:
     if: always()
-    needs: [plainsy-build-and-web, plainsy-devices]
+    needs: [plainsy-build-and-web, plainsy-devices, reframe]
     runs-on: ubuntu-24.04
     steps:
       - name: Decide
         env:
           BUILD: ${{ needs.plainsy-build-and-web.result }}
           DEVICES: ${{ needs.plainsy-devices.result }}
+          REFRAME: ${{ needs.reframe.result }}
+          APP: ${{ inputs.app }}
         run: |
-          {
-            echo "## Release gate: ${{ inputs.app }}"
-            echo "- Tests, APK, web in Chrome and Safari, iPhone build: $BUILD"
-            echo "- Android emulator and iPhone simulator: $DEVICES"
-          } >> "$GITHUB_STEP_SUMMARY"
-          if [ "$BUILD" = success ] && [ "$DEVICES" = success ]; then
+          echo "## Release gate: $APP" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$APP" = H-Reframe ]; then
+            echo "- Tests and installers on Linux, Windows, macOS Apple silicon and Intel: $REFRAME" >> "$GITHUB_STEP_SUMMARY"
+            ok=$([ "$REFRAME" = success ] && echo yes || echo no)
+          else
+            {
+              echo "- Tests, APK, web in Chrome and Safari, iPhone build: $BUILD"
+              echo "- Android emulator and iPhone simulator: $DEVICES"
+            } >> "$GITHUB_STEP_SUMMARY"
+            ok=$([ "$BUILD" = success ] && [ "$DEVICES" = success ] && echo yes || echo no)
+          fi
+          if [ "$ok" = yes ]; then
             echo "Result: PASS. Ready to ask the owner to publish." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "Result: FAIL. Do not publish." >> "$GITHUB_STEP_SUMMARY"
