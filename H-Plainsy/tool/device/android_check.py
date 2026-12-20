@@ -160,7 +160,12 @@ def main():
     ids = {name: i for i, name, path in media_rows()
            if name in names and 'PlainsyTest' in path}
     step('test photos are in the gallery', len(ids) == len(names), ids)
-    uri = {n: f'content://media/external/images/media/{i}' for n, i in ids.items()}
+    # The gallery's own addresses (content://media/...) cannot be handed to
+    # another app from adb on Android 14: MediaStore refuses the grant even
+    # as root. So the photos are handed over the way the Files app does, by
+    # the system's storage provider, which accepts a grant from root.
+    uri = {n: 'content://com.android.externalstorage.documents/document/'
+              'primary%3APictures%2FPlainsyTest%2F' + n for n in ids}
 
     # The shell user may not hand gallery photos to an app (Android 14 drops
     # its grant and Plainsy gets "no access"). A real gallery app may, so the

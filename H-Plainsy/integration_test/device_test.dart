@@ -90,6 +90,14 @@ Future<void> _waitFor(
     await tester.pump(const Duration(milliseconds: 100));
     if (finder.evaluate().isNotEmpty) return;
   }
+  // Say what the screen shows instead, so the log explains the failure.
+  final texts = find
+      .byType(Text)
+      .evaluate()
+      .map((e) => (e.widget as Text).data ?? '')
+      .where((t) => t.isNotEmpty)
+      .toSet();
+  _log('screen texts: ${texts.join(' | ')}');
   fail('Did not see $finder within $seconds s');
 }
 
