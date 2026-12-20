@@ -188,3 +188,10 @@ test('smart ranking blends scores and keeps titles', () => {
 test('models: every download is https from Hugging Face', () => {
   for (const m of Object.values(models.MODELS)) assert.match(m.url, /^https:\/\/huggingface\.co\//);
 });
+
+test('models: every model has a pinned size and SHA-256', () => {
+  for (const [id, m] of Object.entries(models.MODELS)) {
+    assert.match(String(m.sha256), /^[0-9a-f]{64}$/, id);
+    assert.ok(Number.isInteger(m.size) && m.size > 1e6, id);
+  }
+});

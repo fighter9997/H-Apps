@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       part:
-        description: "all, iraqi (real Iraqi dialect accuracy + Arabic long-video search), or highlights2"
+        description: "all, iraqi (real Iraqi dialect accuracy + Arabic long-video search), speed, or highlights2"
         default: all
 
 permissions:
@@ -277,3 +277,47 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "asr-${{ matrix.name }}", path: H-Clip/eval/results, retention-days: 14 }
+
+  speed:
+    # How long the speech models take on long audio (one model load, 15+
+    # minutes of talk), with whisper.cpp's default beam search and with plain
+    # greedy decoding, and what greedy costs in accuracy on Arabic TV talk.
+    name: speed ${{ matrix.name }}
+    if: inputs.part == 'speed'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 170
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: ted-turbo-beam, model: ggml-large-v3-turbo-q5_0.bin, set: ted, lang: en, extra: "" }
+          - { name: ted-turbo-greedy, model: ggml-large-v3-turbo-q5_0.bin, set: ted, lang: en, extra: "-bs 1 -bo 1" }
+          - { name: ted-small-greedy, model: ggml-small.bin, set: ted, lang: en, extra: "-bs 1 -bo 1" }
+          - { name: ted-base-greedy, model: ggml-base.bin, set: ted, lang: en, extra: "-bs 1 -bo 1" }
+          - { name: armedia-turbo-greedy, model: ggml-large-v3-turbo-q5_0.bin, set: armedia, lang: ar, extra: "-bs 1 -bo 1" }
+          - { name: armedia-small-greedy, model: ggml-small.bin, set: armedia, lang: ar, extra: "-bs 1 -bo 1" }
+          - { name: armedia-turbo-long, model: ggml-large-v3-turbo-q5_0.bin, set: armedia-long, lang: ar, extra: "-bs 1 -bo 1" }
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+      - run: pip install -q huggingface_hub pyarrow
+      - uses: actions/cache@v4
+        with: { path: H-Clip/eval/whisper.cpp/build/bin, key: "whisper-${{ env.WHISPER_TAG }}-avx2" }
+      - run: ./build_whisper.sh
+      - uses: actions/cache@v4
+        with: { path: H-Clip/eval/models, key: "clip-asr-${{ matrix.model }}" }
+      - name: Speech model
+        run: mkdir -p models && ([ -f models/${{ matrix.model }} ] || curl -sSfL --retry 8 --retry-all-errors --retry-delay 30 -o models/${{ matrix.model }} "$MODEL_BASE/${{ matrix.model }}") && ls -l models
+      - name: Audio
+        run: |
+          case "${{ matrix.set }}" in
+            ted) python3 data.py tedlium data 1 ;;
+            armedia) python3 data.py parquet karimBD/Iraqi_shiekh_hara_sawtarabi_MediaSpeech data 30 ;;
+            armedia-long) python3 data.py concat karimBD/Iraqi_shiekh_hara_sawtarabi_MediaSpeech data 15 ;;
+          esac
+          cat data/manifest.tsv | cut -f1,3
+      - name: Transcribe and time
+        run: |
+          export WHISPER_CLI=whisper.cpp/build/bin/whisper-cli
+          nproc; grep -m1 'model name' /proc/cpuinfo
+          python3 asr.py ${{ matrix.name }} models/${{ matrix.model }} data ${{ matrix.lang }} --extra "${{ matrix.extra }}"

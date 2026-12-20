@@ -12,23 +12,23 @@ const https = require('node:https');
 
 const HF = 'https://huggingface.co';
 
-// sha256 and size are filled from the Hugging Face file pages (x-linked-etag /
+// sha256 and size come from the Hugging Face file pages (x-linked-etag /
 // x-linked-size) by CI; see .github/workflows/clip_eval.yaml "model-hashes".
 const MODELS = {
   'whisper-turbo': {
     kind: 'speech',
     file: 'ggml-large-v3-turbo-q5_0.bin',
     url: `${HF}/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin`,
-    sha256: null,
-    size: null,
+    sha256: '394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2',
+    size: 574041195,
     license: 'MIT',
   },
   'whisper-small': {
     kind: 'speech',
     file: 'ggml-small.bin',
     url: `${HF}/ggerganov/whisper.cpp/resolve/main/ggml-small.bin`,
-    sha256: null,
-    size: null,
+    sha256: '1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b',
+    size: 487601967,
     license: 'MIT',
   },
 };
