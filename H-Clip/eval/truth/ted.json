@@ -1,0 +1,35 @@
+{
+  "note": "Best stand-alone short-clip moments, marked by hand from the small-model transcripts in the longform job (run 50683789048) BEFORE any method's picks were read. Ranges are seconds in the talk. 'top' are the five a human editor would post first; 'good' are further moments that also work. ted03 is left out: its transcript came back empty.",
+  "long-ted-ted00.json": {
+    "talk": "Aimee Mullins, The opportunity of adversity",
+    "top": [[0, 88, "The thesaurus entry for 'disabled' and her voice breaking"],
+            [854, 928, "The doctor who delivered her: 'you've been making a liar out of me'"],
+            [275, 342, "Dr. P and the $100 for breaking the elastic band"],
+            [766, 807, "There's no normal"],
+            [1092, 1162, "The streaming trials: D students told they were A students"]],
+    "good": [[1162, 1210, "The only true disability is a crushed spirit"],
+             [474, 523, "Adversity is like my shadow"],
+             [684, 747, "Darwin: the most adaptable survives"]]
+  },
+  "long-ted-ted01.json": {
+    "talk": "Bill Gates, Innovating to zero",
+    "top": [[436, 506, "Releasing fireflies on stage"],
+            [151, 196, "Do we really have to get to near zero? The truck under the bridge"],
+            [1012, 1047, "If you gave me only one wish for the next 50 years"],
+            [692, 750, "All the batteries we make store less than 10 minutes"],
+            [406, 436, "We need energy miracles; the microprocessor is a miracle"]],
+    "good": [[1319, 1379, "Geoengineering as heart surgery after overeating"],
+             [1467, 1502, "The rich can pay five times more; the disaster is for the 2 billion"]]
+  },
+  "long-ted-ted02.json": {
+    "talk": "Dan Barber, How I fell in love with a fish",
+    "top": [[134, 210, "Sustainable proteins turn out to be chicken pellets"],
+            [438, 500, "Thousands of pink flamingos: 'that's success'"],
+            [510, 554, "Flamingos fly 150 miles each way because the food's better"],
+            [0, 47, "I've known a lot of fish, I've loved only two"],
+            [681, 749, "I don't love the question 'how will you feed the world'"]],
+    "good": [[399, 438, "A farm that doesn't feed its fish"],
+             [602, 641, "The water leaves cleaner than it came in"],
+             [554, 594, "The fish skin that tasted like the ocean"]]
+  }
+}

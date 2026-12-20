@@ -3,3 +3,4 @@ dist/
 engines/
 *.log
 eval/results/
+e2e-results/
