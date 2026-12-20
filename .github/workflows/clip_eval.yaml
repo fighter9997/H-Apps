@@ -1,0 +1,205 @@
+name: H! Clip eval
+
+# Experiments for H! Clip, run on GitHub's machines because they can reach the
+# model and dataset hosts. Nothing here ships in the app and nothing is published.
+# - asr: caption accuracy (word and character error rate) for Arabic, Iraqi
+#   dialect and English, per speech model, plus speed on a 4-core CPU.
+# - longform: full transcripts of long talks, printed for review.
+# - highlights: which moments each small local AI model (and a no-AI scorer)
+#   picks as short clips, with timing.
+
+on:
+  push:
+    branches: [h-clip]
+    paths: ["H-Clip/eval/**", ".github/workflows/clip_eval.yaml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: clip-eval-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  WHISPER_TAG: v1.9.6
+  LLAMA_TAG: b13558
+  MODEL_BASE: https://huggingface.co/ggerganov/whisper.cpp/resolve/main
+  HF_HUB_DISABLE_PROGRESS_BARS: "1"
+  IRAQI_PROMPT: "هلو شلونكم، اليوم راح نحچي باللهجة العراقية."
+
+defaults:
+  run:
+    working-directory: H-Clip/eval
+
+jobs:
+  peek:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+      - run: pip install -q huggingface_hub pyarrow
+      - name: Iraqi media clips (are they in order?)
+        run: python3 data.py peek karimBD/Iraqi_shiekh_hara_sawtarabi_MediaSpeech 30
+      - name: Iraqi read clips
+        run: python3 data.py peek xtz999/iraqi_arabic_speech_youssef 15
+      - name: TED talks in the long-form test set
+        run: |
+          python3 - <<'EOF'
+          import data
+          for i, r in enumerate(data._parquet_rows('distil-whisper/tedlium-long-form', ('test',))):
+              print(i, {k: v for k, v in r.items() if k not in ('text', 'audio')}, r['text'][:200])
+          EOF
+      - name: Arabic talks on archive.org with an open licence
+        run: |
+          q='mediatype:movies AND (language:arabic OR language:ara OR language:Arabic) AND licenseurl:*creativecommons*'
+          curl -sS -G https://archive.org/advancedsearch.php --data-urlencode "q=$q" \
+            --data-urlencode 'fl[]=identifier' --data-urlencode 'fl[]=title' --data-urlencode 'fl[]=licenseurl' \
+            --data-urlencode 'fl[]=downloads' --data-urlencode 'sort[]=downloads desc' --data-urlencode rows=60 \
+            --data-urlencode output=json > /tmp/ia.json || true
+          python3 - <<'EOF'
+          import json
+          try:
+              docs = json.load(open('/tmp/ia.json'))['response']['docs']
+          except Exception as e:
+              docs = []; print('archive.org search failed', e)
+          for d in docs:
+              print(d.get('downloads'), d['identifier'], '|', str(d.get('title'))[:90], '|', d.get('licenseurl'))
+          EOF
+
+  asr:
+    name: asr ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: ar-fleurs-turbo, set: fleurs ar_eg, n: 30, model: ggml-large-v3-turbo-q5_0.bin, lang: ar }
+          - { name: ar-fleurs-large, set: fleurs ar_eg, n: 20, model: ggml-large-v3-q5_0.bin, lang: ar }
+          - { name: ar-fleurs-small, set: fleurs ar_eg, n: 30, model: ggml-small.bin, lang: ar }
+          - { name: en-fleurs-turbo, set: fleurs en_us, n: 30, model: ggml-large-v3-turbo-q5_0.bin, lang: en }
+          - { name: en-fleurs-small, set: fleurs en_us, n: 30, model: ggml-small.bin, lang: en }
+          - { name: iq-media-turbo, set: parquet karimBD/Iraqi_shiekh_hara_sawtarabi_MediaSpeech, n: 30, model: ggml-large-v3-turbo-q5_0.bin, lang: ar }
+          - { name: iq-media-turbo-hint, set: parquet karimBD/Iraqi_shiekh_hara_sawtarabi_MediaSpeech, n: 30, model: ggml-large-v3-turbo-q5_0.bin, lang: ar, hint: true }
+          - { name: iq-media-large, set: parquet karimBD/Iraqi_shiekh_hara_sawtarabi_MediaSpeech, n: 20, model: ggml-large-v3-q5_0.bin, lang: ar }
+          - { name: iq-media-small, set: parquet karimBD/Iraqi_shiekh_hara_sawtarabi_MediaSpeech, n: 30, model: ggml-small.bin, lang: ar }
+          - { name: iq-read-turbo, set: parquet xtz999/iraqi_arabic_speech_youssef, n: 30, model: ggml-large-v3-turbo-q5_0.bin, lang: ar }
+          - { name: iq-read-turbo-hint, set: parquet xtz999/iraqi_arabic_speech_youssef, n: 30, model: ggml-large-v3-turbo-q5_0.bin, lang: ar, hint: true }
+          - { name: iq-read-large, set: parquet xtz999/iraqi_arabic_speech_youssef, n: 20, model: ggml-large-v3-q5_0.bin, lang: ar }
+          - { name: en-ted-turbo, set: tedlium, n: 2, model: ggml-large-v3-turbo-q5_0.bin, lang: en }
+          - { name: en-ted-small, set: tedlium, n: 2, model: ggml-small.bin, lang: en }
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+      - run: pip install -q huggingface_hub pyarrow
+      - uses: actions/cache@v4
+        with: { path: H-Clip/eval/whisper.cpp/build/bin, key: "whisper-${{ env.WHISPER_TAG }}-avx2" }
+      - run: ./build_whisper.sh
+      - uses: actions/cache@v4
+        with: { path: H-Clip/eval/models, key: "clip-asr-${{ matrix.model }}" }
+      - name: Speech model
+        run: mkdir -p models && ([ -f models/${{ matrix.model }} ] || curl -sSfL -o models/${{ matrix.model }} "$MODEL_BASE/${{ matrix.model }}") && ls -l models
+      - name: Test speech
+        run: |
+          set -- ${{ matrix.set }}
+          if [ "$1" = tedlium ]; then python3 data.py tedlium data ${{ matrix.n }}; else python3 data.py "$@" data ${{ matrix.n }}; fi
+      - name: Transcribe and score
+        run: |
+          nproc; lscpu | grep "Model name"
+          export WHISPER_CLI=whisper.cpp/build/bin/whisper-cli
+          if [ "${{ matrix.hint }}" = true ]; then
+            python3 asr.py ${{ matrix.name }} models/${{ matrix.model }} data ${{ matrix.lang }} --prompt "$IRAQI_PROMPT"
+          else
+            python3 asr.py ${{ matrix.name }} models/${{ matrix.model }} data ${{ matrix.lang }}
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "asr-${{ matrix.name }}", path: H-Clip/eval/results, retention-days: 14 }
+
+  longform:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+      - run: pip install -q huggingface_hub pyarrow
+      - uses: actions/cache@v4
+        with: { path: H-Clip/eval/whisper.cpp/build/bin, key: "whisper-${{ env.WHISPER_TAG }}-avx2" }
+      - run: ./build_whisper.sh
+      - name: Models and talks
+        run: |
+          mkdir -p models
+          curl -sSfL -o models/ggml-small.bin "$MODEL_BASE/ggml-small.bin"
+          python3 data.py tedlium ted 4
+          python3 data.py concat karimBD/Iraqi_shiekh_hara_sawtarabi_MediaSpeech iq 20
+      - name: Transcribe (small model, word times)
+        run: |
+          export WHISPER_CLI=whisper.cpp/build/bin/whisper-cli
+          python3 asr.py long-ted models/ggml-small.bin ted en --json-out
+          python3 asr.py long-iq models/ggml-small.bin iq ar --json-out
+          mkdir -p transcripts && cp results/long-ted-ted*.json results/long-iq-long.json transcripts/
+      - name: Print transcripts as numbered sentences
+        run: for f in transcripts/*.json; do echo "=== TRANSCRIPT $(basename $f)"; python3 highlights.py sentences $f; done
+      - uses: actions/upload-artifact@v4
+        with: { name: transcripts, path: H-Clip/eval/transcripts, retention-days: 14 }
+
+  highlights:
+    name: highlights ${{ matrix.tag }}
+    needs: longform
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { tag: heur, repo: "" }
+          - { tag: qwen3.5-2b, repo: unsloth/Qwen3.5-2B-GGUF }
+          - { tag: qwen3.5-4b, repo: ggml-org/Qwen3.5-4B-GGUF }
+          - { tag: qwen3-4b-2507, repo: unsloth/Qwen3-4B-Instruct-2507-GGUF }
+          - { tag: gemma4-e2b, repo: ggml-org/gemma-4-E2B-it-GGUF }
+          - { tag: gemma4-e4b, repo: ggml-org/gemma-4-E4B-it-GGUF }
+          - { tag: phi4-mini, repo: unsloth/Phi-4-mini-instruct-GGUF }
+          - { tag: qwen3.5-9b, repo: unsloth/Qwen3.5-9B-GGUF }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: transcripts, path: H-Clip/eval/transcripts }
+      - run: pip install -q huggingface_hub
+      - name: No-AI scorer
+        if: matrix.repo == ''
+        run: |
+          mkdir -p picks
+          for f in transcripts/*.json; do python3 highlights.py heur $f picks/heur-$(basename $f) 6; done
+      - name: llama.cpp
+        if: matrix.repo != ''
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          asset=$(gh release view "$LLAMA_TAG" -R ggml-org/llama.cpp --json assets --jq '.assets[].name' | grep -iE 'ubuntu-x64\.(zip|tar\.gz)$' | head -1)
+          echo "asset: $asset"
+          gh release download "$LLAMA_TAG" -R ggml-org/llama.cpp -p "$asset" -D /tmp/llama
+          mkdir -p /tmp/llama/x && cd /tmp/llama/x && (unzip -q ../"$asset" 2>/dev/null || tar xf ../"$asset")
+          srv=$(find /tmp/llama/x -name llama-server -type f | head -1); echo "LLAMA_SERVER=$srv" >> $GITHUB_ENV
+          LD_LIBRARY_PATH=$(dirname "$srv") "$srv" --version || true
+      - name: Model
+        if: matrix.repo != ''
+        run: |
+          p=$(python3 getmodel.py ${{ matrix.repo }} /tmp/llm | tail -1); ls -l "$p"; echo "LLM_FILE=$p" >> $GITHUB_ENV
+      - name: Pick and score
+        if: matrix.repo != ''
+        run: |
+          LD_LIBRARY_PATH=$(dirname "$LLAMA_SERVER") "$LLAMA_SERVER" -m "$LLM_FILE" -c 16384 -t 4 --port 8080 \
+            --jinja --reasoning-budget 0 -np 1 > /tmp/server.log 2>&1 &
+          for i in $(seq 1 120); do curl -sf localhost:8080/health >/dev/null && break; sleep 2; done
+          curl -sf localhost:8080/health || (tail -50 /tmp/server.log; exit 1)
+          mkdir -p picks
+          for f in transcripts/*.json; do
+            b=$(basename $f)
+            timeout 40m python3 highlights.py llm-pick  $f picks/pick-${{ matrix.tag }}-$b  ${{ matrix.tag }} 6 || echo "pick failed $b"
+            timeout 40m python3 highlights.py llm-score $f picks/score-${{ matrix.tag }}-$b ${{ matrix.tag }} 6 || echo "score failed $b"
+          done
+          grep -E "prompt eval time|eval time" /tmp/server.log | tail -6
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "picks-${{ matrix.tag }}", path: H-Clip/eval/picks, retention-days: 14 }
