@@ -33,7 +33,7 @@ for (const [lang, theme] of [['ar', 'dark'], ['ar', 'light'], ['en', 'dark'], ['
     const models = path.join(work, 'm');
     fs.mkdirSync(path.join(models, 'models'), { recursive: true });
     // Stand-in model files of the pinned size (sparse, so they take no disk); the speech engine is faked.
-    for (const m of Object.values(MODELS)) { const f = path.join(models, 'models', m.file); fs.writeFileSync(f, ''); fs.truncateSync(f, m.size); }
+    for (const m of Object.values(MODELS).filter((x) => x.kind === 'speech')) { const f = path.join(models, 'models', m.file); fs.writeFileSync(f, ''); fs.truncateSync(f, m.size); }
     const args = [ROOT];
     if (process.getuid && process.getuid() === 0) args.unshift('--no-sandbox');
     const app = await electron.launch({ args, env: { ...process.env, H_CLIP_USER_DATA: path.join(work, 'ud'), H_CLIP_MODELS: models, H_CLIP_WHISPER: path.join(ROOT, 'test', 'fixtures', 'fake-whisper.js') } });

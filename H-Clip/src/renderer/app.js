@@ -185,15 +185,16 @@
   // Mirrors speechPlan in src/core/pipeline.js: English listens with the small
   // base model and writes captions with the accurate one; Arabic and auto use
   // the accurate one throughout.
-  function planModels(language) {
-    return language === 'en' ? ['whisper-base', 'whisper-turbo'] : ['whisper-turbo'];
+  function planModels(language, smart) {
+    return [...(language === 'en' ? ['whisper-base', 'whisper-turbo'] : ['whisper-turbo']), ...(smart && S.info.models.llm ? ['llm'] : [])];
   }
   // Minutes, from speeds measured on a 4-core computer (accurate model about
   // 1.75 times the video's length, base model 0.05), scaled by this computer's cores.
   function estimateMinutes(duration, st) {
     const k = 4 / Math.max(2, Math.min(12, S.info.cores || 4));
     const len = (S.info.lengths && S.info.lengths[st.length]) || { target: 45 };
-    const sec = st.language === 'en' ? duration * 0.05 + st.count * (len.target + 2) * 1.75 : duration * 1.75;
+    // Smart ranking rates up to 40 candidates: about 6 minutes on 4 cores, whatever the video's length.
+    const sec = (st.language === 'en' ? duration * 0.05 + st.count * (len.target + 2) * 1.75 : duration * 1.75) + (st.smart ? 360 : 0);
     return Math.max(1, Math.round((sec * k) / 60));
   }
   function renderSetup() {
@@ -253,7 +254,7 @@
     // Time and first-download size follow the language and the count.
     const summary = () => {
       $('#est').textContent = T.estimate(estimateMinutes(v.info.duration, st));
-      const mb = Math.round(planModels(st.language).filter((id) => !(S.info.models[id] || {}).ready).reduce((n, id) => n + (S.info.models[id].size || 0), 0) / 1e6);
+      const mb = Math.round(planModels(st.language, st.smart).filter((id) => !(S.info.models[id] || {}).ready).reduce((n, id) => n + (S.info.models[id].size || 0), 0) / 1e6);
       $('#firstTime').classList.toggle('hidden', !mb);
       $('#firstTime span').textContent = mb ? T.firstTime(mb) : '';
     };
@@ -270,7 +271,10 @@
     $('#cMinus').addEventListener('click', () => setCount(st.count - 1));
     $('#cPlus').addEventListener('click', () => setCount(st.count + 1));
     const smart = $('#smart');
-    if (smart) smart.addEventListener('change', () => (st.smart = smart.checked));
+    if (smart) smart.addEventListener('change', () => {
+      st.smart = smart.checked;
+      summary();
+    });
     $('#back').addEventListener('click', () => go('home'));
     $('#go').addEventListener('click', startAnalyze);
     api.setSettings({ defaults: { setup: st } }).catch(() => {});
@@ -324,7 +328,7 @@
 
   async function startAnalyze() {
     const st = S.setup;
-    S.task = { stage: 'listen', progress: 0, needsDownload: planModels(st.language).some((id) => !(S.info.models[id] || {}).ready) };
+    S.task = { stage: 'listen', progress: 0, needsDownload: planModels(st.language, st.smart).some((id) => !(S.info.models[id] || {}).ready) };
     go('working');
     const off = api.onTask((u) => {
       if (u.stage === 'download') S.task.needsDownload = true;
@@ -866,7 +870,7 @@
     const outDir = settings.outDir || S.info.defaultOutDir;
     layer.innerHTML = `<div class="scrim"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="exT">
       <h2 id="exT">${esc(T.exporting)}</h2>
-      <p class="muted small" dir="auto">${esc(T.outFolder)}: <span class="num">${esc(outDir)}</span></p>
+      <p class="muted small">${esc(T.outFolder)}: <bdi class="num" dir="ltr">${esc(outDir)}</bdi></p>
       <div class="rows" id="exRows">${clips
         .map((c) => `<div class="row-item" data-clip="${esc(c.id)}"><div class="grow"><b class="ellipsis" dir="auto">${esc(c.title)}</b><small class="state"></small><div class="bar-line"><i></i></div></div></div>`)
         .join('')}</div>
@@ -910,7 +914,7 @@
     const m = S.info.models;
     const modelRow = (id, label) =>
       m[id]
-        ? `<div class="row-item"><div class="grow"><b>${esc(label)}</b><small>${m[id].ready ? esc(T.mReady) : esc(T.mMissing)}</small><div class="bar-line hidden" data-bar="${id}"><i></i></div></div>
+        ? `<div class="row-item"><div class="grow"><b>${esc(label)}</b><small>${m[id].ready ? esc(T.mReady) : esc(T.mMissing)} · <span class="num" dir="ltr">${m[id].size >= 1e9 ? `${(m[id].size / 1e9).toFixed(1)} GB` : `${Math.round(m[id].size / 1e6)} MB`}</span></small><div class="bar-line hidden" data-bar="${id}"><i></i></div></div>
           ${m[id].ready ? `<button class="btn danger" type="button" data-del="${id}">${esc(T.delete)}</button>` : `<button class="btn" type="button" data-get="${id}">${esc(T.download)}</button>`}</div>`
         : '';
     layer.innerHTML = `<div class="scrim" id="scrim"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="setT">
@@ -920,7 +924,7 @@
       <p class="txt">${esc(T.outFolder)}</p>
       <div class="row-item"><span class="grow ellipsis num" id="outDir" dir="ltr">${esc(s.outDir || S.info.defaultOutDir)}</span><button class="btn" type="button" id="chOut">${esc(T.changeFolder)}</button></div>
       <p class="txt">${esc(T.models)}</p>
-      <div class="rows">${modelRow('whisper-turbo', T.mWhisperTurbo)}${modelRow('whisper-base', T.mWhisperBase)}</div>
+      <div class="rows">${modelRow('whisper-turbo', T.mWhisperTurbo)}${modelRow('whisper-base', T.mWhisperBase)}${modelRow('llm', T.mLlm)}</div>
       <p class="muted small">${esc(T.about)} v${esc(S.info.version)}</p>
       <div class="actions"><button class="btn primary" type="button" id="setClose">${esc(T.close)}</button></div>
     </div></div>`;

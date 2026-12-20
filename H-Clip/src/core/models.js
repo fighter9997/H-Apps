@@ -33,6 +33,15 @@ const MODELS = {
     size: 147951465,
     license: 'MIT',
   },
+  // Smart ranking (optional): rates candidate moments and writes titles.
+  'llm': {
+    kind: 'llm',
+    file: 'Qwen3.5-4B-Q4_K_M.gguf',
+    url: `${HF}/ggml-org/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf`,
+    sha256: '217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14',
+    size: 3032091584,
+    license: 'Apache-2.0',
+  },
 };
 
 function modelsDir(base) {

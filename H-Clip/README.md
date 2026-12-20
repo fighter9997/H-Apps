@@ -1,0 +1,112 @@
+# H! Clip
+
+**تحط فيديو طويل (بودكاست، بث، درس)، ويطلعلك منه مقاطع قصيرة عمودية جاهزة لتيك توك وريلز وشورتس، ويه ترجمة متحركة بالعربي والإنگليزي. مجاني، بدون علامة مائية، وكله على حاسبتك.**
+
+A long video in (podcast, stream, lesson), short vertical clips out, ready for TikTok, Reels and Shorts, with animated captions in Arabic and English. Free, no watermark, all on your computer.
+
+<p>
+  <img src="screenshots/1-ar-studio.png" width="420" alt="H! Clip studio in Arabic, dark">
+  <img src="screenshots/2-ar-edit.png" width="420" alt="Editing a clip's captions">
+</p>
+<p>
+  <img src="screenshots/3-ar-home.png" width="420" alt="H! Clip home in Arabic">
+  <img src="screenshots/4-en-studio.png" width="420" alt="H! Clip in English, light">
+</p>
+<sub>الصور من فيديو تجريبي تسويه الاختبارات. Screenshots from the test video the app's tests make.</sub>
+
+## شنو يسوي
+
+- **يسمع الفيديو كله** على حاسبتك ويكتب كل كلمة بوقتها.
+- **يلگه أحلى اللحظات:** يدور على جمل كاملة تبدي بسؤال أو جملة تشد، ويطلع المقاطع مرتبة من الأحسن، وكل مقطع يبدي ببداية جملة ويخلص بنهايتها.
+- **ترجمة متحركة:** 5 ستايلات (نبض، ضربة، كاريوكي، زجاج، ناعم)، الكلمة اللي تنحچى تتلون، وتختار اللون والمكان والحجم. العربي يمشي من اليمين لليسار صح، وحروف گ چ پ ڤ تطلع زينة.
+- **تصلّح أي كلمة:** دوس على الكلمة دوستين وصلحها، والترجمة تتغير بالمقطع.
+- **تقص بالجملة:** أزرار ابدي قبل/بعد وخلص قبل/بعد تتحرك جملة جملة، فما تنگص كلمة بالنص.
+- **4 أشكال:** عمودي 9:16، مربع، 4:5، عرضي 16:9، مع خلفية مضببة أو تكبير وقص أو أشرطة.
+- **معاينة حقيقية:** لقطة من الملف النهائي بالضبط قبل ما تصدّر.
+- **التصدير:** لكل مقطع فيديو MP4، صورة غلاف ويه العنوان، وملف ترجمة SRT.
+- **ترتيب ذكي (اختياري):** نموذج لغة صغير على جهازك (Qwen3.5 4B) يقيّم اللحظات ويكتب عناوين. يحتاج تحميل حوالي 3 گيگا مرة وحدة.
+- **عربي وإنگليزي،** فاتح وداكن، ويشتغل بالكيبورد.
+
+## شكد دقيق
+
+قسنا كل شي على كلام حقيقي ما شافه البرنامج قبل، والأرقام هنا مثل ما طلعت، حتى اللي مو حلوة. الرقم هو نسبة الكلمات الغلط (أقل = أحسن).
+
+| الكلام | الكلمات الغلط |
+| --- | --- |
+| إنگليزي، محاضرة كاملة 21 دقيقة (TED) | 3% |
+| إنگليزي مقروء (FLEURS) | 6% |
+| عربي فصيح مقروء (FLEURS) | 9% |
+| عراقي حقيقي، ناس يحچون (Lahgtna) | 31% |
+| أخبار وبرامج عربية بلهجات مختلفة (MediaSpeech) | 31% |
+
+يعني الإنگليزي والفصحى دقيقين جداً. اللهجات، ومنها العراقية، تطلع بيها تقريباً كلمة من كل 3 تحتاج تصليح، وهذا أحسن شي حصلناه من نموذج مجاني يشتغل بدون نت. لهذا خلينا تصليح الكلمة بدوستين.
+
+**اختيار اللحظات:** علّمنا بإيدنا أحلى اللحظات بـ3 محاضرات TED (15 لحظة) قبل ما نشوف شنو يختار البرنامج. من أول 5 مقاطع لكل محاضرة:
+
+| الطريقة | اللحظات اللي لگاها من الـ15 |
+| --- | --- |
+| اختيار عشوائي | حوالي 5 |
+| H! Clip بدون ذكاء | 7 |
+| H! Clip ويه الترتيب الذكي | 9 |
+
+يعني يساعدك تبدي، بس العين البشرية بعدها أحسن. لهذا تگدر تختار، تقص، وتطلب مقاطع زيادة.
+
+**السرعة** (حاسبة بـ4 أنوية): الإنگليزي يسمعه بسرعة ويكتب الترجمة الدقيقة للمقاطع بس، فساعة فيديو تاخذ حوالي 10 دقايق. العربي يحتاج النموذج الدقيق للفيديو كله، فساعة فيديو تاخذ حوالي ساعة و45 دقيقة. الحاسبات الأقوى، وماك M1 وما بعده، أسرع بهواية.
+
+## التنزيل
+
+الإصدار الأول قريباً على [صفحة الإصدارات](https://github.com/fighter9997/H-Apps/releases). راح يكون بيه:
+
+| الجهاز | الملف |
+| --- | --- |
+| ويندوز 10 و11 | `H-Clip-1.0.0-win-x64.exe` |
+| ماك M1 وما بعده (Apple silicon) | `H-Clip-1.0.0-mac-arm64.dmg` |
+| ماك Intel | `H-Clip-1.0.0-mac-x64.dmg` |
+| لينكس | `H-Clip-1.0.0-linux-x86_64.AppImage` |
+
+أول مرة تحلل فيديو، يحمّل نموذج الكلام من Hugging Face (حوالي 575 ميگا للعربي، و725 ميگا للإنگليزي) ويبقى على جهازك. بعدها ما يحتاج نت أبداً. كل ملف يتأكد منه البرنامج ببصمة SHA-256 قبل ما يستخدمه.
+
+### أول مرة تفتحه
+
+التطبيق مجاني ومو موقّع بشهادة مدفوعة، فويندوز وماك يسألونك أول مرة. هذا طبيعي.
+
+**ويندوز:** إذا طلعت شاشة زرگة مكتوب بيها "Windows protected your PC"، اضغط **More info** وبعدين **Run anyway**.
+
+**ماك:**
+1. افتح ملف الـ `.dmg` واسحب H! Clip لمجلد **Applications**.
+2. افتح التطبيق. ماك راح يگول ما يگدر يتأكد منه، اضغط **Done** أو **OK**.
+3. روح **System Settings** ثم **Privacy & Security**، انزل لتحت، واضغط **Open Anyway** جنب H! Clip، وأكّد.
+
+إذا گال إن التطبيق "damaged" (تالف)، افتح Terminal واكتب هذا السطر واضغط Enter:
+
+```
+xattr -cr "/Applications/H! Clip.app"
+```
+
+**لينكس:** `chmod +x H-Clip-1.0.0-linux-x86_64.AppImage` وشغله. بعض نسخ Ubuntu تحتاج `libfuse2`.
+
+## الخصوصية
+
+كل الشغل يصير على حاسبتك: السماع، اختيار اللحظات، الترتيب الذكي، والتصدير. ما يرفع فيديوهاتك لأي مكان، ما يجمع بيانات، ما بيه إعلانات ولا علامة مائية. النت يحتاجه بس أول مرة حتى يحمّل النماذج. الكود كله هنا.
+
+## For developers
+
+An Electron app with a plain HTML/JS interface (no framework).
+
+- **Speech:** [whisper.cpp](https://github.com/ggml-org/whisper.cpp) v1.9.6, built per platform in CI (CPU variants picked at run time on x64, Metal on Apple silicon). English: `ggml-base` finds the moments, `ggml-large-v3-turbo-q5_0` (beam search) writes the clips' captions. Arabic and auto: turbo for the whole video, because the small models get about half the words wrong on Arabic talk.
+- **Moments:** sentence-aligned windows scored for a hook, a complete thought, pace, emotion and how specific the words are (`src/core/highlights.js`). Smart ranking rates up to 40 candidates with [llama.cpp](https://github.com/ggml-org/llama.cpp) b13558 and Qwen3.5 4B (Q4_K_M), on this computer.
+- **Video and captions:** bundled ffmpeg and libass. libass in this ffmpeg has no HarfBuzz, so the Arabic caption fonts (Cairo, IBM Plex Sans Arabic) carry extra presentation-form entries made by `tools/add_presentation_forms.py`; they are renamed copies under the SIL Open Font License.
+- **Tests:** `test/unit` (core logic), `test/integration` (the real speech engine on a known recording), `test/e2e` (Playwright drives the app from a long video to exported files, and checks every screen with axe-core against WCAG 2.2 AA in both languages and themes).
+- **Measurements:** `eval/` and `.github/workflows/clip_eval.yaml` hold every accuracy, speed and moment-picking test above, with the hand-marked moments in `eval/truth/` committed before any picks were read.
+
+### Build and test
+
+```bash
+npm ci
+tools/build-engines.sh v1.9.6 b13558 engines/linux-x64   # or let CI build them
+npm test                    # unit tests
+npm run test:e2e            # drives the app (Linux needs xvfb-run)
+npm run dist:linux          # or dist:mac, dist:win
+```
+
+Code: GPL-3.0. Speech models: MIT (OpenAI Whisper, converted by whisper.cpp). Qwen3.5: Apache-2.0. Fonts: SIL Open Font License 1.1.

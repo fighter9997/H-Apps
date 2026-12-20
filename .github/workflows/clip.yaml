@@ -200,3 +200,55 @@ jobs:
           path: H-Clip/e2e-results
           if-no-files-found: ignore
           retention-days: 14
+
+  draft-release:
+    # Only for main (a push there, a manual run, or the release gate): puts the
+    # four installers on a draft release that only the repo owner sees. The
+    # owner publishes it by hand.
+    name: Draft release
+    needs: test-and-build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: H-Clip-*
+          path: ${{ runner.temp }}/artifacts
+      - name: Put the installers on a draft release
+        working-directory: H-Clip
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ART: ${{ runner.temp }}/artifacts
+        run: |
+          version=$(node -p "require('./package.json').version")
+          mkdir -p out
+          find "$ART" -path '*/H-Clip-tests-*' -prune -o -type f \
+            \( -name '*.exe' -o -name '*.dmg' -o -name '*.AppImage' \) -print \
+            | while read -r f; do cp "$f" out/; done
+          ls -l out
+          for pat in '*win-x64.exe' '*mac-arm64.dmg' '*mac-x64.dmg' '*.AppImage'; do
+            ls out/$pat >/dev/null 2>&1 || { echo "Missing installer: $pat"; exit 1; }
+          done
+          title="H! Clip $version"
+          # A published release is the owner's: never touch it. Bump the version for a new one.
+          if gh api "repos/${GITHUB_REPOSITORY}/releases/tags/clip-v$version" --jq '.draft' 2>/dev/null | grep -qx false; then
+            echo "clip-v$version is already published; bump the version in package.json for a new release."
+            exit 0
+          fi
+          gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --jq ".[] | select(.draft and .name == \"$title\") | .id" \
+            | xargs -r -I{} gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/{}"
+          cat > notes.md <<'NOTES'
+          من فيديو طويل (بودكاست، بث، درس) يطلع مقاطع قصيرة عمودية لتيك توك وريلز وشورتس، ويه ترجمة متحركة بالعربي والإنگليزي. مجاني، بدون علامة مائية، وكله على حاسبتك. النت يحتاجه بس أول مرة حتى يحمّل نموذج الكلام.
+
+          - **ويندوز:** ملف `win-x64.exe`. إذا طلع تحذير SmartScreen اضغط More info ثم Run anyway.
+          - **ماك:** `mac-arm64.dmg` لأجهزة M1 وما بعدها، و`mac-x64.dmg` للأجهزة القديمة. أول مرة: System Settings ثم Privacy & Security ثم Open Anyway.
+          - **لينكس:** ملف `.AppImage`، سوّيله `chmod +x` وشغله.
+
+          A long video in, short vertical clips with animated Arabic and English captions out. Free, no watermark, runs on your computer; the internet is needed once, to download the speech model. The app isn't signed with a paid certificate, so Windows and macOS ask you to confirm the first time you open it.
+          NOTES
+          sed -i 's/^          //' notes.md
+          gh release create "clip-v$version" out/* --draft --target "$GITHUB_SHA" \
+            --title "$title" --notes-file notes.md

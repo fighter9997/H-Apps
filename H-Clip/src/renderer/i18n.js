@@ -46,8 +46,15 @@ window.I18N = {
     summary: 'الملخص',
     sLength: 'مدة الفيديو',
     sEstimate: 'الوقت التقريبي',
-    estimate: (m) => (m < 2 ? 'أقل من دقيقتين' : `حوالي ${m} دقيقة`),
-    firstTime: (mb) => `أول مرة بس: يحمّل نموذج الكلام (حوالي ${mb} ميگا) ويبقى على جهازك.`,
+    estimate: (m) => {
+      if (m < 2) return 'أقل من دقيقتين';
+      if (m <= 10) return `حوالي ${m} دقايق`;
+      if (m < 60) return `حوالي ${m} دقيقة`;
+      const h = Math.floor(m / 60);
+      const r = Math.round((m % 60) / 5) * 5;
+      return `حوالي ${h === 1 ? 'ساعة' : h === 2 ? 'ساعتين' : `${h} ساعات`}${r ? ` و${r} دقيقة` : ''}`;
+    },
+    firstTime: (mb) => `أول مرة بس: يحمّل النماذج اللي يحتاجها (حوالي ${mb >= 1000 ? `${(mb / 1000).toFixed(1)} گيگا` : `${mb} ميگا`}) وتبقى على جهازك.`,
     privacyNote: 'كل الشغل يصير على حاسبتك. ما نرفع أي شي.',
     working: 'جاي أشتغل على فيديوك',
     workingSub: 'تگدر تخلي البرنامج يشتغل وترجع بعدين.',
@@ -101,6 +108,7 @@ window.I18N = {
     models: 'النماذج على جهازك',
     mWhisperTurbo: 'نموذج الكلام الدقيق',
     mWhisperBase: 'نموذج سريع للإنگليزي',
+    mLlm: 'نموذج الترتيب الذكي',
     mReady: 'محمّل', mMissing: 'مو محمّل',
     download: 'حمّل', delete: 'امسح',
     close: 'سكّر',
@@ -156,8 +164,13 @@ window.I18N = {
     summary: 'Summary',
     sLength: 'Video length',
     sEstimate: 'Rough time',
-    estimate: (m) => (m < 2 ? 'Under 2 minutes' : `About ${m} minutes`),
-    firstTime: (mb) => `First time only: downloads the speech model (about ${mb} MB) and keeps it on your computer.`,
+    estimate: (m) => {
+      if (m < 2) return 'Under 2 minutes';
+      if (m < 60) return `About ${m} minutes`;
+      const r = Math.round((m % 60) / 5) * 5;
+      return `About ${Math.floor(m / 60)} h${r ? ` ${r} min` : ''}`;
+    },
+    firstTime: (mb) => `First time only: downloads the models it needs (about ${mb >= 1000 ? `${(mb / 1000).toFixed(1)} GB` : `${mb} MB`}) and keeps them on your computer.`,
     privacyNote: 'Everything runs on your computer. Nothing is uploaded.',
     working: 'Working on your video',
     workingSub: 'You can leave it running and come back later.',
@@ -211,6 +224,7 @@ window.I18N = {
     models: 'Models on this computer',
     mWhisperTurbo: 'Accurate speech model',
     mWhisperBase: 'Fast English model',
+    mLlm: 'Smart ranking model',
     mReady: 'Downloaded', mMissing: 'Not downloaded',
     download: 'Download', delete: 'Delete',
     close: 'Close',
