@@ -217,3 +217,41 @@ test('models: every model has a pinned size and SHA-256', () => {
     assert.ok(Number.isInteger(m.size) && m.size > 1e6, id);
   }
 });
+
+test('long audio: cut into pieces of at most 28 s at the quietest moment', () => {
+  const { planPieces } = require('../../src/core/whisper');
+  const rate = 16000;
+  // 70 s of tone with silence from 20.0 to 20.6 s and from 45.0 to 45.6 s.
+  const pcm = Buffer.alloc(rate * 70 * 2);
+  for (let k = 0; k < rate * 70; k++) {
+    const t = k / rate;
+    const quiet = (t >= 20 && t < 20.6) || (t >= 45 && t < 45.6);
+    pcm.writeInt16LE(quiet ? 0 : Math.round(8000 * Math.sin(k / 7)), k * 2);
+  }
+  const pieces = planPieces(pcm, rate);
+  assert.ok(pieces.every((p) => p.end - p.start <= 29.51), JSON.stringify(pieces));
+  assert.ok(Math.abs(pieces[0].end - 20.3) < 0.35, `first cut ${pieces[0].end}`);
+  assert.ok(Math.abs(pieces[1].end - 45.3) < 0.35, `second cut ${pieces[1].end}`);
+  assert.equal(pieces[pieces.length - 1].end, 70);
+});
+
+test('long audio: one engine run per batch, each piece placed at its own time', async () => {
+  const { transcribeLong, writeWav } = require('../../src/core/whisper');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'h-clip-long-'));
+  const wav = path.join(dir, 'a.wav');
+  writeWav(wav, Buffer.alloc(16000 * 2 * 95), 16000);
+  const before = process.env.H_CLIP_WHISPER;
+  process.env.H_CLIP_WHISPER = path.join(__dirname, '..', 'fixtures', 'fake-whisper.js');
+  try {
+    const seen = [];
+    const r = await transcribeLong(wav, { model: 'm', language: 'en', onProgress: (p) => seen.push(p) });
+    assert.ok(r.words.length > 150);
+    for (let k = 1; k < r.words.length; k++) assert.ok(r.words[k].s >= r.words[k - 1].s - 1e-6);
+    assert.ok(r.words[r.words.length - 1].e <= 95.01 && r.words[r.words.length - 1].s > 80);
+    assert.ok(seen.every((p, k) => k === 0 || p >= seen[k - 1] - 1e-9) && seen[seen.length - 1] > 0.99);
+  } finally {
+    if (before === undefined) delete process.env.H_CLIP_WHISPER;
+    else process.env.H_CLIP_WHISPER = before;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -6,11 +6,11 @@ const fs = require('node:fs');
 
 const args = process.argv.slice(2);
 const val = (k) => args[args.indexOf(k) + 1];
-const wav = val('-f');
-const outBase = val('-of');
-const buf = fs.readFileSync(wav);
-const bytes = buf.length - 44;
-const seconds = Math.max(1, bytes / (16000 * 2));
+// Every -f file has its -of right after it, as the app passes them.
+const pairs = [];
+args.forEach((a, k) => {
+  if (a === '-f') pairs.push({ wav: args[k + 1], out: args[k + 3] });
+});
 
 const lang = args.includes('-l') ? val('-l') : 'auto';
 // A short podcast in the language asked for, so the clips look like real ones.
@@ -61,16 +61,22 @@ const SCRIPTS = {
   ],
 };
 const lines = SCRIPTS[lang] || [...SCRIPTS.en.slice(0, 5), ...SCRIPTS.ar.slice(1, 5), ...SCRIPTS.en.slice(10)];
-const words = [];
-let i = 0;
-while (words.length < Math.floor(seconds / 0.45)) {
-  for (const w of lines[i % lines.length].split(' ')) words.push(w);
-  i++;
+let said = 0;
+for (const { wav, out } of pairs) {
+  const bytes = fs.readFileSync(wav).length - 44;
+  const seconds = Math.max(1, bytes / (16000 * 2));
+  const words = [];
+  let i = said;
+  while (words.length < Math.floor(seconds / 0.45)) {
+    for (const w of lines[i % lines.length].split(' ')) words.push(w);
+    i++;
+  }
+  said = i;
+  const step = seconds / Math.max(1, words.length);
+  const transcription = words.map((w, k) => ({
+    offsets: { from: Math.round(k * step * 1000), to: Math.round((k * step + step * 0.85) * 1000) },
+    text: ` ${w}`,
+  }));
+  for (const p of [10, 35, 60, 85, 100]) process.stderr.write(`whisper_print_progress_callback: progress = ${p}%\n`);
+  fs.writeFileSync(`${out}.json`, JSON.stringify({ result: { language: lang === 'auto' ? 'ar' : lang }, transcription }));
 }
-const step = seconds / Math.max(1, words.length);
-const transcription = words.map((w, k) => ({
-  offsets: { from: Math.round(k * step * 1000), to: Math.round((k * step + step * 0.85) * 1000) },
-  text: ` ${w}`,
-}));
-for (const p of [10, 35, 60, 85, 100]) process.stderr.write(`whisper_print_progress_callback: progress = ${p}%\n`);
-fs.writeFileSync(`${outBase}.json`, JSON.stringify({ result: { language: lang === 'auto' ? 'ar' : lang }, transcription }));
