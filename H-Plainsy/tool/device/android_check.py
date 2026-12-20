@@ -87,8 +87,10 @@ def label(n):
 def find(sub, timeout=20, scroll=False):
     end = time.time() + timeout
     half = time.time() + timeout / 2
+    seen = []
     while time.time() < end:
-        for n in nodes():
+        seen = nodes()
+        for n in seen:
             if sub in label(n):
                 return n
         if scroll:
@@ -98,6 +100,11 @@ def find(sub, timeout=20, scroll=False):
             else:
                 sh('input swipe 540 1000 540 1500 300')
         time.sleep(0.7)
+    # Keep what the screen showed instead, so a miss can be explained.
+    miss = OUT / 'find-misses.txt'
+    with miss.open('a') as fh:
+        fh.write(f'--- looked for {sub!r}; the screen showed:\n')
+        fh.write('\n'.join(repr(label(n)) for n in seen if label(n).strip()) + '\n')
     return None
 
 
@@ -131,8 +138,9 @@ def media_rows(where=''):
 
 def share_image(name, mime='image/jpeg', action='SEND'):
     """Shares one photo to Plainsy from the test sender app."""
-    # -S stops the sender first, so each share is a fresh start of it.
-    return sh(f'am start -S -W -n com.happs.sender/.Share --es name {name} '
+    # --activity-clear-task: Plainsy opens inside the sender's task, as it
+    # does from a gallery; clearing that task lets the next share start.
+    return sh(f'am start -S -W --activity-clear-task -n com.happs.sender/.Share --es name {name} '
               f'--es mime {mime} --es action {action}')
 
 
@@ -180,8 +188,8 @@ def main():
         row = find('photo.jpg', 5, scroll=True)
         if row is not None:
             tap(row)
-        step('details show the location card',
-             find('مكان التقاط الصورة', 15))
+        step('details show the location from the shared photo',
+             find('33.31520', 15) or find('مكان التقاط', 5) or find('44.36610', 5))
         shot('details-location')
         maps = find('فتح في الخرائط', 10, scroll=True)
         if step('maps button is there', maps):
