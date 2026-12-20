@@ -15,7 +15,7 @@ dependencies:
   file_picker: ^13.6.1
   flutter:
     sdk: flutter
-  flutter_bloc: ^9.1.2
+  flutter_bloc: ^9.1.4
   flutter_localizations:
     sdk: flutter
   gal: ^3.0.1
