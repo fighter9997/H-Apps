@@ -84,6 +84,15 @@ def label(n):
     return (n.get('text') or '') + '\n' + (n.get('content-desc') or '')
 
 
+def any_of(*looks):
+    # An Element with no children is falsy, so never chain finds with `or`.
+    for sub, timeout in looks:
+        n = find(sub, timeout)
+        if n is not None:
+            return n
+    return None
+
+
 def find(sub, timeout=20, scroll=False):
     end = time.time() + timeout
     half = time.time() + timeout / 2
@@ -189,7 +198,7 @@ def main():
         if row is not None:
             tap(row)
         step('details show the location from the shared photo',
-             find('33.31520', 15) or find('مكان التقاط', 5) or find('44.36610', 5))
+             any_of(('33.31520', 15), ('مكان التقاط', 5), ('44.36610', 5)))
         shot('details-location')
         maps = find('فتح في الخرائط', 10, scroll=True)
         if step('maps button is there', maps):
