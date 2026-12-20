@@ -141,9 +141,11 @@ jobs:
           # Open in Maps sends Plainsy to the background, where the test
           # cannot go on. Every few seconds, keep a picture of the screen
           # (so the Maps screen is on record) and bring Plainsy back.
-          (n=0; while sleep 4; do
-             n=$(( (n+1) % 40 )); xcrun simctl io "$UDID" screenshot "build/device/ios-watch-$(printf %03d $n).png" >/dev/null 2>&1
-             xcrun simctl launch "$UDID" com.plainsy.app >/dev/null 2>&1
+          # The step shell stops at the first failed command (-e), and the
+          # launch fails until the app is installed, so the loop turns that off.
+          (set +e; n=0; while sleep 4; do
+             n=$(( (n+1) % 40 )); xcrun simctl io "$UDID" screenshot "build/device/ios-watch-$(printf %03d $n).png" >/dev/null 2>&1 || true
+             xcrun simctl launch "$UDID" com.plainsy.app >/dev/null 2>&1 || true
            done) &
           watcher=$!
           trap 'kill $watcher 2>/dev/null' EXIT
