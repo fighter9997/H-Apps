@@ -298,7 +298,9 @@ pub fn options_from(s: &Settings) -> Options {
         spoken_commands: s.spoken_commands,
         quality: s.quality,
         threads: s.thread_count(),
-        short_window: false,
+        // "Fast" encodes only as much audio as was spoken; "Accurate" uses
+        // Whisper's full window and a beam search.
+        short_window: s.quality == hvoice_core::settings::Quality::Fast,
     }
 }
 

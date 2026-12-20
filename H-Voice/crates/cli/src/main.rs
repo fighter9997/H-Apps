@@ -11,6 +11,7 @@ fn usage() -> ExitCode {
   hvoice-cli transcribe --model FILE [--lang auto|ar|en] [--accurate] [--no-hint] AUDIO.wav
   hvoice-cli eval --model FILE --lang LANG --manifest TSV --audio-dir DIR [--limit N] [--accurate] [--no-hint] [--out FILE.json]
   hvoice-cli hash FILE
+  hvoice-cli verify FILE   (checks a downloaded model against the app's list)
   hvoice-cli models"
     );
     ExitCode::from(2)
@@ -120,6 +121,27 @@ fn main() -> ExitCode {
                 }
                 _ => {
                     eprintln!("cannot read {}", p.display());
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        "verify" => {
+            let Some(p) = a.rest.first() else {
+                return usage();
+            };
+            let p = PathBuf::from(p);
+            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            let Some(m) = models::MODELS.iter().find(|m| m.file == name) else {
+                eprintln!("{name} is not in the model list");
+                return ExitCode::FAILURE;
+            };
+            match models::verify(&p, m) {
+                Ok(()) => {
+                    println!("{name}: ok (size and SHA-256 match)");
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("{name}: {e}");
                     ExitCode::FAILURE
                 }
             }

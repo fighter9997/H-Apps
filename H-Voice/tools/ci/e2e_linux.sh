@@ -3,6 +3,9 @@
 # microphone playing a recording, and a separate app receiving the text.
 # usage: e2e_linux.sh APP_BIN MODEL WAV "expected words" OUT_DIR
 set -u
+# The app's single-instance check (used by --toggle) talks over the session
+# D-Bus, so the app and the second instance must share one session bus.
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then exec dbus-run-session -- bash "$0" "$@"; fi
 APP="$1"; MODEL="$2"; WAV="$3"; EXPECT="$4"; OUT="$5"
 mkdir -p "$OUT"
 export DISPLAY=:99 XDG_CONFIG_HOME="$OUT/cfg" XDG_DATA_HOME="$OUT/data"
@@ -23,7 +26,7 @@ JSON
 
 python3 "$here/paste_target.py" "$OUT/box.txt" &
 sleep 2
-dbus-run-session -- "$APP" --background > "$OUT/app.log" 2>&1 &
+"$APP" --background > "$OUT/app.log" 2>&1 &
 for i in $(seq 1 30); do grep -q "H! Voice ready" "$OUT/app.log" && break; sleep 1; done
 grep -q "H! Voice ready" "$OUT/app.log" || { echo "app did not start"; cat "$OUT/app.log"; exit 1; }
 
@@ -34,13 +37,15 @@ focus_box() {
 }
 wait_text() {  # wait until the box has more text than before
   local before="$1"
-  for i in $(seq 1 120); do
+  # The big model on a 4-core CI machine can take a few minutes per clip.
+  for i in $(seq 1 480); do
     local now; now=$(wc -c < "$OUT/box.txt" 2>/dev/null || echo 0)
     [ "$now" -gt "$before" ] && return 0
     sleep 0.5
   done
   return 1
 }
+applog() { grep -v -E "^ALSA|dbus-daemon|AT-SPI|Jack|jack|Cannot connect" "$OUT/app.log" | tail -15; }
 size() { wc -c < "$OUT/box.txt" 2>/dev/null || echo 0; }
 fail=0
 
@@ -51,16 +56,16 @@ sleep 2.5
 paplay "$WAV"
 sleep 0.6
 xdotool keyup space; xdotool keyup shift ctrl
-if wait_text "$b"; then echo "typed: $(cat "$OUT/box.txt")"; else echo "FAIL: nothing typed"; fail=1; fi
+if wait_text "$b"; then echo "typed: $(cat "$OUT/box.txt")"; else echo "FAIL: nothing typed"; fail=1; applog; fi
 focus_name=$(xdotool getwindowfocus getwindowname 2>/dev/null)
 echo "focused window after typing: $focus_name"
 [ "$focus_name" = "paste-target" ] || { echo "FAIL: focus moved away"; fail=1; }
 
 echo "== 2. second instance with --toggle (for Wayland users)"
 focus_box; b=$(size)
-"$APP" --toggle; sleep 2.5
+timeout 20 "$APP" --toggle; sleep 2.5
 paplay "$WAV"; sleep 0.6
-"$APP" --toggle
+timeout 20 "$APP" --toggle
 if wait_text "$b"; then echo "typed again"; else echo "FAIL: toggle typed nothing"; fail=1; fi
 
 echo "== 3. quick tap = hands-free, second press stops"

@@ -109,29 +109,53 @@ pub fn peak(samples: &[f32]) -> f32 {
     samples.iter().fold(0.0f32, |m, s| m.max(s.abs()))
 }
 
-/// If no 30 ms window is louder than this, the clip is silence (or a faint hum).
-/// Quiet microphones still put normal speech well above it.
-pub const SPEECH_RMS: f32 = 0.006;
+/// Below this, the loudest 30 ms of a clip is silence on any microphone.
+pub const SILENCE_RMS: f32 = 0.0008;
+/// Above this, the loudest 30 ms is always treated as possible speech.
+pub const LOUD_RMS: f32 = 0.005;
+/// In between, speech must stand this many times above the clip's noise floor.
+pub const SPEECH_OVER_FLOOR: f32 = 3.0;
 
 /// When trimming, keep everything louder than this share of the loudest
 /// window. Relative, so quiet recordings do not lose their quieter words.
 pub const TRIM_RELATIVE: f32 = 0.05;
-/// ... but never treat anything below this as speech.
-pub const TRIM_FLOOR: f32 = 0.002;
 
 fn window(rate: u32) -> usize {
     ((rate as usize) * 30 / 1000).max(1)
 }
 
-/// RMS of the loudest 30 ms window.
-pub fn loudest_window(samples: &[f32], rate: u32) -> f32 {
-    samples.chunks(window(rate)).map(rms).fold(0.0, f32::max)
+fn window_levels(samples: &[f32], rate: u32) -> Vec<f32> {
+    samples.chunks(window(rate)).map(rms).collect()
 }
 
-/// True when no 30 ms window in the clip gets loud enough to be speech.
+/// RMS of the loudest 30 ms window.
+pub fn loudest_window(samples: &[f32], rate: u32) -> f32 {
+    window_levels(samples, rate).into_iter().fold(0.0, f32::max)
+}
+
+/// Background level: the quietest tenth of the 30 ms windows.
+pub fn noise_floor(samples: &[f32], rate: u32) -> f32 {
+    let mut v = window_levels(samples, rate);
+    if v.is_empty() {
+        return 0.0;
+    }
+    v.sort_by(|a, b| a.total_cmp(b));
+    v[v.len() / 10]
+}
+
+/// True when nothing in the clip sounds like speech: it is near-digital
+/// silence, or a quiet clip with nothing standing out from its background.
 /// Whisper tends to invent sentences for silence, so we never send it silence.
+/// Works on quiet microphones too, because it compares against the clip itself.
 pub fn is_silent(samples: &[f32], rate: u32) -> bool {
-    loudest_window(samples, rate) < SPEECH_RMS
+    let loud = loudest_window(samples, rate);
+    if loud < SILENCE_RMS {
+        return true;
+    }
+    if loud >= LOUD_RMS {
+        return false;
+    }
+    loud < noise_floor(samples, rate) * SPEECH_OVER_FLOOR
 }
 
 /// First and last sample index of windows above `threshold`.
@@ -156,11 +180,14 @@ pub fn speech_bounds(samples: &[f32], rate: u32, threshold: f32) -> Option<(usiz
 /// Cut leading and trailing silence, keeping `pad_ms` around the speech.
 /// Returns nothing for a silent clip.
 pub fn trim_silence(samples: &[f32], rate: u32, pad_ms: u32) -> Vec<f32> {
-    let loud = loudest_window(samples, rate);
-    if loud < SPEECH_RMS {
+    if is_silent(samples, rate) {
         return Vec::new();
     }
-    let threshold = (loud * TRIM_RELATIVE).max(TRIM_FLOOR);
+    let loud = loudest_window(samples, rate);
+    let floor = noise_floor(samples, rate);
+    let threshold = (loud * TRIM_RELATIVE)
+        .max(floor * 2.0)
+        .max(SILENCE_RMS / 4.0);
     match speech_bounds(samples, rate, threshold) {
         None => Vec::new(),
         Some((a, b)) => {
@@ -309,6 +336,24 @@ mod tests {
             t.len()
         );
         assert!(trim_silence(&vec![0.0; 1000], 16_000, 200).is_empty());
+    }
+
+    #[test]
+    fn very_quiet_speech_is_kept_and_steady_hum_is_not() {
+        // Some microphones (and some test recordings) put speech near
+        // -50 dBFS. Words that stand out from the background are speech.
+        let mut s = vec![0.0002f32; 8_000];
+        s.extend(sine(200.0, 16_000, 0.5, 0.004));
+        s.extend(vec![0.0002f32; 4_000]);
+        s.extend(sine(240.0, 16_000, 0.5, 0.003));
+        s.extend(vec![0.0002f32; 8_000]);
+        assert!(!is_silent(&s, 16_000));
+        let t = trim_silence(&s, 16_000, 0);
+        assert!(t.len() >= 16_000 + 4_000 - 960, "kept {}", t.len());
+        // A steady faint hum with nothing standing out is not speech.
+        assert!(is_silent(&sine(50.0, 16_000, 2.0, 0.004), 16_000));
+        // Near-digital silence never is.
+        assert!(is_silent(&vec![0.0003f32; 16_000], 16_000));
     }
 
     #[test]

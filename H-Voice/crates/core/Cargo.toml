@@ -8,6 +8,7 @@ license.workspace = true
 default = ["whisper"]
 whisper = ["dep:whisper-rs"]
 metal = ["whisper-rs?/metal"]
+openmp = ["whisper-rs?/openmp"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

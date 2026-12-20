@@ -59,7 +59,12 @@ fn transcribe(args: &[String]) -> Result<Value, String> {
         s.language = l;
     }
     let mut o: Options = crate::options_from(&s);
-    o.short_window = args.iter().any(|a| a == "--short-window");
+    // The app's default unless a test asks for one window size.
+    if args.iter().any(|a| a == "--full-window") {
+        o.short_window = false;
+    } else if args.iter().any(|a| a == "--short-window") {
+        o.short_window = true;
+    }
     let (v, ch, rate) = read_wav(Path::new(&wav))?;
     let samples = hvoice_core::audio::prepare_for_whisper(&v, ch as usize, rate)
         .ok_or("no speech in file")?;

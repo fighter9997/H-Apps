@@ -63,6 +63,11 @@ pub struct Transcript {
 pub struct Engine {
     ctx: WhisperContext,
     pub gpu: bool,
+    /// Language of the last clip, tried first next time.
+    last_lang: std::sync::Mutex<Option<String>>,
+    /// large-v3 family (32 encoder layers). These break with a shortened
+    /// encoder window, so they always get the full one.
+    large: bool,
 }
 
 /// whisper.cpp build flags (AVX2, NEON, Metal, ...), for diagnostics.
@@ -98,7 +103,13 @@ impl Engine {
             .ok_or_else(|| EngineError::Load("model path is not valid text".into()))?;
         let ctx = WhisperContext::new_with_params(path, p)
             .map_err(|e| EngineError::Load(e.to_string()))?;
-        Ok(Engine { ctx, gpu: use_gpu })
+        let large = ctx.model_n_audio_layer() >= 32;
+        Ok(Engine {
+            ctx,
+            gpu: use_gpu,
+            last_lang: std::sync::Mutex::new(None),
+            large,
+        })
     }
 
     pub fn is_multilingual(&self) -> bool {
@@ -128,19 +139,71 @@ impl Engine {
             .map_err(|e| EngineError::Run(e.to_string()))?;
         let threads = o.threads.max(1);
 
-        let detect_start = Instant::now();
+        let auto = o.language == "auto" && self.is_multilingual();
         let mut detect_note = String::new();
-        let lang = if o.language == "auto" && self.is_multilingual() {
-            let (l, note) = self.pick_language(&mut state, &samples, &o.auto_languages, threads)?;
-            detect_note = note;
-            l
-        } else if self.is_multilingual() {
-            o.language.clone()
+        let mut detect_ms = 0;
+        let (lang, raw, out) = if auto {
+            // Decode in the likely language first, then read the language
+            // from the same encoder pass. Only if it was the wrong guess do
+            // we decode again, so the usual cost is one pass, not two.
+            let guess = self
+                .last_lang
+                .lock()
+                .ok()
+                .and_then(|g| g.clone())
+                .filter(|g| o.auto_languages.is_empty() || o.auto_languages.contains(g))
+                .or_else(|| o.auto_languages.first().cloned())
+                .unwrap_or_else(|| "en".into());
+            let first = self.decode(&mut state, &samples, &guess, o, threads)?;
+            let t = Instant::now();
+            let (picked, note) =
+                match self.language_of_last_pass(&mut state, &o.auto_languages, threads) {
+                    Ok(x) => x,
+                    // Fall back to Whisper's own (slower) detection.
+                    Err(_) => {
+                        self.pick_language(&mut state, &samples, &o.auto_languages, threads)?
+                    }
+                };
+            detect_ms = t.elapsed().as_millis();
+            detect_note = format!("guess={guess} {note}");
+            if let Ok(mut g) = self.last_lang.lock() {
+                *g = Some(picked.clone());
+            }
+            if picked == guess {
+                (guess, first.0, first.1)
+            } else {
+                let again = self.decode(&mut state, &samples, &picked, o, threads)?;
+                (picked, again.0, again.1)
+            }
         } else {
-            "en".to_string()
+            let lang = if self.is_multilingual() {
+                o.language.clone()
+            } else {
+                "en".to_string()
+            };
+            let (raw, out) = self.decode(&mut state, &samples, &lang, o, threads)?;
+            (lang, raw, out)
         };
-        let detect_ms = detect_start.elapsed().as_millis();
+        Ok(Transcript {
+            text: out,
+            raw,
+            language: lang,
+            audio_secs,
+            elapsed_ms: start.elapsed().as_millis(),
+            detect_ms,
+            detect_note,
+        })
+    }
 
+    /// Run Whisper in `lang`; returns (raw text, cleaned text).
+    fn decode(
+        &self,
+        state: &mut whisper_rs::WhisperState,
+        samples: &[f32],
+        lang: &str,
+        o: &Options,
+        threads: usize,
+    ) -> Result<(String, String), EngineError> {
         let strategy = match o.quality {
             Quality::Fast => SamplingStrategy::Greedy { best_of: 1 },
             Quality::Accurate => SamplingStrategy::BeamSearch {
@@ -151,7 +214,7 @@ impl Engine {
         let mut params = FullParams::new(strategy);
         params.set_n_threads(threads as i32);
         params.set_translate(false);
-        params.set_language(Some(&lang));
+        params.set_language(Some(lang));
         params.set_print_special(false);
         params.set_print_progress(false);
         params.set_print_realtime(false);
@@ -160,15 +223,15 @@ impl Engine {
         params.set_suppress_blank(true);
         params.set_suppress_nst(true);
         params.set_no_context(true);
-        if o.short_window {
+        if o.short_window && !self.large {
             params.set_audio_ctx(short_audio_ctx(samples.len()));
         }
-        let prompt_text = prompt::build(&lang, o.iraqi_hint, &o.vocabulary);
+        let prompt_text = prompt::build(lang, o.iraqi_hint, &o.vocabulary);
         if let Some(p) = &prompt_text {
             params.set_initial_prompt(p);
         }
         state
-            .full(params, &samples)
+            .full(params, samples)
             .map_err(|e| EngineError::Run(e.to_string()))?;
 
         let mut raw = String::new();
@@ -185,15 +248,73 @@ impl Engine {
         if prompt::is_prompt_echo(&out, prompt_text.as_deref()) {
             out.clear();
         }
-        Ok(Transcript {
-            text: out,
-            raw: raw.trim().to_string(),
-            language: lang,
-            audio_secs,
-            elapsed_ms: start.elapsed().as_millis(),
-            detect_ms,
-            detect_note,
-        })
+        Ok((raw.trim().to_string(), out))
+    }
+
+    /// Language scores from the encoder pass the last decode left in `state`:
+    /// the same first step Whisper's own detection takes, without encoding
+    /// the audio a second time. Only chooses among `allowed` (any if empty).
+    fn language_of_last_pass(
+        &self,
+        state: &mut whisper_rs::WhisperState,
+        allowed: &[String],
+        threads: usize,
+    ) -> Result<(String, String), EngineError> {
+        let sot = self.ctx.token_sot();
+        state
+            .decode(&[sot], 0, threads)
+            .map_err(|e| EngineError::Run(e.to_string()))?;
+        let logits = state
+            .get_logits()
+            .map_err(|e| EngineError::Run(e.to_string()))?;
+        let max_id = whisper_rs::get_lang_max_id();
+        let mut scores: Vec<(i32, f32)> = (0..=max_id)
+            .filter_map(|id| {
+                let tok = self.ctx.token_lang(id);
+                logits.get(tok as usize).map(|l| (id, *l))
+            })
+            .collect();
+        if scores.is_empty() {
+            return Err(EngineError::Run("no language scores".into()));
+        }
+        // Softmax over all languages, like Whisper's detection.
+        let top = scores.iter().map(|s| s.1).fold(f32::MIN, f32::max);
+        let sum: f32 = scores.iter().map(|s| (s.1 - top).exp()).sum();
+        for s in scores.iter_mut() {
+            s.1 = (s.1 - top).exp() / sum;
+        }
+        let (best_id, _) =
+            scores
+                .iter()
+                .copied()
+                .fold((0, f32::MIN), |a, b| if b.1 > a.1 { b } else { a });
+        let best = whisper_rs::get_lang_str(best_id)
+            .unwrap_or("en")
+            .to_string();
+        let prob = |code: &str| {
+            whisper_rs::get_lang_id(code)
+                .and_then(|id| scores.iter().find(|s| s.0 == id))
+                .map(|s| s.1)
+                .unwrap_or(0.0)
+        };
+        let mut note = format!("best={best}");
+        if allowed.is_empty() || allowed.contains(&best) {
+            for code in allowed {
+                note.push_str(&format!(" {code}={:.3}", prob(code)));
+            }
+            return Ok((best, note));
+        }
+        let mut choice = allowed[0].clone();
+        let mut top = f32::MIN;
+        for code in allowed {
+            let p = prob(code);
+            note.push_str(&format!(" {code}={p:.3}"));
+            if p > top {
+                top = p;
+                choice = code.clone();
+            }
+        }
+        Ok((choice, note))
     }
 
     /// Detect the spoken language, but only choose among `allowed`.

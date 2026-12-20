@@ -27,9 +27,9 @@ if ($x[0] -ne 0 -or -not $x[1].result.text) { Write-Host "FAIL: English transcri
 $x = SelfTest "ar" @("transcribe", "--model", $Model, "--wav", $WavAr, "--lang", "auto")
 if ($x[0] -ne 0 -or -not $x[1].result.text) { Write-Host "FAIL: Arabic transcription"; $fail = 1 }
 if ($x[1].result.language -ne "ar") { Write-Host "FAIL: Arabic clip detected as $($x[1].result.language)"; $fail = 1 }
-# Same clips with the faster short window, to compare speed (not a pass/fail check).
-$x = SelfTest "en-short" @("transcribe", "--model", $Model, "--wav", $WavEn, "--lang", "auto", "--short-window")
-$x = SelfTest "ar-short" @("transcribe", "--model", $Model, "--wav", $WavAr, "--lang", "auto", "--short-window")
+# Same clips with Whisper's full window ("Accurate" setting), to compare speed (not a pass/fail check).
+$x = SelfTest "en-full" @("transcribe", "--model", $Model, "--wav", $WavEn, "--lang", "auto", "--full-window")
+$x = SelfTest "ar-full" @("transcribe", "--model", $Model, "--wav", $WavAr, "--lang", "auto", "--full-window")
 
 Write-Host "== paste into another app"
 $box = Join-Path $Out "box.txt"

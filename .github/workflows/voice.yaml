@@ -92,6 +92,8 @@ jobs:
           echo '```' >> $GITHUB_STEP_SUMMARY
           for f in models/*.bin; do H-Voice/target/release/hvoice-cli hash $f | tee -a $GITHUB_STEP_SUMMARY; done
           echo '```' >> $GITHUB_STEP_SUMMARY
+          # The pinned sizes and checksums in crates/core/src/models.rs must match.
+          for f in models/*.bin; do H-Voice/target/release/hvoice-cli verify $f; done
       - name: Accuracy runs
         run: |
           mkdir -p results
@@ -106,9 +108,12 @@ jobs:
           P=${{ matrix.model }}
           # The big model is slow on these 4-core machines, so it gets fewer clips.
           LIMIT=30; [ "$P" = turbo ] && LIMIT=12
-          EXPECT=ar run $P-ar-short      --model $M --lang auto --short-window --manifest data/ar/manifest.tsv --audio-dir data/ar
-          EXPECT=en run $P-en-short      --model $M --lang auto --short-window --manifest data/en/manifest.tsv --audio-dir data/en
-          EXPECT=ar run $P-iraqi-short   --model $M --lang auto --short-window --manifest data/iq/manifest.tsv --audio-dir data/iq
+          # "Fast" shortens the encoder window; large models ignore it, so turbo skips these.
+          if [ "$P" != turbo ]; then
+            EXPECT=ar run $P-ar-fast       --model $M --lang auto --short-window --manifest data/ar/manifest.tsv --audio-dir data/ar
+            EXPECT=en run $P-en-fast       --model $M --lang auto --short-window --manifest data/en/manifest.tsv --audio-dir data/en
+            EXPECT=ar run $P-iraqi-fast    --model $M --lang auto --short-window --manifest data/iq/manifest.tsv --audio-dir data/iq
+          fi
           EXPECT=ar run $P-ar-auto       --model $M --lang auto --manifest data/ar/manifest.tsv --audio-dir data/ar
           EXPECT=en run $P-en-auto       --model $M --lang auto --manifest data/en/manifest.tsv --audio-dir data/en
           EXPECT=ar run $P-iraqi-hint    --model $M --lang auto --manifest data/iq/manifest.tsv --audio-dir data/iq
@@ -187,7 +192,7 @@ jobs:
           en=$(ls data/en/*.wav | head -1); ar=$(ls data/ar/*.wav | head -1)
           export APPIMAGE_EXTRACT_AND_RUN=1
           mkdir -p smoke
-          for t in "info info" "en transcribe --model models/ggml-small-q5_1.bin --wav $en --lang auto" "ar transcribe --model models/ggml-small-q5_1.bin --wav $ar --lang auto" "en-short transcribe --model models/ggml-small-q5_1.bin --wav $en --lang auto --short-window" "ar-short transcribe --model models/ggml-small-q5_1.bin --wav $ar --lang auto --short-window"; do
+          for t in "info info" "en transcribe --model models/ggml-small-q5_1.bin --wav $en --lang auto" "ar transcribe --model models/ggml-small-q5_1.bin --wav $ar --lang auto" "en-full transcribe --model models/ggml-small-q5_1.bin --wav $en --lang auto --full-window" "ar-full transcribe --model models/ggml-small-q5_1.bin --wav $ar --lang auto --full-window"; do
             set -- $t; n=$1; shift
             out/H*.AppImage --self-test "$@" --out smoke/$n.json; echo "$n: $(cat smoke/$n.json)"
           done
@@ -219,25 +224,28 @@ jobs:
       - name: Build with MSVC (default)
         shell: bash
         run: cargo build --release -p hvoice-cli --manifest-path H-Voice/Cargo.toml --target-dir tgt-msvc
-      - name: Build with clang-cl
-        id: clang
+      - name: Build with MSVC and OpenMP
         continue-on-error: true
         shell: bash
-        env: { CMAKE_GENERATOR_TOOLSET: ClangCL }
-        run: cargo build --release -p hvoice-cli --manifest-path H-Voice/Cargo.toml --target-dir tgt-clang
+        run: cargo build --release -p hvoice-cli --features openmp --manifest-path H-Voice/Cargo.toml --target-dir tgt-omp
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Build with clang-cl and Ninja
+        continue-on-error: true
+        shell: bash
+        env: { CMAKE_GENERATOR: Ninja, CC: clang-cl, CXX: clang-cl }
+        run: |
+          pip install ninja
+          cargo build --release -p hvoice-cli --manifest-path H-Voice/Cargo.toml --target-dir tgt-clang
       - name: Compare
         shell: bash
         run: |
-          for b in msvc clang; do
+          for b in clang omp msvc; do
             cli=tgt-$b/release/hvoice-cli.exe
             [ -x "$cli" ] || { echo "== $b: not built"; continue; }
-            for l in en ar; do
-              echo "== $b $l"
-              $cli eval --model models/ggml-small-q5_1.bin --lang auto --limit 3 --threads 4 --manifest data/$l/manifest.tsv --audio-dir data/$l --out $b-$l.json 2> $b-$l.log | tail -1
-              grep -v "^whisper\|^ggml" $b-$l.log | head -5
-            done
-            echo "== $b en short window, 2 threads"
-            $cli eval --model models/ggml-small-q5_1.bin --lang auto --short-window --limit 2 --threads 2 --manifest data/en/manifest.tsv --audio-dir data/en --out $b-en2.json 2>/dev/null | tail -1
+            echo "== $b en"
+            $cli eval --model models/ggml-small-q5_1.bin --lang auto --limit 2 --threads 4 --manifest data/en/manifest.tsv --audio-dir data/en --out $b-en.json 2> $b-en.log | tail -1
+            grep -v "^whisper\|^ggml" $b-en.log | head -3
+            grep -o '"system": *"[^"]*"' $b-en.json || true
           done
 
   e2e-linux:

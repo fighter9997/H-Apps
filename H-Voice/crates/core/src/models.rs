@@ -23,16 +23,15 @@ pub struct ModelInfo {
 
 pub const BASE_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/";
 
-// PINNED: bytes and sha256 are filled from the files CI downloads
-// (see tools/pin-models.sh). Until then they are 0 / empty and only the
-// file header is checked.
+// Sizes and SHA-256 of the files as downloaded from Hugging Face by CI
+// (`hvoice-cli hash`, run 2026-12-20). A download is kept only if it matches.
 pub const MODELS: &[ModelInfo] = &[
     ModelInfo {
         id: "base",
         file: "ggml-base-q5_1.bin",
         size_mb: 57,
-        bytes: 0,
-        sha256: "",
+        bytes: 59_707_625,
+        sha256: "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898",
         name_ar: "سريع (صغير)",
         name_en: "Fast (small)",
         note_ar: "سريع جداً على أي حاسبة، بس العربي بي أخطاء هواية. زين للإنكليزي.",
@@ -42,27 +41,33 @@ pub const MODELS: &[ModelInfo] = &[
         id: "small",
         file: "ggml-small-q5_1.bin",
         size_mb: 181,
-        bytes: 0,
-        sha256: "",
+        bytes: 190_085_487,
+        sha256: "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
         name_ar: "متوازن",
         name_en: "Balanced",
-        note_ar: "سرعة زينة وعربي مقبول.",
-        note_en: "Good speed, acceptable Arabic.",
+        note_ar: "سريع على أغلب الحاسبات، والعربي زين.",
+        note_en: "Quick on most computers, good Arabic.",
     },
     ModelInfo {
         id: "turbo",
         file: "ggml-large-v3-turbo-q5_0.bin",
         size_mb: 547,
-        bytes: 0,
-        sha256: "",
-        name_ar: "أفضل دقة (يُنصح بيه)",
-        name_en: "Best accuracy (recommended)",
-        note_ar: "أدق شي بالعربي والإنكليزي. يحتاج حاسبة متوسطة أو أحسن.",
-        note_en: "Most accurate for Arabic and English. Needs a mid-range computer or better.",
+        bytes: 574_041_195,
+        sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
+        name_ar: "أفضل دقة",
+        name_en: "Best accuracy",
+        note_ar: "أدق شي بالعربي واللهجة العراقية. سريع على Mac، وعلى Windows وLinux يحتاج معالج قوي.",
+        note_en: "Most accurate, also for Iraqi Arabic. Quick on a Mac; on Windows and Linux it needs a strong processor.",
     },
 ];
 
+/// Default model: the most accurate one where it runs on the GPU (Apple
+/// Silicon), the balanced one elsewhere, where the big one runs on the CPU
+/// and takes far longer (measured on CI: about 20x the clip length).
+#[cfg(target_os = "macos")]
 pub const DEFAULT_MODEL: &str = "turbo";
+#[cfg(not(target_os = "macos"))]
+pub const DEFAULT_MODEL: &str = "small";
 
 pub fn find(id: &str) -> Option<&'static ModelInfo> {
     MODELS.iter().find(|m| m.id == id)
