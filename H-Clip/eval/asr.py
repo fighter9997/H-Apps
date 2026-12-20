@@ -72,7 +72,7 @@ def main():
             wrong_lang += 1
         items.append({"file": name, "sec": float(sec), "ref": ref, "hyp": hyp, "time": dt, **c})
         w = c["we"] / max(c["w"], 1)
-        print(f"--- {name} {float(sec):.1f}s in {dt:.1f}s  WER {w:.0%}\n  REF: {ref[:400]}\n  HYP: {hyp[:400]}", flush=True)
+        print(f"--- {name} {float(sec):.1f}s in {dt:.1f}s  WER {w:.0%}  words ref={len(ref.split())} hyp={len(hyp.split())}\n  REF: {ref[:400]}\n  HYP: {hyp[:400]}\n  HYP END: {hyp[-300:]}", flush=True)
     wer, cer = textnorm.rates(total)
     rtf = spent / max(audio, 1e-9)
     res = {"name": a.name, "model": os.path.basename(a.model), "lang": a.lang, "prompt": a.prompt,
