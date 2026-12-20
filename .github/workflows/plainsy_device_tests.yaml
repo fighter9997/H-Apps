@@ -59,10 +59,20 @@ jobs:
           cp build/hdr/ultra_hdr_source.jpg build/device-fixtures/ultra_hdr.jpg
       - name: Build the release APK for the emulator
         run: |
-          flutter build apk --release --flavor production -t lib/main_production.dart --target-platform android-x64
+          # Maven Central sometimes answers "429 Too Many Requests" to the
+          # shared GitHub runners, so each build is tried up to three times.
+          build() {
+            for try in 1 2 3; do
+              flutter build apk "$@" && return 0
+              echo "Build try $try failed; waiting before the next try"
+              sleep $((try * 60))
+            done
+            return 1
+          }
+          build --release --flavor production -t lib/main_production.dart --target-platform android-x64
           # The test app too, before the emulator starts: Gradle and the
           # emulator together run the runner out of memory.
-          flutter build apk --debug --flavor production -t integration_test/device_test.dart --target-platform android-x64
+          build --debug --flavor production -t integration_test/device_test.dart --target-platform android-x64
           (cd android && ./gradlew --stop) || true
           rm -rf "$PWD/build/app/intermediates" "$PWD/build/app/tmp" "$HOME/.gradle/caches"
           df -h / | tail -1
