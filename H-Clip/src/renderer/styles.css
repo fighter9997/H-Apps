@@ -39,6 +39,7 @@
   --accent-text: #ffffff;
   --accent-soft: rgba(82, 80, 212, .10);
   --live: #e2533d;
+  --live-ink: #b3341f; /* live colour for text, 4.5:1 on its soft fill */
   --live-soft: rgba(226, 83, 61, .12);
   --ok: #1d7f45;
   --warn: #9a6200;
@@ -68,6 +69,7 @@
   --accent-text: #13122c;
   --accent-soft: rgba(154, 152, 255, .14);
   --live: #ff8a73;
+  --live-ink: #ff8a73;
   --live-soft: rgba(255, 138, 115, .14);
   --ok: #6fd69a;
   --warn: #f0c060;
@@ -172,7 +174,7 @@ main.view { position: relative; overflow: auto; padding: var(--s5) var(--s5) 120
 
 /* ---------- home ---------- */
 .hero { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr); gap: var(--s6); align-items: center; padding: var(--s5) 0 var(--s6); }
-.hero h1 { margin: 0 0 var(--s3); font: 900 clamp(34px, 4.4vw, 54px)/1.12 var(--display); letter-spacing: -.5px; }
+.hero h1 { text-wrap: balance; margin: 0 0 var(--s3); font: 900 clamp(34px, 4.4vw, 54px)/1.12 var(--display); letter-spacing: -.5px; }
 .hero h1 em { font-style: normal; background: linear-gradient(90deg, var(--accent), var(--live)); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .hero p.lead { margin: 0 0 var(--s5); font-size: 17px; color: var(--muted); max-width: 46ch; }
 .trust { display: flex; flex-wrap: wrap; gap: 8px; margin: var(--s4) 0 0; padding: 0; list-style: none; }
@@ -317,6 +319,9 @@ main.view { position: relative; overflow: auto; padding: var(--s5) var(--s5) 120
 .more-row { display: flex; justify-content: center; margin-top: var(--s3); }
 
 .editor { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 340px); gap: var(--s5); align-items: start; }
+/* The player and the clip list stay in view while the controls beside them scroll. */
+.editor > div:first-child { position: sticky; top: var(--s4); }
+.studio > .list-col { position: sticky; top: var(--s4); max-height: calc(100vh - 130px); overflow-y: auto; overscroll-behavior: contain; padding-inline-end: 4px; }
 .phone {
   position: relative; width: calc(100% - 16px); max-width: calc(min(68vh, 640px) * var(--ratio, .5625)); aspect-ratio: var(--ar, 9 / 16);
   margin-inline: auto !important;
@@ -362,11 +367,12 @@ main.view { position: relative; overflow: auto; padding: var(--s5) var(--s5) 120
 .trim-track .sel { position: absolute; top: 0; bottom: 0; background: var(--accent-soft); border-inline: 3px solid var(--accent); }
 .trim-track .head { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--live); }
 .trim-row { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; }
+.trim-row.steps { display: grid; grid-template-columns: 1fr 1fr; }
 .trim-row .btn { min-height: 36px; padding: 0 12px; font-size: 13px; }
 .words { max-height: 200px; overflow: auto; line-height: 2; padding: 6px; border-radius: 12px; background: var(--surface-2); }
-.words button { border: 0; padding: 1px 4px; border-radius: 6px; background: transparent; }
+.words button { min-width: 28px; min-height: 28px; border: 0; padding: 1px 4px; border-radius: 6px; background: transparent; }
 .words button:hover { background: var(--surface-3); }
-.words button.on { background: var(--live-soft); color: var(--live); font-weight: 700; }
+.words button.on { background: var(--live-soft); color: var(--live-ink); font-weight: 700; }
 .words input { width: 8em; padding: 2px 6px; border-radius: 6px; border: 1px solid var(--accent); background: var(--surface); }
 .styles { display: grid; grid-template-columns: repeat(auto-fill, minmax(90px, 1fr)); gap: 8px; }
 .style-chip input { position: absolute; opacity: 0; }

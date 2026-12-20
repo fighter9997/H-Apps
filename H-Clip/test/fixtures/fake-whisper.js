@@ -12,20 +12,55 @@ const buf = fs.readFileSync(wav);
 const bytes = buf.length - 44;
 const seconds = Math.max(1, bytes / (16000 * 2));
 
-const lines = [
-  'Welcome back everyone to the show.',
-  'Why do most people never save any money?',
-  'The truth is simple, they spend first and save what is left!',
-  'Here is the fix: pay yourself first, every single month.',
-  'It changed my life completely in one year.',
-  'ليش أغلب الناس ما يحوشون فلوس؟',
-  'الحقيقة بسيطة، يصرفون أول شي وبعدين يحوشون الباقي.',
-  'والله هاي أكبر غلطة سويتها بحياتي!',
-  'شلونك گلبي، چا وين رايح هالصبح؟',
-  'خليني اكلك السر، ادفع لنفسك أول شي كل شهر.',
-  'And then we went to the store, it was a normal day.',
-  'Nothing really happened after that.',
-];
+const lang = args.includes('-l') ? val('-l') : 'auto';
+// A short podcast in the language asked for, so the clips look like real ones.
+const SCRIPTS = {
+  ar: [
+    'هلو شلونكم، اليوم راح نحچي عن الفلوس.',
+    'ليش أغلب الناس ما يحوشون فلوس؟',
+    'الحقيقة بسيطة، يصرفون أول شي وبعدين يحوشون الباقي.',
+    'والله هاي أكبر غلطة سويتها بحياتي!',
+    'خليني اكلك السر: ادفع لنفسك أول شي كل شهر.',
+    'حتى لو عشرة بالمية بس، المهم تبدي.',
+    'أول سنة چنت أحوش خمسين ألف، هسه صارت عادة.',
+    'شنو أصعب شي؟ إنك تگول لا للأشياء الصغيرة.',
+    'گهوة كل يوم، طلبات أكل، اشتراكات ما تستخدمها.',
+    'جمعهن على شهر وراح تنصدم بالرقم.',
+    'سؤال ثاني وصلنا: شلون أبدي إذا راتبي صغير؟',
+    'جوابي: ابدي بألف دينار، بس لا توگف.',
+    'الفلوس مو بس أرقام، هي راحة بال.',
+    'تعرف شنو الشي اللي غير تفكيري بالكامل؟',
+    'جدي چان يگول: اللي ما يحسب، ينحسب عليه.',
+    'من سمعتها، صرت أكتب كل مصروف بدفتر صغير.',
+    'بعد ثلاث شهور، لگيت إني أصرف نص راتبي على أشياء ما أتذكرها.',
+    'هذا الرقم صدمني، بس هو اللي خلاني أتغير.',
+    'وبعدين رحنا للسوك، چان يوم عادي.',
+    'ما صار شي مهم بعدها.',
+  ],
+  en: [
+    'Welcome back everyone to the show.',
+    'Why do most people never save any money?',
+    'The truth is simple, they spend first and save what is left!',
+    'Here is the fix: pay yourself first, every single month.',
+    'Even ten percent is enough, the point is to start.',
+    'In my first year I saved two thousand dollars, now it is a habit.',
+    'What is the hardest part? Saying no to the small things.',
+    'Coffee every day, food delivery, subscriptions you never use.',
+    'Add them up for a month and the number will shock you.',
+    'It changed my life completely in one year.',
+    'Here is a question we got: how do I start on a small salary?',
+    'My answer: start with one dollar a day, just do not stop.',
+    'Money is not only numbers, it is peace of mind.',
+    'Do you know what changed the way I think completely?',
+    'My grandfather used to say: if you do not count it, it counts you.',
+    'After that I wrote every purchase in a little notebook.',
+    'Three months later I found half my salary went on things I could not remember.',
+    'That number shocked me, and it is why I changed.',
+    'And then we went to the store, it was a normal day.',
+    'Nothing really happened after that.',
+  ],
+};
+const lines = SCRIPTS[lang] || [...SCRIPTS.en.slice(0, 5), ...SCRIPTS.ar.slice(1, 5), ...SCRIPTS.en.slice(10)];
 const words = [];
 let i = 0;
 while (words.length < Math.floor(seconds / 0.45)) {
@@ -38,4 +73,4 @@ const transcription = words.map((w, k) => ({
   text: ` ${w}`,
 }));
 for (const p of [10, 35, 60, 85, 100]) process.stderr.write(`whisper_print_progress_callback: progress = ${p}%\n`);
-fs.writeFileSync(`${outBase}.json`, JSON.stringify({ result: { language: 'ar' }, transcription }));
+fs.writeFileSync(`${outBase}.json`, JSON.stringify({ result: { language: lang === 'auto' ? 'ar' : lang }, transcription }));

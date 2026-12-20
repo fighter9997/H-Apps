@@ -349,7 +349,7 @@
     const clips = S.project.clips;
     view.innerHTML = `
       <section class="screen studio">
-        <div>
+        <div class="list-col">
           <div class="list-head"><h2>${esc(T.clips)}</h2><span class="count num">${clips.length}</span></div>
           <ul class="clips" id="clips"></ul>
           <div class="more-row"><button class="btn quiet" id="more" type="button">${ICON.spark}${esc(T.findMore)}</button></div>
@@ -494,7 +494,7 @@
           <div class="card trim">
             <span class="txt">${esc(T.trim)}</span>
             <div class="trim-row num" dir="ltr"><span id="rng">${fmt(c.start)} → ${fmt(c.end)} (${fmt(c.end - c.start)})</span></div>
-            <div class="trim-row">
+            <div class="trim-row steps">
               <button class="btn" type="button" data-trim="s-">${esc(T.startEarlier)}</button>
               <button class="btn" type="button" data-trim="s+">${esc(T.startLater)}</button>
               <button class="btn" type="button" data-trim="e-">${esc(T.endEarlier)}</button>
