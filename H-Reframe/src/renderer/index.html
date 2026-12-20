@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src file:; font-src 'self' file:">
+<title>H! Reframe</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo">H!</span><div><h1>H! Reframe</h1><p data-t="tagline"></p></div></div>
+  <button id="langBtn" class="ghost" type="button"></button>
+</header>
+
+<main class="grid">
+  <section class="col">
+    <article class="card" id="videoCard">
+      <h2><span class="n">1</span><span data-t="step1"></span></h2>
+      <div id="drop" class="drop" tabindex="0">
+        <p class="big" data-t="drop"></p>
+        <p class="muted" data-t="or"></p>
+        <button id="pickVideo" class="primary" type="button" data-t="choose"></button>
+      </div>
+      <div id="videoBox" class="hidden">
+        <video id="player" controls preload="metadata"></video>
+        <div class="row between">
+          <strong id="videoName" class="ellipsis"></strong>
+          <button id="changeVideo" class="ghost" type="button" data-t="change"></button>
+        </div>
+        <dl class="facts">
+          <div><dt data-t="length"></dt><dd id="fLen"></dd></div>
+          <div><dt data-t="size"></dt><dd id="fSize"></dd></div>
+          <div><dt data-t="sound"></dt><dd id="fSound"></dd></div>
+        </dl>
+      </div>
+      <p id="videoMsg" class="msg" role="status"></p>
+    </article>
+
+    <article class="card">
+      <h2><span class="n">2</span><span data-t="step2"></span></h2>
+      <div id="platforms" class="platforms"></div>
+    </article>
+
+    <article class="card">
+      <h2><span class="n">3</span><span data-t="step3"></span></h2>
+      <div class="seg" role="radiogroup" id="framing">
+        <label><input type="radio" name="framing" value="blur" checked><span data-t="blur"></span></label>
+        <label><input type="radio" name="framing" value="crop"><span data-t="crop"></span></label>
+        <label><input type="radio" name="framing" value="fit"><span data-t="fit"></span></label>
+      </div>
+      <p id="framingHint" class="muted small"></p>
+      <div id="focusBox" class="hidden">
+        <label class="slider"><span data-t="focusX"></span><input id="focusX" dir="ltr" type="range" min="0" max="1" step="0.01" value="0.5"></label>
+        <label class="slider"><span data-t="focusY"></span><input id="focusY" dir="ltr" type="range" min="0" max="1" step="0.01" value="0.5"></label>
+      </div>
+    </article>
+
+    <article class="card">
+      <h2><span class="n">4</span><span data-t="step4"></span></h2>
+      <div class="row">
+        <label class="field"><span data-t="trimStart"></span><input id="trimStart" type="text" inputmode="decimal" placeholder="0:00" dir="ltr"></label>
+        <label class="field"><span data-t="trimEnd"></span><input id="trimEnd" type="text" inputmode="decimal" dir="ltr"></label>
+      </div>
+      <p id="trimMsg" class="muted small" data-t="trimHint"></p>
+    </article>
+
+    <article class="card">
+      <h2><span class="n">5</span><span data-t="step5"></span></h2>
+      <div class="seg" role="radiogroup" id="capMode">
+        <label><input type="radio" name="cap" value="none" checked><span data-t="capNone"></span></label>
+        <label><input type="radio" name="cap" value="file"><span data-t="capFile"></span></label>
+      </div>
+      <div id="capFileBox" class="hidden">
+        <div class="row"><button id="pickSubs" class="ghost" type="button" data-t="capPick"></button><span id="capInfo" class="muted small"></span></div>
+        <div class="row">
+          <span class="muted small" data-t="capSize"></span>
+          <div class="seg small" id="capSize">
+            <label><input type="radio" name="capSize" value="small"><span data-t="small"></span></label>
+            <label><input type="radio" name="capSize" value="medium" checked><span data-t="medium"></span></label>
+            <label><input type="radio" name="capSize" value="large"><span data-t="large"></span></label>
+          </div>
+        </div>
+        <label class="check"><input id="writeSrt" type="checkbox"><span data-t="writeSrt"></span></label>
+      </div>
+    </article>
+
+    <article class="card">
+      <h2><span class="n">6</span><span data-t="step6"></span></h2>
+      <label class="check"><input id="thumbOn" type="checkbox" checked><span data-t="thumbOn"></span></label>
+      <label class="field wide"><span data-t="thumbTitle"></span><input id="thumbTitle" type="text" maxlength="120"></label>
+      <p class="muted small" data-t="thumbHint"></p>
+    </article>
+  </section>
+
+  <section class="col side">
+    <article class="card sticky">
+      <h2><span data-t="preview"></span></h2>
+      <div class="row">
+        <label class="field"><span data-t="previewFor"></span><select id="previewPlatform"></select></label>
+      </div>
+      <div id="previewBox" class="preview"><img id="previewImg" alt=""><p id="previewMsg" class="muted small"></p></div>
+      <label class="slider"><span data-t="previewAt"></span><input id="previewTime" dir="ltr" type="range" min="0" max="1" step="0.1" value="0"><output id="previewTimeOut" dir="ltr"></output></label>
+
+      <h2 class="mt"><span class="n">7</span><span data-t="step7"></span></h2>
+      <div class="row between">
+        <div class="ellipsis"><span class="muted small" data-t="outDir"></span><div id="outDir" class="ellipsis" dir="ltr"></div></div>
+        <button id="pickOut" class="ghost" type="button" data-t="pickDir"></button>
+      </div>
+      <div class="row">
+        <button id="exportBtn" class="primary big" type="button" data-t="exportBtn"></button>
+        <button id="cancelBtn" class="ghost hidden" type="button" data-t="cancel"></button>
+      </div>
+      <p id="exportMsg" class="msg" role="status" aria-live="polite"></p>
+      <ul id="jobs" class="jobs"></ul>
+      <button id="openOut" class="ghost hidden" type="button" data-t="openFolder"></button>
+      <p class="muted small privacy" data-t="privacy"></p>
+    </article>
+  </section>
+</main>
+<script src="i18n.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

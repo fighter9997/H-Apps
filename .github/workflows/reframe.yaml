@@ -1,0 +1,111 @@
+name: H! Reframe
+
+# Tests H! Reframe and builds it for Windows, macOS (Apple silicon and Intel)
+# and Linux. Every system runs the unit tests, the real-video tests and the
+# full app tests, then builds the installer and runs the app tests again
+# against the built app. Built files are kept as workflow artifacts, seen only
+# by people with access to this repo. Nothing is published.
+
+on:
+  push:
+    branches: [main, h-reframe]
+    paths: ["H-Reframe/**", ".github/workflows/reframe.yaml"]
+  pull_request:
+    paths: ["H-Reframe/**", ".github/workflows/reframe.yaml"]
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: reframe-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: H-Reframe
+
+jobs:
+  test-and-build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            os: ubuntu-24.04
+            dist: dist:linux
+            exe: dist/linux-unpacked/h-reframe
+            wrap: xvfb-run -a
+          - name: Windows
+            os: windows-latest
+            dist: dist:win
+            exe: dist/win-unpacked/H! Reframe.exe
+            wrap: ""
+          - name: macOS Apple silicon
+            os: macos-latest
+            dist: dist:mac
+            exe: dist/mac-arm64/H! Reframe.app/Contents/MacOS/H! Reframe
+            wrap: ""
+          - name: macOS Intel
+            os: macos-15-intel
+            dist: dist:mac
+            exe: dist/mac/H! Reframe.app/Contents/MacOS/H! Reframe
+            wrap: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: H-Reframe/package-lock.json
+      - name: Install
+        run: npm ci
+      - name: Unit tests
+        run: npm test
+      - name: Real video tests
+        run: npm run test:integration
+      - name: App tests (from source)
+        shell: bash
+        run: ${{ matrix.wrap }} npm run test:e2e
+      - name: Build installer
+        shell: bash
+        run: npm run ${{ matrix.dist }}
+      - name: App tests (built app)
+        shell: bash
+        env:
+          H_REFRAME_EXECUTABLE: ${{ github.workspace }}/H-Reframe/${{ matrix.exe }}
+          H_REFRAME_SHOTS: ${{ github.workspace }}/H-Reframe/e2e-results/screens
+        run: |
+          test -f "$H_REFRAME_EXECUTABLE"
+          ${{ matrix.wrap }} npm run test:e2e
+      - name: Check the built app's ffmpeg runs
+        shell: bash
+        run: |
+          f=$(find dist -path '*app.asar.unpacked/node_modules/ffmpeg-static/ffmpeg*' -type f | head -1)
+          p=$(find dist -path '*app.asar.unpacked/node_modules/ffprobe-static/bin/*' -type f -name 'ffprobe*' | head -1)
+          echo "ffmpeg: $f"; echo "ffprobe: $p"
+          "$f" -hide_banner -version | head -1
+          "$p" -hide_banner -version | head -1
+      - name: Keep the installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: H-Reframe-${{ matrix.name }}
+          path: |
+            H-Reframe/dist/*.exe
+            H-Reframe/dist/*.dmg
+            H-Reframe/dist/*.zip
+            H-Reframe/dist/*.AppImage
+          if-no-files-found: error
+          retention-days: 30
+      - name: Keep test screenshots and failures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: H-Reframe-tests-${{ matrix.name }}
+          path: H-Reframe/e2e-results
+          if-no-files-found: ignore
+          retention-days: 14
