@@ -15,11 +15,12 @@ on:
   workflow_dispatch:
     inputs:
       part:
-        description: "all, iraqi (real Iraqi dialect accuracy + Arabic long-video search), speed, longfix, longbeam, sums, or highlights2"
+        description: "all, iraqi (real Iraqi dialect accuracy + Arabic long-video search), speed, longfix, longbeam, sums, smartcheck, or highlights2"
         default: all
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: clip-eval-${{ github.ref }}-${{ inputs.part || 'push' }}
@@ -381,6 +382,41 @@ jobs:
             echo "MODEL $f size=$size sha256=$sha"
           done
         working-directory: .
+
+  smartcheck:
+    # The app's own code (H-Clip/src/core) on the hand-marked TED transcripts:
+    # its clip finder alone, then its smart ranking with Qwen3.5 4B through
+    # llama-server, the way the app runs it. Also prints the model file's
+    # size, SHA-256 and licence for the app's download list.
+    name: smartcheck
+    if: inputs.part == 'smartcheck'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: transcripts, path: H-Clip/eval/transcripts, run-id: 50683789048, github-token: "${{ github.token }}" }
+      - run: pip install -q huggingface_hub
+      - name: llama.cpp
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          asset=$(gh release view "$LLAMA_TAG" -R ggml-org/llama.cpp --json assets --jq '.assets[].name' | grep -iE 'ubuntu-x64\.(zip|tar\.gz)$' | head -1)
+          gh release download "$LLAMA_TAG" -R ggml-org/llama.cpp -p "$asset" -D /tmp/llama
+          mkdir -p /tmp/llama/x && cd /tmp/llama/x && (unzip -q ../"$asset" 2>/dev/null || tar xf ../"$asset")
+          srv=$(find /tmp/llama/x -name llama-server -type f | head -1); echo "H_CLIP_LLAMA=$srv" >> $GITHUB_ENV
+          echo "LD_LIBRARY_PATH=$(dirname "$srv")" >> $GITHUB_ENV
+      - name: Model
+        run: |
+          p=$(python3 getmodel.py ggml-org/Qwen3.5-4B-GGUF /tmp/llm | tail -1); echo "LLM_FILE=$p" >> $GITHUB_ENV
+          echo "MODEL $(basename "$p") size=$(stat -c %s "$p") sha256=$(sha256sum "$p" | cut -d' ' -f1)"
+          curl -sf https://huggingface.co/api/models/ggml-org/Qwen3.5-4B-GGUF | python3 -c "import json,sys; d=json.load(sys.stdin); print('LICENSE', (d.get('cardData') or {}).get('license'), [t for t in d.get('tags',[]) if t.startswith('license')])"
+          curl -sf https://huggingface.co/api/models/ggml-org/Qwen3.5-4B-GGUF/tree/main | python3 -c "import json,sys; [print('FILE', f['path'], f.get('size'), (f.get('lfs') or {}).get('oid')) for f in json.load(sys.stdin) if f['path'].endswith('.gguf')]"
+      - name: App picks
+        run: |
+          nproc
+          for f in transcripts/long-ted-ted00.json transcripts/long-ted-ted01.json transcripts/long-ted-ted02.json transcripts/long-iq-long.json; do
+            echo "=== $f"; node app_picks.js "$f" "$LLM_FILE"
+          done
 
   speed:
     # How long the speech models take on long audio (one model load, 15+
