@@ -10,11 +10,29 @@ status=0
 adb wait-for-device
 adb shell 'while [ "$(getprop sys.boot_completed)" != "1" ]; do sleep 1; done'
 
+adb logcat -G 16M >/dev/null 2>&1 || true
+# Open in Maps sends Plainsy to the background, where the test cannot go
+# on. Every few seconds, when another app has the screen, keep a picture of
+# it (so the maps screen is on record) and bring Plainsy back to the front.
+(n=0; while sleep 4; do
+   focus=$(adb shell dumpsys window 2>/dev/null | grep -m1 mCurrentFocus || true)
+   case "$focus" in
+     *com.plainsy.app*|"") ;;
+     *) n=$(( (n+1) % 20 ))
+        adb exec-out screencap -p > "$out/watch-$(printf %02d $n).png" 2>/dev/null || true
+        echo "watcher: bringing Plainsy back from: $focus"
+        adb shell am start -a android.intent.action.MAIN \
+          -c android.intent.category.LAUNCHER -n com.plainsy.app/.MainActivity >/dev/null 2>&1 || true ;;
+   esac
+ done) &
+watcher=$!
+
 timeout 1500 flutter drive --driver=test_driver/integration_test.dart \
   --target=integration_test/device_test.dart \
   --use-application-binary=build/app/outputs/flutter-apk/app-production-debug.apk \
   -d emulator-5554 2>&1 | tee "$out/drive.log"
 [ "${PIPESTATUS[0]}" -eq 0 ] || status=1
+kill "$watcher" 2>/dev/null || true
 cp build/device/*.png "$out/" 2>/dev/null || true
 
 python3 tool/device/android_check.py \

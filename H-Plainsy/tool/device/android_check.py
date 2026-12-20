@@ -36,10 +36,13 @@ def sh(cmd):
 
 
 def step(name, ok, info=''):
-    results.append({'step': name, 'ok': bool(ok), 'info': str(info)[:400]})
-    print(('PASS ' if ok else 'FAIL ') + name + (f' | {info}' if info else ''),
+    # A screen element found by find() counts as a pass even when it has no
+    # child elements (ElementTree treats such an element as false).
+    passed = ok is not None if isinstance(ok, ET.Element) else bool(ok)
+    results.append({'step': name, 'ok': passed, 'info': str(info)[:400]})
+    print(('PASS ' if passed else 'FAIL ') + name + (f' | {info}' if info else ''),
           flush=True)
-    return ok
+    return passed
 
 
 def shot(name):
@@ -57,6 +60,13 @@ def nodes():
             found = list(ET.fromstring(xml).iter('node'))
         except ET.ParseError:
             time.sleep(1)
+            continue
+        # The app's text reaches the dump through Android's accessibility
+        # layer, which the dump itself switches on; Flutter needs a moment
+        # to answer. When Plainsy is on screen but shows no text, look again.
+        app = [n for n in found if n.get('package') == PKG]
+        if app and not any(label(n).strip() for n in app) and _ < 2:
+            time.sleep(1.5)
             continue
         # A slow emulator can show "System UI isn't responding" over the
         # app. That is the emulator, not Plainsy: press Wait and look again.
@@ -134,6 +144,7 @@ def main():
     out = adb('install', '-r', APK)
     if not step('install the release APK', 'Success' in out, out.strip()[-200:]):
         return
+    adb('logcat', '-G', '16M')
     adb('logcat', '-c')
     sh('settings put global hide_error_dialogs 1')
     sh(f'am start -W -n {ACT}')
@@ -151,13 +162,23 @@ def main():
     step('test photos are in the gallery', len(ids) == len(names), ids)
     uri = {n: f'content://media/external/images/media/{i}' for n, i in ids.items()}
 
+    # The shell user may not hand gallery photos to an app (Android 14 drops
+    # its grant and Plainsy gets "no access"). A real gallery app may, so the
+    # shares are sent as root, which may grant like the gallery does.
+    out = adb('root')
+    time.sleep(3)
+    adb('wait-for-device')
+    step('adb runs as root for the shares', 'root' in adb('shell', 'id'), out.strip())
+
     # Share from another app, one photo at a time (adb cannot send a list).
     # Each share from outside opens Plainsy with that photo.
     if 'photo.jpg' in uri:
         share_image(uri['photo.jpg'])
         step('Share: photo.jpg opens in Plainsy', find('photo.jpg', 25, scroll=True))
         shot('shared-photo')
-        tap(find('photo.jpg', 5, scroll=True) or ET.Element('node', bounds='[0,0][0,0]'))
+        row = find('photo.jpg', 5, scroll=True)
+        if row is not None:
+            tap(row)
         step('details show the location card',
              find('مكان التقاط الصورة', 15, scroll=True))
         shot('details-location')
@@ -187,12 +208,16 @@ def main():
         share_image(uri['ultra_hdr.jpg'])
         step('Share: ultra_hdr.jpg opens in Plainsy', find('ultra_hdr.jpg', 25, scroll=True))
     shot('shared-list')
+    # What Android and Plainsy said about the shares, for the report.
+    (OUT / 'share-log.txt').write_text(adb(
+        'logcat', '-d', '-s', 'Plainsy:V', 'ActivityManager:W',
+        'ActivityTaskManager:I', 'AndroidRuntime:E'))
 
     # Clean all, then save into the real gallery.
     clean = find('إزالة البيانات من', 15, scroll=True)
     if step('clean button is there', clean):
         tap(clean)
-    save = find('حفظ في الصور', 60, scroll=True)
+    save = find('حفظ في الصور', 240, scroll=True)
     if step('cleaning finishes', save):
         shot('cleaned')
         tap(save)

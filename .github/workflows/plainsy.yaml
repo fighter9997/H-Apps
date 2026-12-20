@@ -23,7 +23,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: plainsy-${{ github.ref }}
+  group: plainsy-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 defaults:
@@ -58,16 +58,30 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+          cache: gradle
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: "3.50.x"
           channel: stable
           cache: true
       - run: flutter pub get
+      - name: Keep the Android NDK between runs
+        # Some runners lack this NDK and download it from Google very slowly.
+        uses: actions/cache@v4
+        with:
+          path: /usr/local/lib/android/sdk/ndk/28.2.13676358
+          key: android-ndk-28.2.13676358
       - name: Build APKs
-        run: >-
-          flutter build apk --release --flavor production
-          -t lib/main_production.dart --split-per-abi
+        # Maven Central sometimes answers "429 Too Many Requests" to the shared
+        # GitHub runners, so the build is tried up to three times.
+        run: |
+          for try in 1 2 3; do
+            flutter build apk --release --flavor production \
+              -t lib/main_production.dart --split-per-abi && exit 0
+            echo "Build try $try failed; waiting before the next try"
+            sleep $((try * 60))
+          done
+          exit 1
       - name: Put the APKs on a draft release
         env:
           GH_TOKEN: ${{ github.token }}
