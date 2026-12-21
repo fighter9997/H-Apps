@@ -544,7 +544,7 @@
           </div>
           <div class="card">
             <span class="txt">${esc(T.words)}</span>
-            <div class="review" id="review" aria-live="polite"></div>
+            <div class="review" id="review"></div><span class="sr-only" id="reviewLive" aria-live="polite"></span>
             <div class="words" id="words" dir="auto"></div>
           </div>
           <div class="card">
@@ -738,11 +738,22 @@
       bg.pause();
       sync();
     });
-    pp.addEventListener('click', () => (fg.paused ? fg.play() : fg.pause()));
-    seek.addEventListener('input', () => setTime(c.start + ((c.end - c.start) * Number(seek.value)) / 1000));
+    // until: where playFrom stops. Any other pause, seek or play clears it.
+    let until = null;
+    pp.addEventListener('click', () => {
+      until = null;
+      if (fg.paused) fg.play();
+      else fg.pause();
+    });
+    seek.addEventListener('input', () => {
+      until = null;
+      setTime(c.start + ((c.end - c.start) * Number(seek.value)) / 1000);
+    });
+    fg.addEventListener('pause', () => {
+      until = null;
+    });
     raf = requestAnimationFrame(tick);
     window.addEventListener('resize', applyCapStyle);
-    let until = null;
     fg.addEventListener('timeupdate', () => {
       if (until !== null && fg.currentTime >= until) {
         until = null;
@@ -750,7 +761,10 @@
       }
     });
     return {
-      seekTo: setTime,
+      seekTo(t) {
+        until = null;
+        setTime(t);
+      },
       // Plays from t and stops at end (used to hear a word while checking it).
       playFrom(t, end) {
         setTime(t);
@@ -798,17 +812,30 @@
       el.innerHTML = '';
       return;
     }
+    // Only the count is announced, and only when it changes.
+    const live = $('#reviewLive');
+    const said = n ? T.toCheck(n) : T.allChecked;
+    if (live && live.textContent !== said) live.textContent = said;
     el.innerHTML = n
       ? `<span><b>${esc(T.toCheck(n))}</b><small>${esc(T.reviewHint)}</small></span><button class="btn small" type="button" id="nextUnsure">${esc(T.checkNext)}</button>`
       : `<span class="ok">${esc(T.allChecked)}</span>`;
     const btn = $('#nextUnsure');
-    if (btn) btn.addEventListener('click', () => reviewNext());
+    if (btn) {
+      // Keeps the word being typed focused, so the click is not lost to a re-render.
+      btn.addEventListener('mousedown', (e) => e.preventDefault());
+      btn.addEventListener('click', () => reviewNext());
+    }
     renderDock();
   }
   // Opens the next doubtful word for fixing, plays the video from just before it,
-  // and after Enter goes on to the one after.
+  // and after Enter goes on to the one after. reviewAt is the last word looked
+  // at, so Escape (not sure either) moves on instead of reopening the same word.
+  let reviewAt = -1;
+  let openEdit = null;
   function reviewNext() {
-    const next = wordsIn(clip()).find(isUnsure);
+    if (openEdit) openEdit('blur');
+    const list = wordsIn(clip()).filter(isUnsure);
+    const next = list.find((w) => S.project.words.indexOf(w) > reviewAt) || list[0];
     if (!next) return renderReview();
     const b = $(`#words button[data-k="${S.project.words.indexOf(next)}"]`);
     if (!b) return;
@@ -817,37 +844,53 @@
     editWord(b, { review: true });
   }
   function editWord(b, { review = false } = {}) {
+    if (openEdit) {
+      const key = b.dataset.k;
+      openEdit('blur');
+      b = $(`#words button[data-k="${key}"]`) || b;
+    }
     const k = Number(b.dataset.k);
     const w = S.project.words[k];
     const inp = document.createElement('input');
     inp.value = w.w;
-    inp.setAttribute('aria-label', T.editWord);
+    inp.setAttribute('aria-label', review ? `${T.editWord} (${T.unsureWord})` : T.editWord);
     inp.dir = 'auto';
     b.replaceWith(inp);
     inp.focus();
     inp.select();
     let done = false;
-    const commit = (save) => {
+    // how: 'enter' saves and counts the word as checked even if unchanged;
+    // 'blur' saves only a change; 'cancel' keeps the word as it was.
+    const commit = (how) => {
       if (done) return;
-      done = true;
       const v = inp.value.trim().replace(/\s+/g, ' ');
-      if (save && v) {
-        // Saved (changed or not) means a person checked it.
+      if (how === 'enter' && !v) return; // nothing typed: keep the box open
+      done = true;
+      openEdit = null;
+      if ((how === 'enter' && v) || (how === 'blur' && v && v !== w.w)) {
         S.project.words[k] = { ...w, w: v, ok: true };
         persist();
       }
+      if (review) reviewAt = k;
       renderWords();
-      if (save && review && wordsIn(clip()).some(isUnsure)) reviewNext();
-      else if (review) {
+      if (how === 'enter' && review && wordsIn(clip()).some(isUnsure)) reviewNext();
+      else if (how !== 'blur') {
         const again = $(`#words button[data-k="${k}"]`);
         if (again) again.focus();
       }
     };
+    openEdit = commit;
     inp.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') commit(true);
-      if (e.key === 'Escape') commit(false);
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        commit('enter');
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        commit('cancel');
+      }
     });
-    inp.addEventListener('blur', () => commit(!review && true));
+    inp.addEventListener('blur', () => commit('blur'));
   }
 
   // Moves an edge by one sentence, so a word is never cut in half.

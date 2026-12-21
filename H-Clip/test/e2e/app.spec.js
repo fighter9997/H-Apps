@@ -104,6 +104,17 @@ test('long video to finished clips, Arabic interface', async () => {
     await page.keyboard.press('Escape');
     await expect(unsure).toHaveCount(before - 2);
     await expect(page.locator('#words button', { hasText: 'هوايه' })).toHaveCount(1);
+    // Escape leaves that word marked and the next press moves on to another one.
+    const skipped = await page.locator('#words button.unsure').count();
+    await page.click('#nextUnsure');
+    await expect(page.locator('#words input')).toBeFocused();
+    // A fix typed and then left by clicking play is kept, not thrown away.
+    await page.keyboard.type('تجربه');
+    await page.click('#pp');
+    await expect(page.locator('#words input')).toHaveCount(0);
+    await expect(page.locator('#words button', { hasText: 'تجربه' })).toHaveCount(1);
+    await expect(unsure).toHaveCount(skipped - 1);
+    await expect(page.locator('#reviewLive')).toHaveText(/\S/);
     await shot(page, 'ar-3b-review');
     await page.click('#truePv');
     await expect(page.locator('#truePvImg')).toHaveAttribute('src', /^data:image\/jpeg/, { timeout: 60000 });

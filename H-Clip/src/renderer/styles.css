@@ -452,7 +452,7 @@ main.view { position: relative; overflow: auto; padding: var(--s5) var(--s5) 120
 /* Words the speech model was not sure of: underlined and tinted so they can be
    found at a glance, with a review bar that walks through them one by one. */
 .words button.unsure { color: var(--warn); text-decoration: underline wavy; text-decoration-thickness: 1.5px; text-underline-offset: 4px; background: color-mix(in srgb, var(--warn) 9%, transparent); }
-.words button.unsure.on { color: var(--live-ink); }
+.words button.unsure.on { color: var(--live-ink); background: var(--live-soft); }
 .review { display: flex; align-items: center; gap: var(--s3, 12px); flex-wrap: wrap; margin: 4px 0 8px; }
 .review:empty { display: none; }
 .review > span { display: flex; flex-direction: column; gap: 2px; flex: 1 1 200px; }
@@ -460,3 +460,5 @@ main.view { position: relative; overflow: auto; padding: var(--s5) var(--s5) 120
 .review > span b { color: var(--warn); }
 .review .ok { color: var(--ok); font-weight: 600; }
 .btn.small { min-height: 36px; padding: 6px 14px; font-size: 14px; }
+
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
