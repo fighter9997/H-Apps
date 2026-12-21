@@ -94,12 +94,14 @@ async function chat(port, messages, schema, { signal, maxTokens = 700 } = {}) {
 }
 
 // candidates: candidatePool output. Returns the same list with llmScore (1..10)
-// and llmTitle added where the model answered. Batches of 5 keep prompts short.
+// where the model answered. Batches of 5, the exact prompt the evaluation
+// measured (eval/highlights.py llm-score): asking for titles in the same call
+// made the ratings worse (4 of 15 best moments against 9).
 async function rescore(port, candidates, { signal, onProgress } = {}) {
   const schema = {
     type: 'object',
-    properties: { items: { type: 'array', items: { type: 'object', properties: { n: { type: 'integer' }, score: { type: 'integer', minimum: 1, maximum: 10 }, title: { type: 'string' } }, required: ['n', 'score', 'title'] } } },
-    required: ['items'],
+    properties: { ratings: { type: 'array', items: { type: 'object', properties: { n: { type: 'integer' }, score: { type: 'integer', minimum: 1, maximum: 10 } }, required: ['n', 'score'] } } },
+    required: ['ratings'],
   };
   const out = candidates.map((c) => ({ ...c }));
   for (let b = 0; b < out.length; b += 5) {
@@ -108,15 +110,12 @@ async function rescore(port, candidates, { signal, onProgress } = {}) {
     const user =
       `Here are ${batch.length} candidate clips cut from one long video.\n\n${list}\n\n` +
       'Rate every clip 1-10 for how well it would do on its own as a short vertical video: hook in ' +
-      'the first sentence, makes sense alone, clear payoff. Be strict: most clips are 3-6. Also give each ' +
-      "clip a short title (under 8 words) in the clip's own language.";
+      'the first sentence, makes sense alone, clear payoff. Be strict: most clips are 3-6.';
     try {
-      const res = await chat(port, [{ role: 'system', content: SYSTEM }, { role: 'user', content: user }], schema, { signal });
-      for (const it of res.items || []) {
+      const res = await chat(port, [{ role: 'system', content: SYSTEM }, { role: 'user', content: user }], schema, { signal, maxTokens: 300 });
+      for (const it of res.ratings || []) {
         const c = batch[Number(it.n) - 1];
-        if (!c) continue;
-        c.llmScore = Math.max(1, Math.min(10, Number(it.score) || 0));
-        if (it.title && String(it.title).trim()) c.llmTitle = String(it.title).trim().slice(0, 80);
+        if (c) c.llmScore = Math.max(1, Math.min(10, Number(it.score) || 0));
       }
     } catch (e) {
       if (e.cancelled || (signal && signal.aborted)) throw e;
@@ -126,4 +125,42 @@ async function rescore(port, candidates, { signal, onProgress } = {}) {
   return out;
 }
 
-module.exports = { start, chat, rescore, freePort };
+const LANG_NAMES = { ar: 'Arabic', en: 'English' };
+
+// Short titles for the chosen clips, in the video's own language (named, so a
+// small model does not drift into another one). Keeps the old title when the
+// model gives none or answers in the wrong script.
+async function titles(port, clips, language, { signal } = {}) {
+  const lang = LANG_NAMES[language];
+  if (!lang || !clips.length) return clips;
+  const schema = {
+    type: 'object',
+    properties: { titles: { type: 'array', items: { type: 'object', properties: { n: { type: 'integer' }, title: { type: 'string' } }, required: ['n', 'title'] } } },
+    required: ['titles'],
+  };
+  const arabic = (t) => /[\u0600-\u06ff]/.test(t);
+  const out = clips.map((c) => ({ ...c }));
+  for (let b = 0; b < out.length; b += 5) {
+    const batch = out.slice(b, b + 5);
+    const list = batch.map((c, k) => `Clip ${k + 1}: ${String(c.text || '').slice(0, 1500)}`).join('\n\n');
+    const user =
+      `${list}\n\nWrite a short title (under 8 words) for every clip, in ${lang}. ` +
+      'Say what the clip is about, plainly, with no hashtags or emoji.';
+    try {
+      const res = await chat(port, [{ role: 'system', content: SYSTEM }, { role: 'user', content: user }], schema, { signal, maxTokens: 300 });
+      for (const it of res.titles || []) {
+        const c = batch[Number(it.n) - 1];
+        const t = String(it.title || '').trim().slice(0, 80);
+        if (c && t && arabic(t) === (language === 'ar')) {
+          c.title = t;
+          c.llmTitle = t;
+        }
+      }
+    } catch (e) {
+      if (e.cancelled || (signal && signal.aborted)) throw e;
+    }
+  }
+  return out;
+}
+
+module.exports = { start, chat, rescore, titles, freePort };

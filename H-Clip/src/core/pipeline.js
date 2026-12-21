@@ -101,7 +101,10 @@ async function analyze(opts, { base, onUpdate, signal } = {}) {
     const pool = candidatePool(words, { ...len, limit: 40 });
     const srv = await llm.start(models.modelPath(base, opts.llmModel), { signal });
     try {
-      clips = pickRated(await llm.rescore(srv.port, pool, { signal, onProgress: (p) => send('rank', p) }), count);
+      clips = pickRated(await llm.rescore(srv.port, pool, { signal, onProgress: (p) => send('rank', 0.9 * p) }), count);
+      const lang = whisperLang(language) === 'auto' ? detected : whisperLang(language);
+      clips = await llm.titles(srv.port, clips, lang, { signal });
+      send('rank', 1);
     } finally {
       srv.stop();
     }

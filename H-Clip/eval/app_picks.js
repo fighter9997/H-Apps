@@ -42,7 +42,9 @@ async function main() {
   try {
     const pool = candidatePool(words, { ...len, limit: 40 });
     const rated = await llm.rescore(srv.port, pool, {});
-    print('app-smart', file, pickRated(rated, 6), (Date.now() - t) / 1000);
+    const lang = /[\u0600-\u06ff]/.test(words.map((w) => w.w).join(' ')) ? 'ar' : 'en';
+    const picked = await llm.titles(srv.port, pickRated(rated, 6), lang, {});
+    print('app-smart', file, picked, (Date.now() - t) / 1000);
     console.log(`  rated ${rated.filter((c) => c.llmScore).length} of ${pool.length} candidates`);
   } finally {
     srv.stop();
