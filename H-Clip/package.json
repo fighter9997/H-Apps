@@ -1,0 +1,107 @@
+{
+  "name": "h-clip",
+  "productName": "H! Clip",
+  "version": "1.0.0",
+  "description": "Long video in, short captioned clips out. Free, offline, no watermark.",
+  "main": "src/main/main.js",
+  "author": "H!",
+  "license": "GPL-3.0-or-later",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test \"test/unit/*.test.js\"",
+    "test:integration": "node --test --test-concurrency=1 \"test/integration/*.test.js\"",
+    "test:e2e": "playwright test --config test/e2e/playwright.config.js",
+    "dist:linux": "electron-builder --linux --publish never -c.productName=\"H Clip\"",
+    "dist:win": "electron-builder --win --publish never",
+    "dist:mac": "electron-builder --mac --publish never"
+  },
+  "dependencies": {
+    "@ffprobe-installer/ffprobe": "2.1.2",
+    "ffmpeg-static": "5.3.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "axe-core": "4.14.1",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "homepage": "https://github.com/fighter9997/H-Apps/tree/main/H-Clip",
+  "build": {
+    "appId": "app.h-apps.clip",
+    "productName": "H! Clip",
+    "artifactName": "H-Clip-${version}-${os}-${arch}.${ext}",
+    "directories": {
+      "output": "dist",
+      "buildResources": "resources"
+    },
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "resources/icon.png",
+      "package.json",
+      "!**/*.map"
+    ],
+    "extraResources": [
+      {
+        "from": "engines/${platform}-${arch}",
+        "to": "engines",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "asarUnpack": [
+      "node_modules/ffmpeg-static/**",
+      "node_modules/@ffprobe-installer/**"
+    ],
+    "mac": {
+      "target": [
+        {
+          "target": "dmg"
+        },
+        {
+          "target": "zip"
+        }
+      ],
+      "category": "public.app-category.video",
+      "icon": "resources/icon.png",
+      "identity": "-",
+      "hardenedRuntime": false
+    },
+    "dmg": {
+      "title": "H! Clip"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "resources/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "H! Clip"
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "category": "AudioVideo",
+      "icon": "resources/icon.png"
+    },
+    "publish": null
+  },
+  "desktopName": "h-clip.desktop"
+}

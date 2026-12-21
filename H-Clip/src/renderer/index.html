@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ar" dir="rtl" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src file:; font-src 'self' file:">
+<title>H! Clip</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<svg width="0" height="0" class="sr" aria-hidden="true"><defs>
+  <linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7b79ff"/><stop offset="1" stop-color="#ff6a55"/></linearGradient>
+</defs></svg>
+<div class="app">
+  <header class="bar">
+    <button class="brand brand-btn" id="homeBtn" type="button">
+      <span class="mark" aria-hidden="true" dir="ltr">H!</span><b dir="ltr">H! Clip</b><span class="sr" id="homeSr"></span>
+    </button>
+    <div class="crumb hidden" id="crumb"><span class="ellipsis" id="crumbName" dir="auto"></span></div>
+    <span class="spacer"></span>
+    <button class="pill-btn" id="langBtn" type="button"></button>
+    <button class="icon-btn" id="settingsBtn" type="button"></button>
+  </header>
+  <main class="view" id="view" tabindex="-1"></main>
+</div>
+<div id="layer"></div>
+<div id="live" class="sr" role="status" aria-live="polite"></div>
+<script src="i18n.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
