@@ -622,6 +622,8 @@ async fn download_model(app: AppHandle, id: String) -> Result<(), String> {
             total: 0,
             state,
             error,
+            attempt: 0,
+            attempts: 0,
         },
     );
     r.map(|_| ())

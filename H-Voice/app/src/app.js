@@ -21,7 +21,8 @@
       installed: "منزّل",
       checking: "دا أتأكد من الملف…",
       dlError: "ما گدرت أنزله: ",
-      noNet: "ما گدرت أوصل للإنترنت. تأكد من النت وجرب مرة ثانية.",
+      noNet: "ما گدرت أوصل للإنترنت. تأكد من النت ودوس تنزيل مرة ثانية، يكمل من وين وگف.",
+      retrying: (a, n) => `انقطع النت. جاي أحاول مرة ثانية (${a} من ${n})، ويكمل من وين وگف…`,
       settingsTitle: "الإعدادات",
       language: "لغة الكلام",
       shortcut: "الاختصار",
@@ -86,7 +87,8 @@
       installed: "Installed",
       checking: "Checking the file…",
       dlError: "Download failed: ",
-      noNet: "Could not reach the internet. Check your connection and try again.",
+      noNet: "Could not reach the internet. Check your connection and press Download again; it goes on from where it stopped.",
+      retrying: (a, n) => `The connection dropped. Trying again (${a} of ${n}); it goes on from where it stopped…`,
       settingsTitle: "Settings",
       language: "Spoken language",
       shortcut: "Shortcut",
@@ -229,7 +231,7 @@
       msg.style.gridColumn = "1 / -1";
       if (dlErrors[m.id]) {
         const e = dlErrors[m.id];
-        msg.textContent = /sending request|dns|connect|timed out/i.test(e) ? t("noNet") : t("dlError") + e;
+        msg.textContent = /sending request|dns|connect|timed out|no data|no answer|line closed|error decoding|connection/i.test(e) ? t("noNet") : t("dlError") + e;
       }
       row.append(radio, info, btn, prog, msg);
       box.append(row);
@@ -411,6 +413,7 @@
         msg.textContent = `${(p.done / 1048576).toFixed(0)} / ${(p.total / 1048576).toFixed(0)} MB`;
       }
       if (msg && p.state === "checking") msg.textContent = t("checking");
+      if (msg && p.state === "retrying") msg.textContent = t("retrying", p.attempt, p.attempts);
     });
     listen("level", (e) => {
       $("meterBar").style.width = Math.min(100, Math.round((e.payload || 0) * 1200)) + "%";

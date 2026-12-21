@@ -12,7 +12,8 @@ fn usage() -> ExitCode {
   hvoice-cli eval --model FILE --lang LANG --manifest TSV --audio-dir DIR [--limit N] [--accurate] [--no-hint] [--out FILE.json]
   hvoice-cli hash FILE
   hvoice-cli verify FILE   (checks a downloaded model against the app's list)
-  hvoice-cli models"
+  hvoice-cli models
+  hvoice-cli download MODEL_ID --dir DIR [--stall SECS]   (the app's own downloader, for tests on a bad line)"
     );
     ExitCode::from(2)
 }
@@ -284,6 +285,60 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
             ExitCode::SUCCESS
+        }
+        "download" => {
+            let stall = a.value("--stall").and_then(|v| v.parse().ok());
+            let (Some(dir), Some(id)) = (a.value("--dir"), a.rest.first().cloned()) else {
+                return usage();
+            };
+            let Some(m) = models::find(&id) else {
+                eprintln!("{id} is not in the model list");
+                return ExitCode::FAILURE;
+            };
+            let mut opts = hvoice_fetch::Options::default();
+            if let Some(s) = stall {
+                opts.stall = std::time::Duration::from_secs(s);
+            }
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("runtime");
+            let t0 = std::time::Instant::now();
+            let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let r = rt.block_on(hvoice_fetch::fetch_from(
+                &hvoice_fetch::url_for(m),
+                PathBuf::from(dir),
+                m,
+                cancel,
+                opts,
+                move |p| {
+                    // One line per update, for the test log: seconds, state, MB.
+                    println!(
+                        "{:7.1}s {:11} {:7.1} / {:.1} MB{}",
+                        t0.elapsed().as_secs_f64(),
+                        p.state,
+                        p.done as f64 / 1_048_576.0,
+                        p.total as f64 / 1_048_576.0,
+                        p.error
+                            .map(|e| format!("  ({}/{}: {e})", p.attempt, p.attempts))
+                            .unwrap_or_default()
+                    );
+                },
+            ));
+            match r {
+                Ok(p) => {
+                    println!(
+                        "done in {:.0}s: {}",
+                        t0.elapsed().as_secs_f64(),
+                        p.display()
+                    );
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("failed after {:.0}s: {e}", t0.elapsed().as_secs_f64());
+                    ExitCode::FAILURE
+                }
+            }
         }
         _ => usage(),
     }
