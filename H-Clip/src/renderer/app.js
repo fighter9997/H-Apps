@@ -118,6 +118,7 @@
             <h2>${esc(T.dropTitle)}</h2>
             <p id="dropS">${esc(T.dropSub)}</p>
             <button type="button" class="btn primary lg" id="chooseBtn" aria-describedby="dropS">${esc(T.choose)}</button>
+            <ol class="how-steps">${T.steps.map((x, i) => `<li><span class="num" aria-hidden="true">${i + 1}</span>${esc(x)}</li>`).join('')}</ol>
           </div>
         </div>
         <div class="section-head"><h2>${esc(T.recent)}</h2></div>
@@ -398,6 +399,7 @@
           <div class="more-row"><button class="btn quiet" id="more" type="button">${ICON.spark}${esc(T.findMore)}</button></div>
         </div>
         <div id="editor"></div>
+        <div class="dock-host" id="dockHost"></div>
       </section>`;
     renderClipList();
     renderEditor();
@@ -514,10 +516,10 @@
     }
     const [aw, ah] = (S.setup.shape || '9:16').split(':');
     const st = S.style;
-    const styleChip = (id) => `<label class="style-chip"><input type="radio" name="cstyle" value="${id}" ${st.style === id ? 'checked' : ''}><span data-font="${id}">${esc(T['style' + id[0].toUpperCase() + id.slice(1)])}</span></label>`;
+    const styleChip = (id) => `<label class="style-chip"><input type="radio" name="cstyle" value="${id}" ${st.style === id ? 'checked' : ''}><span data-font="${id}"><i class="smp" data-style="${id}" aria-hidden="true">${esc(T.capSample)}</i>${esc(T['style' + id[0].toUpperCase() + id.slice(1)])}</span></label>`;
     box.innerHTML = `
       <div class="editor">
-        <div>
+        <div class="stage">
           <div class="phone" id="phone" data-framing="${c.framing}">
             <video class="bgv" id="bgv" muted preload="auto" aria-hidden="true"></video>
             <video class="fgv" id="fgv" preload="auto"></video>
@@ -529,7 +531,7 @@
             </div>
           </div>
         </div>
-        <div class="panel">
+        <div class="panel" role="region" aria-label="${esc(T.title)}">
           <div class="card">
             <label class="txt" for="ttl">${esc(T.title)}</label>
             <textarea id="ttl" dir="auto" rows="2" maxlength="120">${esc(c.title)}</textarea>
@@ -583,7 +585,10 @@
     phone.style.setProperty('--ratio', String(Number(aw) / Number(ah)));
     phone.style.setProperty('--fx', `${c.focusX * 100}%`);
     box.querySelectorAll('.swatch span').forEach((s) => (s.style.background = s.dataset.c));
-    box.querySelectorAll('.style-chip span').forEach((s) => (s.style.fontFamily = `'${STYLE_FONT[s.dataset.font]}'`));
+    box.querySelectorAll('.style-chip .smp').forEach((s) => {
+      s.style.fontFamily = `'${STYLE_FONT[s.dataset.style]}'`;
+      s.style.color = STYLE_ACCENT[s.dataset.style];
+    });
     applyCapStyle();
     renderWords();
     player = makePlayer();
@@ -999,7 +1004,7 @@
       dock = document.createElement('div');
       dock.id = 'dock';
       dock.className = 'dock';
-      document.body.appendChild(dock);
+      ($('#dockHost') || document.body).appendChild(dock);
     }
     const n = S.picked.size;
     const left = S.project ? S.project.clips.filter((c) => S.picked.has(c.id)).reduce((m, c) => m + wordsIn(c).filter(isUnsure).length, 0) : 0;
