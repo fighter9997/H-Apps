@@ -18,11 +18,14 @@ case "$1" in
       || { apt-get install -y -qq "linux-modules-extra-$(uname -r)" >/dev/null && modprobe ifb numifbs=1 && modprobe sch_netem; }
     ip link show ifb0 >/dev/null 2>&1 || ip link add ifb0 type ifb
     ip link set ifb0 up
-    tc qdisc add dev "$dev" handle ffff: ingress
+    # The machine may already have qdiscs of its own (mq, fq_codel, ingress): replace them.
+    tc qdisc del dev "$dev" ingress 2>/dev/null || true
+    tc qdisc replace dev "$dev" handle ffff: ingress
     tc filter add dev "$dev" parent ffff: protocol all matchall action mirred egress redirect dev ifb0 2>/dev/null \
       || tc filter add dev "$dev" parent ffff: protocol all u32 match u32 0 0 action mirred egress redirect dev ifb0
-    tc qdisc add dev ifb0 root netem rate "$rate" delay 75ms limit 10000
-    tc qdisc add dev "$dev" root netem rate "$rate" delay 75ms limit 10000
+    tc qdisc replace dev ifb0 root netem rate "$rate" delay 75ms limit 10000
+    tc qdisc replace dev "$dev" root netem rate "$rate" delay 75ms limit 10000
+    tc qdisc show dev "$dev"; tc qdisc show dev ifb0
     echo "$rate" > "$state"
     ;;
   cut)

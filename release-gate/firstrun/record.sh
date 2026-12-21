@@ -58,6 +58,20 @@ case "$cmd" in
       "$FF" -hide_banner -loglevel error -y -i "$out" -vf "drawtext=fontfile='$fontesc':text='$esc':x=10:y=h-th-10:fontsize=16:fontcolor=white:box=1:boxcolor=black@0.6:boxborderw=6" \
         -c:v libx264 -preset veryfast -crf 30 -pix_fmt yuv420p -movflags +faststart "$mp4" && ok=1
     fi
+    # Some ffmpeg builds (macOS ffmpeg-static) have no drawtext: draw the label as a picture and lay it on top.
+    if [ $ok = 0 ] && [ -n "$label" ] && [ -n "$font" ] && python3 -c "import PIL" 2>/dev/null; then
+      python3 - "$label" "$font" "$out.label.png" <<'PY' && "$FF" -hide_banner -loglevel error -y -i "$out" -i "$out.label.png" -filter_complex "[0:v][1:v]overlay=10:H-h-10" \
+        -c:v libx264 -preset veryfast -crf 30 -pix_fmt yuv420p -movflags +faststart "$mp4" && ok=1
+import sys
+from PIL import Image, ImageDraw, ImageFont
+text, font, out = sys.argv[1], sys.argv[2], sys.argv[3]
+f = ImageFont.truetype(font, 16)
+w, h = f.getbbox(text)[2] + 12, 28
+im = Image.new("RGBA", (w, h), (0, 0, 0, 153))
+ImageDraw.Draw(im).text((6, 5), text, font=f, fill=(255, 255, 255, 255))
+im.save(out)
+PY
+    fi
     [ $ok = 1 ] || "$FF" -hide_banner -loglevel error -y -i "$out" -c copy -movflags +faststart "$mp4" || true
     [ -s "$mp4" ] && rm -f "$out" && echo "Video: $mp4 ($(du -h "$mp4" | cut -f1))"
     ;;
