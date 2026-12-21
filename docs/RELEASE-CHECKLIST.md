@@ -18,7 +18,7 @@ installed app. The release gate (`release_gate.yaml`) runs it too.
 - [ ] Download the installer from the release page, not a build folder.
 - [ ] Windows: the `.exe` installs silently into a folder with Arabic letters and spaces (`C:\برامج تجربة\...`) and the app starts from there.
 - [ ] macOS: the `.dmg` opens, the app is copied to Applications and starts. (Gatekeeper's "Open Anyway" needs a person: checked by hand, or written as not tested.)
-- [ ] Linux: the AppImage starts on a fresh Ubuntu **without** extra packages. If it needs `libfuse2`, the README says so in plain words.
+- [ ] Linux: the AppImage starts with a double-click on a fresh Ubuntu 24.04 **without** extra packages. Fresh Ubuntu has no `libfuse2`, so the AppImage is built with the static runtime (`"toolsets": { "appimage": "1.0.3" }` in the electron-builder config).
 - [ ] The app starts on the first try with no settings, no models and no cache (a fresh profile).
 - [ ] The second start works too and remembers the settings.
 
@@ -38,8 +38,8 @@ installed app. The release gate (`release_gate.yaml`) runs it too.
 
 ## 4. Internet (apps that download something) / الإنترنت
 
-- [ ] Slow internet (Linux: 8 Mbit/s with 150 ms delay).
-- [ ] The connection is cut in the middle for 30 seconds, then comes back (Linux: `tc`; Windows: a firewall rule on the app). The app either goes on by itself, or shows a clear message with a retry button. It never sits at the same number forever.
+- [ ] Slow internet in **both** directions (Linux: 8 Mbit/s with 150 ms round trip, `release-gate/firstrun/net.sh`). The speed is measured on the machine and the measured number goes in the report: shaping only what leaves the machine does not slow a download.
+- [ ] The connection is cut in the middle for 4 minutes, then comes back (Linux: `net.sh cut`; Windows: a firewall rule that blocks the app itself). The app either goes on by itself, or shows a clear message with a retry button. It never sits at the same number forever.
 - [ ] The download can be cancelled, and starting again does not start from zero when the file is big.
 - [ ] A broken or changed file is never used (checksum).
 
