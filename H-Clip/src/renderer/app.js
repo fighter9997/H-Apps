@@ -544,7 +544,7 @@
           </div>
           <div class="card">
             <span class="txt">${esc(T.words)}</span>
-            <div class="review" id="review"></div><span class="sr-only" id="reviewLive" aria-live="polite"></span>
+            <div class="review" id="review"></div><span class="sr-only" id="reviewLive" aria-live="polite"></span><div class="review" id="sameFix"></div>
             <div class="words" id="words" dir="auto"></div>
           </div>
           <div class="card">
@@ -803,7 +803,29 @@
     });
     renderReview();
   }
+  // After a fix, the same misheard word elsewhere in the video can be fixed in one press.
+  let sameFix = null;
+  function renderSameFix() {
+    const el = $('#sameFix');
+    if (!el) return;
+    const ks = sameFix ? sameFix.ks.filter((j) => S.project.words[j] && S.project.words[j].w === sameFix.from && !S.project.words[j].ok) : [];
+    if (!ks.length) {
+      el.innerHTML = '';
+      return;
+    }
+    el.innerHTML = `<span><small>${esc(T.sameFixHint(ks.length, sameFix.from, sameFix.to))}</small></span><button class="btn small" type="button" id="fixSame">${esc(T.sameFix)}</button>`;
+    const btn = $('#fixSame');
+    btn.addEventListener('mousedown', (e) => e.preventDefault());
+    btn.addEventListener('click', () => {
+      if (openEdit) openEdit('blur');
+      for (const j of ks) S.project.words[j] = { ...S.project.words[j], w: sameFix.to, ok: true };
+      sameFix = null;
+      persist();
+      renderWords();
+    });
+  }
   function renderReview() {
+    renderSameFix();
     const el = $('#review');
     if (!el) return;
     const n = wordsIn(clip()).filter(isUnsure).length;
@@ -869,6 +891,13 @@
       openEdit = null;
       if ((how === 'enter' && v) || (how === 'blur' && v && v !== w.w)) {
         S.project.words[k] = { ...w, w: v, ok: true };
+        if (v !== w.w) {
+          const ks = [];
+          S.project.words.forEach((x, j) => {
+            if (j !== k && x.w === w.w && !x.ok) ks.push(j);
+          });
+          sameFix = ks.length ? { from: w.w, to: v, ks } : null;
+        }
         persist();
       }
       if (review) reviewAt = k;

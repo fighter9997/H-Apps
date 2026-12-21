@@ -115,6 +115,17 @@ test('long video to finished clips, Arabic interface', async () => {
     await expect(page.locator('#words button', { hasText: 'تجربه' })).toHaveCount(1);
     await expect(unsure).toHaveCount(skipped - 1);
     await expect(page.locator('#reviewLive')).toHaveText(/\S/);
+    // One fix can be copied to the same word in the rest of the video.
+    const shi = page.locator('#words button').filter({ hasText: /^شي$/ });
+    await shi.first().dblclick();
+    await page.keyboard.press('Control+A');
+    await page.keyboard.type('شيء');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#fixSame')).toBeVisible();
+    await expect(page.locator('#sameFix')).toContainText('«شي»');
+    await page.click('#fixSame');
+    await expect(page.locator('#fixSame')).toHaveCount(0);
+    await expect(shi).toHaveCount(0);
     await shot(page, 'ar-3b-review');
     await page.click('#truePv');
     await expect(page.locator('#truePvImg')).toHaveAttribute('src', /^data:image\/jpeg/, { timeout: 60000 });
