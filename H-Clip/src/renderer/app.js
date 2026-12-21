@@ -290,17 +290,41 @@
 
   // ---------- working ----------
   const STAGES = ['download', 'listen', 'find', 'refine', 'rank'];
+  const mb = (b) => Math.round(b / 1e6);
+  function stageVal(t) {
+    if (t.stage !== 'download') return `${Math.round((t.progress || 0) * 100)}%`;
+    if (!t.total) return '';
+    if (t.retry) return T.dlRetry(t.retry, t.retries);
+    const sp = t.speed >= 1e5 ? ` · ${(t.speed / 1e6).toFixed(1)} MB/s` : '';
+    return `${mb(t.received)} / ${mb(t.total)} MB${sp}`;
+  }
+  // Progress arrives several times a second. The screen is built once per
+  // stage and only the numbers change after that: rebuilding it on every
+  // update kept Windows too busy to paint (an empty window) and swapped the
+  // Cancel button under the pointer.
   function renderWorking() {
-    setCrumb(S.video ? S.video.name : '');
     const t = S.task || {};
     const shown = STAGES.filter((s) => s !== 'rank' || S.setup.smart).filter((s) => s !== 'download' || t.needsDownload).filter((s) => s !== 'refine' || S.setup.language === 'en');
     const idx = shown.indexOf(t.stage);
-    const pct = Math.round(100 * overall(t, shown));
+    // While a model downloads the ring shows the download itself (bytes); the
+    // analysis after it has its own 0-100%.
+    const pct = Math.round(100 * (t.stage === 'download' ? Math.min(0.99, t.progress || 0) : overall(t, shown.filter((s) => s !== 'download'))));
     const C = 2 * Math.PI * 64;
+    const key = `${S.lang}|${shown.join(',')}|${idx}`;
+    const card = view.querySelector('.work-card');
+    if (card && card.dataset.key === key) {
+      card.querySelector('.orb').setAttribute('aria-valuenow', String(pct));
+      card.querySelector('#ring').setAttribute('stroke-dashoffset', String(C * (1 - pct / 100)));
+      card.querySelector('#pct').textContent = `${pct}%`;
+      const row = card.querySelector('.stages li.now .val');
+      if (row) row.textContent = stageVal(t);
+      return;
+    }
+    setCrumb(S.video ? S.video.name : '');
     view.innerHTML = `
       <section class="screen working">
-        <div class="work-card">
-          <div class="orb" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" aria-label="${esc(T.working)}">
+        <div class="work-card" data-key="${esc(key)}">
+          <div class="orb" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" aria-label="${esc(t.stage === 'download' ? T.stDownload : T.working)}">
             <svg viewBox="0 0 150 150"><circle class="ring-bg" cx="75" cy="75" r="64"/><circle class="ring" id="ring" cx="75" cy="75" r="64" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - pct / 100)}"/></svg>
             <span class="pct num" id="pct">${pct}%</span>
           </div>
@@ -311,7 +335,7 @@
             ${shown
               .map((s, i) => {
                 const cls = i < idx ? 'done' : i === idx ? 'now' : '';
-                const val = i === idx && t.stage === 'download' && t.total ? `${Math.round(t.received / 1e6)} / ${Math.round(t.total / 1e6)} MB` : i === idx ? `${Math.round((t.progress || 0) * 100)}%` : '';
+                const val = i === idx ? stageVal(t) : '';
                 return `<li class="${cls}"><span class="dot" aria-hidden="true"></span><span>${esc(T['st' + s[0].toUpperCase() + s.slice(1)])}</span><span class="val num">${esc(val)}</span></li>`;
               })
               .join('')}
@@ -321,7 +345,7 @@
       </section>`;
     $('#cancel').addEventListener('click', () => api.cancel());
   }
-  const WEIGHT = { download: 0.15, listen: 0.6, find: 0.03, rank: 0.12, refine: 0.2 };
+  const WEIGHT = { listen: 0.6, find: 0.03, rank: 0.12, refine: 0.2 };
   function overall(t, shown) {
     if (!t.stage) return 0;
     if (t.stage === 'done') return 1;
@@ -356,6 +380,7 @@
     } catch (e) {
       const m = errText(e);
       if (/Cancelled/.test(m)) toast(T.cancelled);
+      else if (/DOWNLOAD_STOPPED/.test(m)) toast(T.dlStopped, true);
       else toast(/speech engine is missing/i.test(m) ? T.noEngine : `${T.failed}: ${m}`, true);
       go('setup');
     } finally {
@@ -1105,7 +1130,7 @@
           await api.downloadModel(id);
           openSettings();
         } catch (e) {
-          toast(`${T.failed}: ${errText(e)}`, true);
+          toast(/DOWNLOAD_STOPPED/.test(errText(e)) ? T.dlStopped : `${T.failed}: ${errText(e)}`, true);
           b.disabled = false;
         } finally {
           off();
