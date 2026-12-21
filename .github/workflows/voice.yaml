@@ -9,6 +9,7 @@ on:
     paths: ["H-Voice/**", ".github/workflows/voice.yaml"]
   pull_request:
     paths: ["H-Voice/**", ".github/workflows/voice.yaml"]
+  workflow_call:
   workflow_dispatch:
 
 permissions:
