@@ -380,8 +380,11 @@
   const clip = () => S.project.clips[S.current];
   const wordsIn = (c) => S.project.words.filter((w) => w.e > c.start + 0.02 && w.s < c.end - 0.02);
   // A word the speech model was not sure of, that nobody has checked yet.
-  // Threshold from eval part confidence (see H-Clip/README.md).
-  const UNSURE = 0.5;
+  // Line measured on held-out speech (eval parts confidence and confidence2):
+  // below 0.8 marks 50-73% of the wrong words on 6 of 7 test sets, English and
+  // Arabic (29% on Iraqi read speech), while marking 11-38% of all words; 0.5
+  // caught only 6-42%. In English a second model's disagreement added little.
+  const UNSURE = 0.8;
   const isUnsure = (w) => w.p !== undefined && w.p < UNSURE && !w.ok;
 
   function renderStudio() {
