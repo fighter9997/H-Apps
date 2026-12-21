@@ -3,9 +3,9 @@
 // The whole job from a long video to ready-to-edit clips:
 //   1. make sure the models are on this computer (download once)
 //   2. listen to the whole video (fast model) and find the best moments
-//   3. optionally let the local language model re-rank them and write titles
-//   4. listen again to just those moments with the accurate model, so the
+//   3. listen again to just those moments with the accurate model, so the
 //      captions people will see are as right as possible
+//   4. optionally, a local language model writes a title for each clip
 // Every stage reports progress and can be cancelled.
 
 const fs = require('node:fs');
@@ -13,7 +13,7 @@ const os = require('node:os');
 const path = require('node:path');
 const models = require('./models');
 const { transcribeVideo, transcribeWav, extractAudio } = require('./whisper');
-const { findHighlights, candidatePool, pickRated, titleOf } = require('./highlights');
+const { findHighlights, titleOf } = require('./highlights');
 
 function sentenceOf(text) {
   const m = /^.*?[.!?؟…](\s|$)/.exec(text);
@@ -91,27 +91,9 @@ async function analyze(opts, { base, onUpdate, signal } = {}) {
   let clips = findHighlights(words, { ...len, count });
   send('find', 1);
 
-  // 3. optional smart ranking: the language model rates up to 40 candidates
-  // (the best window in each 30 seconds) and the best-rated ones are kept.
-  // On three hand-marked TED talks this found 9 of the 15 best moments,
-  // against 7 for the editor score alone and about 5 for random picks.
-  if (opts.smart && opts.llmModel && clips.length > 1) {
-    const llm = require('./llm');
-    send('rank', 0);
-    const pool = candidatePool(words, { ...len, limit: 40 });
-    const srv = await llm.start(models.modelPath(base, opts.llmModel), { signal });
-    try {
-      clips = pickRated(await llm.rescore(srv.port, pool, { signal, onProgress: (p) => send('rank', 0.9 * p) }), count);
-      const lang = whisperLang(language) === 'auto' ? detected : whisperLang(language);
-      clips = await llm.titles(srv.port, clips, lang, { signal });
-      send('rank', 1);
-    } finally {
-      srv.stop();
-    }
-  }
   check();
 
-  // 4. accurate captions for the chosen moments
+  // 3. accurate captions for the chosen moments
   if (captionModel !== findModel && !opts.skipRefine) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'h-clip-refine-'));
     try {
@@ -139,8 +121,26 @@ async function analyze(opts, { base, onUpdate, signal } = {}) {
   clips = clips.map((c) => {
     const ws = words.filter((w) => w.e > c.start + 0.02 && w.s < c.end - 0.02);
     const text = ws.map((w) => w.w).join(' ');
-    return { ...c, text: text || c.text, title: c.llmTitle || (text ? titleOf(sentenceOf(text)) : c.title) };
+    return { ...c, text: text || c.text, title: text ? titleOf(sentenceOf(text)) : c.title };
   });
+
+  // 4. optional smart titles: a small language model on this computer writes
+  // a short title for each chosen clip, in the video's language. It does not
+  // re-rank: on three hand-marked TED talks its ranking found 6 of the 15 best
+  // moments against 7 for the editor score alone (eval part smartcheck).
+  if (opts.smart && opts.llmModel && clips.length) {
+    check();
+    const llm = require('./llm');
+    send('rank', 0);
+    const srv = await llm.start(models.modelPath(base, opts.llmModel), { signal });
+    try {
+      const lang = whisperLang(language) === 'auto' ? detected : whisperLang(language);
+      clips = (await llm.titles(srv.port, clips, lang, { signal })).map(({ llmTitle, ...c }) => c);
+    } finally {
+      srv.stop();
+    }
+    send('rank', 1);
+  }
   send('done', 1);
   return { words, language: detected, clips };
 }

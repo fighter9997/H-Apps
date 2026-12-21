@@ -24,7 +24,7 @@ A long video in (podcast, stream, lesson), short vertical clips out, ready for T
 - **4 أشكال:** عمودي 9:16، مربع، 4:5، عرضي 16:9، مع خلفية مضببة أو تكبير وقص أو أشرطة.
 - **معاينة حقيقية:** لقطة من الملف النهائي بالضبط قبل ما تصدّر.
 - **التصدير:** لكل مقطع فيديو MP4، صورة غلاف ويه العنوان، وملف ترجمة SRT.
-- **ترتيب ذكي (اختياري):** نموذج لغة صغير على جهازك (Qwen3.5 4B) يقيّم اللحظات ويكتب عناوين. يحتاج تحميل حوالي 3 گيگا مرة وحدة.
+- **عناوين ذكية (اختياري):** نموذج لغة صغير على جهازك (Qwen3.5 4B) يكتب عنوان واضح لكل مقطع بلغة الفيديو. يحتاج تحميل حوالي 3 گيگا مرة وحدة.
 - **عربي وإنگليزي،** فاتح وداكن، ويشتغل بالكيبورد.
 
 ## شكد دقيق
@@ -38,20 +38,22 @@ A long video in (podcast, stream, lesson), short vertical clips out, ready for T
 | عربي فصيح مقروء (FLEURS) | 9% |
 | عراقي حقيقي، ناس يحچون (Lahgtna) | 31% |
 | أخبار وبرامج عربية بلهجات مختلفة (MediaSpeech) | 31% |
+| نفس الأخبار العربية كتسجيل واحد متواصل 15 دقيقة | 39% |
 
-يعني الإنگليزي والفصحى دقيقين جداً. اللهجات، ومنها العراقية، تطلع بيها تقريباً كلمة من كل 3 تحتاج تصليح، وهذا أحسن شي حصلناه من نموذج مجاني يشتغل بدون نت. لهذا خلينا تصليح الكلمة بدوستين.
+يعني الإنگليزي والفصحى دقيقين جداً. اللهجات، ومنها العراقية، تطلع بيها تقريباً كلمة من كل 3 تحتاج تصليح، وبالتسجيلات العربية الطويلة شوية أكثر، وهذا أحسن شي حصلناه من نموذج مجاني يشتغل بدون نت. البرنامج يقسم الصوت الطويل لقطع قصيرة عند السكتات حتى ما تضيع كلمات (التسجيل المتواصل كان 42% قبلها). لهذا خلينا تصليح الكلمة بدوستين.
 
 **اختيار اللحظات:** علّمنا بإيدنا أحلى اللحظات بـ3 محاضرات TED (15 لحظة) قبل ما نشوف شنو يختار البرنامج. من أول 5 مقاطع لكل محاضرة:
 
 | الطريقة | اللحظات اللي لگاها من الـ15 |
 | --- | --- |
 | اختيار عشوائي | حوالي 5 |
-| H! Clip بدون ذكاء | 7 |
-| H! Clip ويه الترتيب الذكي | 9 |
+| H! Clip | 7 |
+
+جربنا هم نموذج لغة صغير يعيد ترتيب اللحظات، بس ما حسّن الاختيار ويه كود البرنامج نفسه (لگه 6)، فخليناه يكتب العناوين بس.
 
 يعني يساعدك تبدي، بس العين البشرية بعدها أحسن. لهذا تگدر تختار، تقص، وتطلب مقاطع زيادة.
 
-**السرعة** (حاسبة بـ4 أنوية): الإنگليزي يسمعه بسرعة ويكتب الترجمة الدقيقة للمقاطع بس، فساعة فيديو تاخذ حوالي 10 دقايق. العربي يحتاج النموذج الدقيق للفيديو كله، فساعة فيديو تاخذ حوالي ساعة و45 دقيقة. الحاسبات الأقوى، وماك M1 وما بعده، أسرع بهواية.
+**السرعة** (حاسبة بـ4 أنوية): الإنگليزي يسمعه بسرعة ويكتب الترجمة الدقيقة للمقاطع بس، فساعة فيديو تاخذ حوالي ربع ساعة. العربي يحتاج النموذج الدقيق للفيديو كله، فساعة فيديو تاخذ حوالي ساعتين. البرنامج يگلك الوقت المتوقع قبل ما تبدي. الحاسبات الأقوى، وماك M1 وما بعده، أسرع بهواية.
 
 ## التنزيل
 
@@ -87,14 +89,14 @@ xattr -cr "/Applications/H! Clip.app"
 
 ## الخصوصية
 
-كل الشغل يصير على حاسبتك: السماع، اختيار اللحظات، الترتيب الذكي، والتصدير. ما يرفع فيديوهاتك لأي مكان، ما يجمع بيانات، ما بيه إعلانات ولا علامة مائية. النت يحتاجه بس أول مرة حتى يحمّل النماذج. الكود كله هنا.
+كل الشغل يصير على حاسبتك: السماع، اختيار اللحظات، العناوين الذكية، والتصدير. ما يرفع فيديوهاتك لأي مكان، ما يجمع بيانات، ما بيه إعلانات ولا علامة مائية. النت يحتاجه بس أول مرة حتى يحمّل النماذج. الكود كله هنا.
 
 ## For developers
 
 An Electron app with a plain HTML/JS interface (no framework).
 
-- **Speech:** [whisper.cpp](https://github.com/ggml-org/whisper.cpp) v1.9.6, built per platform in CI (CPU variants picked at run time on x64, Metal on Apple silicon). English: `ggml-base` finds the moments, `ggml-large-v3-turbo-q5_0` (beam search) writes the clips' captions. Arabic and auto: turbo for the whole video, because the small models get about half the words wrong on Arabic talk.
-- **Moments:** sentence-aligned windows scored for a hook, a complete thought, pace, emotion and how specific the words are (`src/core/highlights.js`). Smart ranking rates up to 40 candidates with [llama.cpp](https://github.com/ggml-org/llama.cpp) b13558 and Qwen3.5 4B (Q4_K_M), on this computer.
+- **Speech:** [whisper.cpp](https://github.com/ggml-org/whisper.cpp) v1.9.6, built per platform in CI (CPU variants picked at run time on x64, Metal on Apple silicon). English: `ggml-base` finds the moments, `ggml-large-v3-turbo-q5_0` (beam search) writes the clips' captions. Arabic and auto: turbo for the whole video, because the small models get about half the words wrong on Arabic talk. Audio over 40 s is cut at its quietest moments into pieces of up to 28 s, heard one by one with the model loaded once per 60 pieces (`src/core/whisper.js`); on a 15-minute Arabic recording this cut word errors from 42% to 39%.
+- **Moments:** sentence-aligned windows scored for a hook, a complete thought, pace, emotion and how specific the words are (`src/core/highlights.js`). Smart titles: [llama.cpp](https://github.com/ggml-org/llama.cpp) b13558 and Qwen3.5 4B (Q4_K_M), on this computer, write each chosen clip's title in the video's language. Re-ranking with the same model (`llm.rescore`) found 6 of 15 hand-marked moments in the app's own code against 7 without it, so the app does not use it.
 - **Video and captions:** bundled ffmpeg and libass. libass in this ffmpeg has no HarfBuzz, so the Arabic caption fonts (Cairo, IBM Plex Sans Arabic) carry extra presentation-form entries made by `tools/add_presentation_forms.py`; they are renamed copies under the SIL Open Font License.
 - **Tests:** `test/unit` (core logic), `test/integration` (the real speech engine on a known recording), `test/e2e` (Playwright drives the app from a long video to exported files, and checks every screen with axe-core against WCAG 2.2 AA in both languages and themes).
 - **Measurements:** `eval/` and `.github/workflows/clip_eval.yaml` hold every accuracy, speed and moment-picking test above, with the hand-marked moments in `eval/truth/` committed before any picks were read.

@@ -196,13 +196,13 @@
   function planModels(language, smart) {
     return [...(language === 'en' ? ['whisper-base', 'whisper-turbo'] : ['whisper-turbo']), ...(smart && S.info.models.llm ? ['llm'] : [])];
   }
-  // Minutes, from speeds measured on a 4-core computer (accurate model about
-  // 1.75 times the video's length, base model 0.05), scaled by this computer's cores.
+  // Minutes, from speeds measured on a 4-core computer, scaled by this computer's cores.
   function estimateMinutes(duration, st) {
     const k = 4 / Math.max(2, Math.min(12, S.info.cores || 4));
     const len = (S.info.lengths && S.info.lengths[st.length]) || { target: 45 };
-    // Smart ranking rates up to 40 candidates: about 6 minutes on 4 cores, whatever the video's length.
-    const sec = (st.language === 'en' ? duration * 0.05 + st.count * (len.target + 2) * 1.75 : duration * 1.75) + (st.smart ? 360 : 0);
+    // Measured on 4 cores with the app's own code (eval part longapp): the fast English
+    // pass 0.09x the video, accurate captions 2.1x the audio heard. Smart titles: about 90 s.
+    const sec = (st.language === 'en' ? duration * 0.09 + st.count * (len.target + 2) * 2.1 : duration * 2.1) + (st.smart ? 90 : 0);
     return Math.max(1, Math.round((sec * k) / 60));
   }
   function renderSetup() {
@@ -289,7 +289,7 @@
   }
 
   // ---------- working ----------
-  const STAGES = ['download', 'listen', 'find', 'rank', 'refine'];
+  const STAGES = ['download', 'listen', 'find', 'refine', 'rank'];
   function renderWorking() {
     setCrumb(S.video ? S.video.name : '');
     const t = S.task || {};
