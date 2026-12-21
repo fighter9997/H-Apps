@@ -213,6 +213,8 @@ jobs:
               export H_NET_CUT="sudo bash $PWD/$net cut"
               export H_NET_RESTORE="sudo bash $PWD/$net back"
               export H_NET_CUT_S=240
+              # What is on the screen half a minute in, for the report (the video shows only this display).
+              ( sleep 40; echo "--- windows on $DISPLAY:"; xwininfo -root -children -display "$DISPLAY" | tail -8 ) &
               # 2 cores and 2 GB for the app and the test, as on an old laptop.
               sudo --preserve-env systemd-run --scope -q -p MemoryMax=2G -p MemorySwapMax=0 -p AllowedCPUs=0,1 \
                 runuser -u runner --preserve-environment -- env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_CACHE_HOME -u XDG_STATE_HOME HOME="$UHOME" PATH="$PATH" npx playwright test --config test/e2e/playwright.config.js firstrun.spec.js

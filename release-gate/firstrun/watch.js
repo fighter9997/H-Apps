@@ -63,7 +63,7 @@ function machine() {
     const v = fs.readFileSync(`/sys/fs/cgroup${cg}/memory.max`, 'utf8').trim();
     if (v !== 'max') memLimit = `${Math.round(Number(v) / 1048576)} MB`;
   } catch {}
-  return { platform: `${process.platform} ${os.release()} ${process.arch}`, cores: os.availableParallelism ? os.availableParallelism() : os.cpus().length, memory: `${Math.round(os.totalmem() / 1048576)} MB`, memLimit, gpuArgs: process.env.H_E2E_ARGS || '' };
+  return { platform: `${process.platform} ${os.release()} ${process.arch}`, cores: os.availableParallelism ? os.availableParallelism() : os.cpus().length, memory: `${Math.round(os.totalmem() / 1048576)} MB`, memLimit, gpuArgs: process.env.H_E2E_ARGS || '', display: process.env.DISPLAY || null };
 }
 
 async function start(app, page, { name = 'app' } = {}) {
@@ -72,6 +72,12 @@ async function start(app, page, { name = 'app' } = {}) {
     globalThis.__hUnresponsive = 0;
     for (const w of BrowserWindow.getAllWindows()) w.on('unresponsive', () => { globalThis.__hUnresponsive += 1; });
   });
+  // Where the window really is: the screen video only shows what is on the display.
+  const where = await app.evaluate(({ BrowserWindow, screen }) => {
+    const w = BrowserWindow.getAllWindows()[0];
+    return { display: process.env.DISPLAY || null, wayland: process.env.WAYLAND_DISPLAY || null, visible: w ? w.isVisible() : null, bounds: w ? w.getBounds() : null, screen: screen.getPrimaryDisplay().size };
+  }).catch((e) => ({ error: e.message }));
+  console.log(`window: ${JSON.stringify(where)}`);
   await hookRenderer(page);
   // Main-process round trip: if the main process is busy, this answer is late.
   (async () => {
