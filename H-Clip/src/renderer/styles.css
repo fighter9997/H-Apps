@@ -752,3 +752,262 @@ main.view:has(> .studio) { overflow: hidden; padding: 0; }
 }
 .thumb .dur { inset-inline-end: auto; inset-inline-start: 3px; }
 [dir='rtl'] .player-bar .range { background: linear-gradient(to left, var(--live) var(--v, 0%), rgba(255,255,255,.16) 0); }
+
+
+/* ======================================================================
+   H! Liquid 3 — "liquid glass".
+   A slow aurora of colour lives behind the app. The chrome (top bar, clip
+   rail, inspector, sheets, the player strip) floats above it as glass:
+   blurred, slightly tinted, with a bright rim and a soft deep shadow.
+   What you read and edit inside the glass stays on calm fills, never glass
+   on glass. Indigo stays the one action colour.
+   html.lite (no GPU, set from the main process) and "reduce transparency"
+   swap the glass for solid panels and stop the aurora, so weak machines
+   stay smooth. The look is otherwise the same.
+   ====================================================================== */
+
+:root {
+  --gap: 12px; --bar-h: 56px; --rail: 320px; --inspector: 384px;
+  --r-pane: 22px;
+  --bg: #eceaf6;
+  --aur-1: rgba(98, 92, 255, .42); --aur-2: rgba(255, 112, 150, .32); --aur-3: rgba(40, 200, 220, .30); --aur-4: rgba(160, 90, 255, .32);
+  --g-fill: rgba(255, 255, 255, .5);
+  --g-fill-strong: rgba(255, 255, 255, .74);
+  --g-solid: #fbfbfe;
+  --g-blur: blur(30px) saturate(185%);
+  --g-sheen: linear-gradient(180deg, rgba(255, 255, 255, .55), rgba(255, 255, 255, .08) 38%, rgba(255, 255, 255, 0) 60%);
+  --g-rim: inset 0 1px 0 rgba(255, 255, 255, .95), inset 0 0 0 1px rgba(255, 255, 255, .55), inset 0 -1px 0 rgba(30, 20, 90, .06);
+  --g-shadow: 0 24px 60px -24px rgba(40, 30, 110, .38), 0 2px 8px rgba(40, 30, 110, .08);
+  --well: rgba(255, 255, 255, .55); --well-line: rgba(30, 25, 80, .09);
+  --surface-2: rgba(255, 255, 255, .6); --surface-3: rgba(30, 25, 80, .08);
+  --line: rgba(30, 25, 80, .09); --line-strong: rgba(30, 25, 80, .16);
+  --accent-fill: #5a50e6; --accent-glow: rgba(90, 80, 230, .45);
+  --stage-glass: rgba(9, 8, 20, .9);
+}
+:root[data-theme='dark'] {
+  --bg: #07060d;
+  --aur-1: rgba(98, 92, 255, .58); --aur-2: rgba(255, 90, 140, .30); --aur-3: rgba(30, 190, 220, .26); --aur-4: rgba(170, 90, 255, .42);
+  --g-fill: rgba(22, 20, 36, .44);
+  --g-fill-strong: rgba(28, 26, 44, .70);
+  --g-solid: #15141f;
+  --g-sheen: linear-gradient(180deg, rgba(255, 255, 255, .09), rgba(255, 255, 255, .02) 40%, rgba(255, 255, 255, 0) 60%);
+  --g-rim: inset 0 1px 0 rgba(255, 255, 255, .16), inset 0 0 0 1px rgba(255, 255, 255, .07), inset 0 -1px 0 rgba(0, 0, 0, .3);
+  --g-shadow: 0 30px 70px -24px rgba(0, 0, 0, .8), 0 2px 8px rgba(0, 0, 0, .35);
+  --well: rgba(255, 255, 255, .045); --well-line: rgba(255, 255, 255, .07);
+  --surface-2: rgba(255, 255, 255, .06); --surface-3: rgba(255, 255, 255, .1);
+  --line: rgba(255, 255, 255, .08); --line-strong: rgba(255, 255, 255, .14);
+  --accent-fill: #625cf2; --accent-glow: rgba(110, 100, 255, .5);
+  --stage-glass: rgba(4, 4, 9, .72);
+}
+
+/* ---------- the aurora behind everything ---------- */
+body { background: var(--bg); isolation: isolate; }
+body::before {
+  content: ''; position: fixed; inset: -25%; z-index: -1; pointer-events: none;
+  background:
+    radial-gradient(34% 32% at 26% 28%, var(--aur-1), transparent 72%),
+    radial-gradient(30% 28% at 76% 24%, var(--aur-2), transparent 72%),
+    radial-gradient(32% 30% at 70% 76%, var(--aur-3), transparent 72%),
+    radial-gradient(36% 32% at 32% 74%, var(--aur-4), transparent 72%);
+  animation: aurora 48s ease-in-out infinite alternate;
+  will-change: transform;
+}
+body::after { /* fine grain so the colour never bands */
+  content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none; opacity: .05; mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+@keyframes aurora {
+  0% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); }
+  50% { transform: translate3d(4%, -3%, 0) rotate(8deg) scale(1.06); }
+  100% { transform: translate3d(-3%, 3%, 0) rotate(-6deg) scale(1.02); }
+}
+
+/* ---------- the glass recipe ---------- */
+.bar, .studio > .list-col, .editor > .panel, .sheet, .drop, .setup > .card, .side-sticky .card:not(.video-card), .work-card, .editor > .stage .player-bar {
+  background-color: var(--g-fill);
+  background-image: var(--g-sheen);
+  -webkit-backdrop-filter: var(--g-blur); backdrop-filter: var(--g-blur);
+  border: 0;
+  box-shadow: var(--g-rim), var(--g-shadow);
+}
+
+/* ---------- floating top bar ---------- */
+.app { grid-template-rows: auto 1fr; }
+.bar {
+  margin: var(--gap) var(--gap) 0; height: var(--bar-h); border-radius: 18px; padding: 0 var(--s3) 0 var(--s3);
+  position: relative; z-index: 5;
+}
+.mark {
+  border-radius: 10px; background: linear-gradient(145deg, #8c86ff, var(--accent-fill) 55%, #3b32c9);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.5), inset 0 -1px 0 rgba(0,0,0,.2), 0 6px 16px -4px var(--accent-glow);
+}
+.bar-action { border-inline-end-color: var(--line); }
+.pill-btn, .icon-btn { border: 0; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); }
+.pill-btn:hover, .icon-btn:hover { background-color: var(--surface-3); }
+
+/* ---------- buttons: liquid, pressable, lit from where you point ---------- */
+.btn {
+  position: relative; border-radius: 12px; border: 0; background-color: var(--surface-2);
+  box-shadow: inset 0 0 0 1px var(--line-strong), inset 0 1px 0 rgba(255,255,255,.35);
+  transition: transform .35s var(--spring), box-shadow .25s var(--ease), background-color .2s, filter .2s;
+}
+.btn, .pill-btn, .icon-btn, .drop {
+  background-image: radial-gradient(140px circle at var(--mx, -300px) var(--my, -300px), rgba(255,255,255,.22), transparent 65%);
+}
+.btn:hover { background-color: var(--surface-3); }
+.btn:active, .pill-btn:active, .icon-btn:active { transform: scale(.955); transition-duration: .08s; }
+.btn.lg { border-radius: 16px; }
+.btn.quiet { box-shadow: none; background-color: transparent; }
+.btn.primary {
+  color: #fff;
+  background-color: var(--accent-fill);
+  background-image:
+    radial-gradient(140px circle at var(--mx, -300px) var(--my, -300px), rgba(255,255,255,.28), transparent 65%),
+    linear-gradient(180deg, rgba(255,255,255,.30), rgba(255,255,255,.04) 48%, rgba(0,0,0,.10));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.55), inset 0 0 0 1px rgba(255,255,255,.14), inset 0 -2px 6px rgba(20,10,80,.25), 0 10px 26px -8px var(--accent-glow);
+}
+.btn.primary:hover { filter: brightness(1.07) saturate(1.05); box-shadow: inset 0 1px 0 rgba(255,255,255,.6), inset 0 0 0 1px rgba(255,255,255,.18), inset 0 -2px 6px rgba(20,10,80,.25), 0 14px 34px -8px var(--accent-glow); }
+.btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+/* inner controls sit in soft wells, never glass on glass */
+.seg, .stepper { background: var(--well); box-shadow: inset 0 0 0 1px var(--well-line); }
+.seg input:checked + span, .stepper button {
+  background: var(--g-fill-strong); color: var(--text);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.6), 0 1px 3px rgba(20,15,60,.18), 0 0 0 1px var(--line);
+}
+[data-theme='dark'] .seg input:checked + span, [data-theme='dark'] .stepper button { background: rgba(255,255,255,.12); box-shadow: inset 0 1px 0 rgba(255,255,255,.12), 0 1px 3px rgba(0,0,0,.4); }
+.range::-webkit-slider-thumb { width: 18px; height: 18px; background: radial-gradient(circle at 35% 30%, #fff, #e9e8f4); box-shadow: 0 0 0 1px rgba(0,0,0,.12), 0 3px 10px rgba(20,15,60,.35); transition: transform .25s var(--spring); }
+.range:active::-webkit-slider-thumb { transform: scale(1.25); }
+.switch .track { box-shadow: inset 0 1px 2px rgba(0,0,0,.15); }
+
+/* ---------- home ---------- */
+main.view { padding: var(--s6) var(--s6) 64px; }
+.hero h1 em { background-image: linear-gradient(100deg, #6a62ff, #b45cff 45%, #ff6a7d); }
+[data-theme='dark'] .hero h1 em { background-image: linear-gradient(100deg, #9d98ff, #cf8bff 45%, #ff8a8a); }
+.drop { border-radius: 28px; min-height: 380px; overflow: hidden; }
+.drop::after { /* a thin rim of light that runs round the slab */
+  content: ''; position: absolute; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none;
+  background: conic-gradient(from var(--rim-a, 210deg), rgba(255,255,255,.0), rgba(140,130,255,.9), rgba(255,120,160,.7), rgba(255,255,255,0) 40%, rgba(255,255,255,0));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude;
+  opacity: .8;
+}
+.drop:hover { box-shadow: var(--g-rim), var(--g-shadow), 0 0 0 1px var(--accent-soft); }
+.drop.over { background-color: var(--accent-soft); border: 0; box-shadow: var(--g-rim), var(--g-shadow), inset 0 0 0 2px var(--accent); }
+.drop-icon {
+  width: 72px; height: 72px; border-radius: 22px; color: #fff;
+  background: linear-gradient(145deg, #8c86ff, var(--accent-fill) 55%, #3b32c9);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.55), inset 0 -2px 6px rgba(20,10,80,.3), 0 16px 34px -10px var(--accent-glow);
+}
+.how-steps { border-top-color: var(--line); }
+.how-steps li .num { background: var(--g-fill-strong); border: 0; box-shadow: inset 0 0 0 1px var(--line-strong); }
+.recent-item { background: var(--well); border: 0; box-shadow: inset 0 0 0 1px var(--well-line); }
+
+/* ---------- setup ---------- */
+.setup > .card, .side-sticky .card { border-radius: var(--r-pane); }
+.side-sticky .card.video-card { overflow: hidden; box-shadow: var(--g-shadow), 0 0 0 1px var(--line); }
+.choice > span { background: var(--well); border-color: transparent; box-shadow: inset 0 0 0 1px var(--well-line); transition: box-shadow .2s, background .2s, transform .3s var(--spring); }
+.choice:hover > span { box-shadow: inset 0 0 0 1px var(--line-strong); }
+.choice:active > span { transform: scale(.98); }
+.choice input:checked + span { background: var(--accent-soft); box-shadow: inset 0 0 0 1.5px var(--accent), 0 8px 22px -12px var(--accent-glow); }
+.note { background: var(--well); border-color: var(--well-line); }
+
+/* ---------- working ---------- */
+.work-card { border-radius: var(--r-pane); }
+
+/* ---------- studio: floating panes ---------- */
+.screen.studio {
+  height: calc(100vh - var(--bar-h) - var(--gap)); padding: var(--gap); gap: var(--gap);
+}
+.studio > .list-col, .editor > .panel { border-radius: var(--r-pane); border: 0; }
+.studio > .list-col { padding: var(--s4) var(--s3) var(--s5); }
+.editor > .stage {
+  border-radius: var(--r-pane); overflow: hidden;
+  background-color: var(--stage-glass);
+  background-image: radial-gradient(70% 55% at 50% 38%, rgba(120, 110, 255, .14), transparent 70%);
+  -webkit-backdrop-filter: blur(24px) saturate(140%); backdrop-filter: blur(24px) saturate(140%);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.1), inset 0 0 0 1px rgba(255,255,255,.06), var(--g-shadow);
+}
+.phone {
+  height: calc(100vh - var(--bar-h) - 3 * var(--gap) - 150px); border-radius: 20px;
+  box-shadow: 0 0 0 1px rgba(255,255,255,.14), 0 40px 90px -24px rgba(0,0,0,.85), 0 0 80px -20px rgba(110,100,255,.35);
+}
+.editor > .stage .player-bar {
+  border-radius: 999px; padding: 6px 14px 6px 6px; width: min(540px, 100%);
+  background-color: rgba(255,255,255,.08);
+  background-image: linear-gradient(180deg, rgba(255,255,255,.14), rgba(255,255,255,0) 60%);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.22), inset 0 0 0 1px rgba(255,255,255,.1), 0 16px 36px -14px rgba(0,0,0,.8);
+}
+[dir='rtl'] .editor > .stage .player-bar { padding: 6px 6px 6px 14px; }
+.player-bar button { background: radial-gradient(circle at 35% 30%, #fff, #e6e5f0); box-shadow: 0 4px 14px rgba(0,0,0,.45); transition: transform .3s var(--spring); }
+.player-bar button:active { transform: scale(.9); }
+
+/* clip cards */
+.clip { border-radius: 14px; transition: background-color .2s, box-shadow .25s; }
+.clip:hover { background: var(--surface-2); }
+.clip.active, [dir='rtl'] .clip.active {
+  background: var(--g-fill-strong);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.6), inset 0 0 0 1px var(--accent), 0 10px 24px -14px var(--accent-glow);
+}
+[data-theme='dark'] .clip.active { background: rgba(120, 112, 255, .16); box-shadow: inset 0 1px 0 rgba(255,255,255,.1), inset 0 0 0 1px rgba(150,140,255,.55), 0 10px 24px -14px var(--accent-glow); }
+.thumb { border-radius: 10px; }
+.count { background: var(--well); border-color: var(--well-line); }
+.score { background: var(--well); box-shadow: inset 0 0 0 1px var(--well-line); }
+.more-row .btn { background-color: transparent; box-shadow: none; border: 1px dashed var(--line-strong); }
+
+/* inspector: a liquid tab switcher with a sliding thumb */
+.panel-tabs {
+  position: sticky; top: 0; margin: 0 calc(-1 * var(--s5)); padding: var(--s3) var(--s5);
+  background: transparent; border-bottom: 1px solid var(--line);
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+}
+.panel-tabs::before {
+  content: ''; position: absolute; z-index: 0; top: var(--s3); bottom: var(--s3);
+  inset-inline-start: var(--s5); width: calc((100% - 2 * var(--s5)) / 3);
+  border-radius: 10px; background: var(--g-fill-strong);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.7), 0 0 0 1px var(--line-strong), 0 4px 12px -4px rgba(30,20,90,.25);
+  transition: transform .5s var(--spring);
+}
+[data-theme='dark'] .panel-tabs::before { background: rgba(255,255,255,.11); box-shadow: inset 0 1px 0 rgba(255,255,255,.14), 0 0 0 1px rgba(255,255,255,.08), 0 4px 12px -4px rgba(0,0,0,.5); }
+.panel-tabs:has(button:nth-child(2)[aria-selected='true'])::before { transform: translateX(100%); }
+.panel-tabs:has(button:nth-child(3)[aria-selected='true'])::before { transform: translateX(200%); }
+[dir='rtl'] .panel-tabs:has(button:nth-child(2)[aria-selected='true'])::before { transform: translateX(-100%); }
+[dir='rtl'] .panel-tabs:has(button:nth-child(3)[aria-selected='true'])::before { transform: translateX(-200%); }
+.panel-tabs { background: var(--g-fill-strong); gap: 0; }
+.panel-tabs button { position: relative; z-index: 1; transition: color .2s; }
+.panel-tabs button:hover { background: transparent; }
+.panel-tabs button[aria-selected='true'] { background: transparent; box-shadow: none; color: var(--text); }
+.pane:not([hidden]) { animation: paneIn .35s var(--ease) both; }
+@keyframes paneIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.panel textarea, .panel input[type=text], .words { background: var(--well); border-color: var(--well-line); }
+.style-chip span { border-radius: 12px; box-shadow: inset 0 1px 0 rgba(255,255,255,.1); }
+.style-chip input:checked + span { box-shadow: 0 0 0 2px var(--accent), 0 8px 20px -8px var(--accent-glow); }
+
+/* sheets */
+.scrim { background: rgba(10, 8, 25, .35); }
+.sheet { border-radius: 26px; background-color: var(--g-fill-strong); }
+
+/* ---------- light look: no GPU or "reduce transparency" ---------- */
+html.lite body::before { animation: none; }
+html.lite body::after { display: none; }
+html.lite .bar, html.lite .studio > .list-col, html.lite .editor > .panel, html.lite .sheet, html.lite .drop,
+html.lite .setup > .card, html.lite .side-sticky .card:not(.video-card), html.lite .work-card, html.lite .panel-tabs {
+  -webkit-backdrop-filter: none; backdrop-filter: none; background-color: var(--g-solid);
+}
+html.lite .editor > .stage { -webkit-backdrop-filter: none; backdrop-filter: none; background-color: #0b0a12; }
+html.lite .editor > .stage .player-bar { -webkit-backdrop-filter: none; backdrop-filter: none; background-color: #1c1b26; }
+html.lite .scrim { backdrop-filter: none; -webkit-backdrop-filter: none; background: rgba(10, 8, 25, .55); }
+html.lite .btn, html.lite .pill-btn, html.lite .icon-btn, html.lite .drop { --mx: -300px; --my: -300px; }
+@media (prefers-reduced-transparency: reduce) {
+  body::before { animation: none; }
+  .bar, .studio > .list-col, .editor > .panel, .sheet, .drop, .setup > .card, .side-sticky .card:not(.video-card), .work-card, .panel-tabs, .editor > .stage .player-bar {
+    -webkit-backdrop-filter: none; backdrop-filter: none; background-color: var(--g-solid);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  body::before { animation: none; }
+  .pane:not([hidden]) { animation: none; }
+  .panel-tabs::before { transition: none; }
+}
+@media (max-width: 1000px) {
+  .screen.studio { height: auto; }
+}

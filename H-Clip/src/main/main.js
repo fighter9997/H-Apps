@@ -106,7 +106,23 @@ ipcMain.handle('app:info', () => ({
   models: modelStatus(),
   engines: { whisper: Boolean(engines.whisperPath()), llama: Boolean(engines.llamaPath()) },
   settings: store.getSettings(),
+  glass: glassMode(),
 }));
+
+// Glass (blur behind panels) needs a real GPU. With software rendering
+// (no GPU, remote desktop, old drivers) the renderer gets a light look
+// with solid panels instead, so the app stays smooth. H_CLIP_GLASS=on|off
+// forces either look.
+function glassMode() {
+  const force = String(process.env.H_CLIP_GLASS || '').toLowerCase();
+  if (force === 'on' || force === 'off') return force;
+  try {
+    const g = app.getGPUFeatureStatus() || {};
+    return /^enabled/.test(String(g.gpu_compositing || '')) ? 'on' : 'off';
+  } catch {
+    return 'off';
+  }
+}
 
 ipcMain.handle('settings:set', (_e, patch) => {
   const clean = {};

@@ -1157,6 +1157,16 @@
     $('#setClose').focus();
   }
 
+  // Liquid highlight: a soft light follows the pointer across buttons and
+  // the drop zone. Off in the light look (no GPU).
+  document.addEventListener('pointermove', (e) => {
+    if (document.documentElement.classList.contains('lite')) return;
+    const el = e.target.closest && e.target.closest('.btn, .pill-btn, .icon-btn, .drop');
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    el.style.setProperty('--mx', `${Math.round(e.clientX - r.left)}px`);
+    el.style.setProperty('--my', `${Math.round(e.clientY - r.top)}px`);
+  }, { passive: true });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && layer.firstChild && !layer.querySelector('#exCancel')) layer.innerHTML = '';
     if (e.key === ' ' && S.screen === 'studio' && !/INPUT|TEXTAREA|BUTTON/.test(document.activeElement.tagName)) {
@@ -1173,6 +1183,7 @@
     if (s.defaults && s.defaults.setup) S.setup = { ...S.setup, ...s.defaults.setup, smart: false };
     applyLang();
     applyTheme(s.theme || 'system');
+    document.documentElement.classList.toggle('lite', S.info.glass !== 'on');
     window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme((S.info.settings || {}).theme || 'system'));
     $('#langBtn').addEventListener('click', async () => {
       S.lang = S.lang === 'ar' ? 'en' : 'ar';
