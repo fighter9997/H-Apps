@@ -1,0 +1,16 @@
+html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
+  font: 14px/1 "Segoe UI", "SF Pro Text", "IBM Plex Sans Arabic", "Noto Sans Arabic", Tahoma, sans-serif; }
+.pill { height: 100%; display: flex; align-items: center; justify-content: center; gap: 10px;
+  background: #1d1b33; color: #fff; border-radius: 26px; padding: 0 16px; box-sizing: border-box; }
+.dot { width: 10px; height: 10px; border-radius: 50%; background: #ff4d5a; flex: none; }
+.listening .dot { animation: pulse 1s infinite; }
+.starting .dot { background: #8e8cff; }
+.working .dot { background: #8e8cff; animation: spin 0.9s linear infinite; border-radius: 3px; }
+.done .dot { background: #46c58f; }
+.error .dot, .empty .dot { background: #f0a040; }
+.bars { display: none; gap: 3px; align-items: center; height: 24px; }
+.listening .bars { display: flex; }
+.bars i { width: 4px; height: 4px; border-radius: 2px; background: #b9b7ff; transition: height 0.08s; }
+@keyframes pulse { 50% { opacity: 0.35; } }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .dot { animation: none !important; } }

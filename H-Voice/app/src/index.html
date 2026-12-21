@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>H! Voice</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="hero">
+    <div class="brand">
+      <img src="icon.png" alt="" class="logo" />
+      <div>
+        <h1>H! Voice</h1>
+        <p data-t="tagline"></p>
+      </div>
+    </div>
+    <button id="uiLang" class="ghost" type="button">English</button>
+  </header>
+
+  <main>
+    <section id="status" class="card status">
+      <div id="statusText"></div>
+      <button id="tryBtn" class="primary" type="button" data-t="try"></button>
+    </section>
+
+    <section class="card">
+      <h2 data-t="howTitle"></h2>
+      <ol class="how">
+        <li data-t="how1"></li>
+        <li data-t="how2"></li>
+        <li data-t="how3"></li>
+      </ol>
+      <p class="hint" data-t="howTap"></p>
+    </section>
+
+    <section class="card">
+      <h2 data-t="modelTitle"></h2>
+      <p class="hint" data-t="modelHint"></p>
+      <div id="models" class="models"></div>
+    </section>
+
+    <section class="card grid">
+      <h2 data-t="settingsTitle"></h2>
+      <label><span data-t="language"></span>
+        <select id="language"></select>
+      </label>
+      <label><span data-t="shortcut"></span>
+        <input id="shortcut" readonly />
+        <small class="hint" data-t="shortcutHint"></small>
+      </label>
+      <label><span data-t="mode"></span>
+        <select id="mode">
+          <option value="hold" data-t="modeHold"></option>
+          <option value="toggle" data-t="modeToggle"></option>
+        </select>
+      </label>
+      <label><span data-t="output"></span>
+        <select id="output">
+          <option value="paste" data-t="outPaste"></option>
+          <option value="clipboard" data-t="outClipboard"></option>
+          <option value="type" data-t="outType"></option>
+        </select>
+      </label>
+      <label><span data-t="quality"></span>
+        <select id="quality">
+          <option value="fast" data-t="qFast"></option>
+          <option value="accurate" data-t="qAccurate"></option>
+        </select>
+      </label>
+      <label><span data-t="mic"></span>
+        <div class="row">
+          <select id="device"></select>
+          <button id="micTest" type="button" data-t="micTest"></button>
+        </div>
+        <div class="meter"><div id="meterBar"></div></div>
+        <small id="micResult" class="hint"></small>
+      </label>
+      <label class="wide"><span data-t="vocab"></span>
+        <textarea id="vocabulary" rows="2" maxlength="500"></textarea>
+        <small class="hint" data-t="vocabHint"></small>
+      </label>
+      <div class="checks wide">
+        <label class="check"><input type="checkbox" id="iraqi_hint" /><span data-t="iraqi"></span></label>
+        <label class="check"><input type="checkbox" id="spoken_commands" /><span data-t="commands"></span></label>
+        <label class="check"><input type="checkbox" id="restore_clipboard" /><span data-t="restore"></span></label>
+        <label class="check"><input type="checkbox" id="show_overlay" /><span data-t="overlay"></span></label>
+        <label class="check"><input type="checkbox" id="keep_history" /><span data-t="history"></span></label>
+        <label class="check"><input type="checkbox" id="launch_at_login" /><span data-t="login"></span></label>
+        <label class="check"><input type="checkbox" id="use_gpu" /><span data-t="gpu"></span></label>
+      </div>
+      <p id="saveMsg" class="hint wide" role="status"></p>
+    </section>
+
+    <section class="card" id="historyCard">
+      <div class="row between">
+        <h2 data-t="historyTitle"></h2>
+        <button id="clearHistory" class="ghost" type="button" data-t="clear"></button>
+      </div>
+      <ul id="history" class="history"></ul>
+    </section>
+
+    <section class="card about">
+      <h2 data-t="privacyTitle"></h2>
+      <p data-t="privacy"></p>
+      <p class="hint"><span data-t="version"></span> <span id="version"></span> · <span data-t="free"></span></p>
+      <p class="hint" id="osHint"></p>
+    </section>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

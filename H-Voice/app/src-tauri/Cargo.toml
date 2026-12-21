@@ -1,0 +1,32 @@
+[package]
+name = "h-voice"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "H! Voice: free offline voice typing"
+
+[lib]
+name = "h_voice_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+hvoice-core = { path = "../../crates/core" }
+tauri = { version = "2", features = ["tray-icon", "macos-private-api"] }
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-autostart = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+cpal = "0.16"
+enigo = "0.6"
+arboard = "3"
+hound = "3.5"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
+futures-util = "0.3"
+tokio = { version = "1", features = ["fs", "io-util"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+hvoice-core = { path = "../../crates/core", features = ["metal"] }

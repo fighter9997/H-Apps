@@ -1,0 +1,801 @@
+//! H! Voice desktop app: hold a shortcut, speak, and the text is typed into
+//! whatever app you are using. Speech never leaves the computer.
+
+mod download;
+mod output;
+mod recorder;
+pub mod selftest;
+
+use hvoice_core::engine::{Engine, Options};
+use hvoice_core::models::{self, ModelInfo};
+use hvoice_core::session::{self, Action, Event, Phase};
+use hvoice_core::settings::{Mode, Settings};
+use output::ClipboardKeeper;
+use recorder::Recorder;
+use serde::Serialize;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::TrayIconBuilder;
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WindowEvent};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+
+const HISTORY_MAX: usize = 50;
+
+#[derive(Clone, Serialize, serde::Deserialize)]
+pub struct HistoryItem {
+    pub text: String,
+    pub at: u64,
+    pub language: String,
+    pub secs: f32,
+}
+
+pub struct Paths {
+    pub settings: PathBuf,
+    pub models: PathBuf,
+    pub history: PathBuf,
+}
+
+/// A model file as (path, size, last modified).
+type ModelKey = (PathBuf, u64, Option<std::time::SystemTime>);
+
+pub struct AppState {
+    settings: Mutex<Settings>,
+    phase: Mutex<Phase>,
+    pressed_at: Mutex<Option<Instant>>,
+    session_id: AtomicU64,
+    recorder: Recorder,
+    engine: Mutex<Option<(PathBuf, bool, Arc<Engine>)>>,
+    clipboard: ClipboardKeeper,
+    history: Mutex<Vec<HistoryItem>>,
+    paths: Paths,
+    download_cancel: Mutex<Option<Arc<AtomicBool>>>,
+    shortcut_error: Mutex<Option<String>>,
+    /// Model files already checked in a separate process: (path, size, modified) -> GPU works.
+    checked: Mutex<std::collections::HashMap<ModelKey, Result<bool, String>>>,
+}
+
+/// Try loading the model in a child process. Returns whether the GPU can be
+/// used, or why the model cannot load. A crash there cannot hurt the app.
+fn check_model_in_child(path: &std::path::Path, want_gpu: bool) -> Result<bool, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let try_once = |gpu: bool| -> bool {
+        let mut c = std::process::Command::new(&exe);
+        c.arg("--self-test").arg("load").arg("--model").arg(path);
+        if !gpu {
+            c.arg("--cpu");
+        }
+        c.stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        matches!(c.status(), Ok(s) if s.success())
+    };
+    if want_gpu && try_once(true) {
+        return Ok(true);
+    }
+    if try_once(false) {
+        return Ok(false);
+    }
+    Err("model file is damaged or not supported".into())
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+impl AppState {
+    /// The model file to use, if it exists on disk.
+    fn model_file(&self) -> Option<PathBuf> {
+        let s = self.settings.lock().unwrap();
+        if let Some(p) = &s.custom_model_path {
+            let p = PathBuf::from(p);
+            return models::looks_like_model(&p).then_some(p);
+        }
+        let m = models::find(&s.model)?;
+        let p = download::model_path(&self.paths.models, m);
+        p.exists().then_some(p)
+    }
+
+    fn engine(&self) -> Result<Arc<Engine>, String> {
+        if !selftest::cpu_supported() {
+            return Err("cpu".into());
+        }
+        let path = self.model_file().ok_or("no model")?;
+        let want_gpu = self.settings.lock().unwrap().use_gpu;
+        let mut g = self.engine.lock().unwrap();
+        let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
+        let key = (path.clone(), meta.len(), meta.modified().ok());
+        let cached = self.checked.lock().unwrap().get(&key).cloned();
+        let gpu = match cached {
+            Some(r) => r?,
+            None => {
+                let r = check_model_in_child(&path, want_gpu);
+                self.checked.lock().unwrap().insert(key, r.clone());
+                r?
+            }
+        } && want_gpu;
+        if let Some((p, gg, e)) = g.as_ref() {
+            if *p == path && *gg == gpu {
+                return Ok(e.clone());
+            }
+        }
+        *g = None;
+        let e = Engine::load(&path, gpu).map_err(|e| e.to_string())?;
+        let e = Arc::new(e);
+        *g = Some((path, gpu, e.clone()));
+        Ok(e)
+    }
+
+    fn save_history(&self) {
+        if !self.settings.lock().unwrap().keep_history {
+            let _ = std::fs::remove_file(&self.paths.history);
+            return;
+        }
+        let h = self.history.lock().unwrap();
+        if let Ok(b) = serde_json::to_vec(&*h) {
+            let _ = std::fs::write(&self.paths.history, b);
+        }
+    }
+}
+
+// ---------- overlay ----------
+
+#[derive(Clone, Serialize)]
+struct OverlayMsg {
+    state: &'static str,
+    text: String,
+}
+
+fn overlay(app: &AppHandle, state: &'static str, text: impl Into<String>) {
+    let st = app.state::<AppState>();
+    let show = st.settings.lock().unwrap().show_overlay;
+    let text = text.into();
+    // Status only (never the words spoken), so a problem can be traced.
+    eprintln!("h-voice: {state} {text}");
+    let _ = app.emit("overlay", OverlayMsg { state, text });
+    let _ = app.emit("phase", format!("{:?}", *st.phase.lock().unwrap()));
+    let Some(w) = app.get_webview_window("overlay") else {
+        return;
+    };
+    if state == "hidden" || !show {
+        let _ = w.hide();
+        return;
+    }
+    if let Ok(Some(m)) = w.primary_monitor() {
+        let size = m.size();
+        let pos = m.position();
+        let scale = m.scale_factor();
+        let _ = w.set_size(tauri::LogicalSize::new(240.0, 52.0));
+        let ws = tauri::PhysicalSize::new((240.0 * scale) as u32, (52.0 * scale) as u32);
+        let x = pos.x + (size.width as i32 - ws.width as i32) / 2;
+        let y = pos.y + size.height as i32 - ws.height as i32 - (90.0 * scale) as i32;
+        let _ = w.set_position(PhysicalPosition::new(x, y));
+    }
+    let _ = w.show();
+}
+
+fn hide_overlay_later(app: &AppHandle, ms: u64) {
+    let app = app.clone();
+    let id = app.state::<AppState>().session_id.load(Ordering::SeqCst);
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(ms));
+        let st = app.state::<AppState>();
+        if st.session_id.load(Ordering::SeqCst) == id && *st.phase.lock().unwrap() == Phase::Idle {
+            overlay(&app, "hidden", "");
+        }
+    });
+}
+
+// ---------- dictation ----------
+
+/// Turns the Esc-to-cancel shortcuts on or off. Shortcut handlers run on the
+/// main thread, and registering a shortcut waits for the main thread, so doing
+/// it inside a handler freezes the app. One worker thread does it instead, in
+/// the order asked.
+fn escape_shortcut(app: &AppHandle, on: bool) {
+    static WORKER: std::sync::OnceLock<Mutex<std::sync::mpsc::Sender<bool>>> =
+        std::sync::OnceLock::new();
+    let tx = WORKER.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<bool>();
+        let app = app.clone();
+        std::thread::Builder::new()
+            .name("h-voice-esc".into())
+            .spawn(move || {
+                let mut registered = false;
+                let mut keys: Vec<String> = Vec::new();
+                while let Ok(mut want) = rx.recv() {
+                    // Only the latest request matters.
+                    while let Ok(next) = rx.try_recv() {
+                        want = next;
+                    }
+                    if want == registered {
+                        continue;
+                    }
+                    let gs = app.global_shortcut();
+                    if want {
+                        let main = app
+                            .state::<AppState>()
+                            .settings
+                            .lock()
+                            .unwrap()
+                            .shortcut
+                            .clone();
+                        keys = hvoice_core::settings::cancel_shortcuts(&main);
+                        // Ctrl+Shift+Esc belongs to Task Manager on Windows.
+                        keys.retain(|k| {
+                            let l = k.to_lowercase();
+                            !(cfg!(windows) && l.contains("ctrl") && l.contains("shift"))
+                        });
+                        for k in &keys {
+                            let r = gs.on_shortcut(k.as_str(), |app, _, e| {
+                                if e.state == ShortcutState::Pressed {
+                                    dispatch(app, Event::Cancel, None);
+                                }
+                            });
+                            if let Err(e) = r {
+                                eprintln!("h-voice: cancel shortcut {k}: {e}");
+                            }
+                        }
+                    } else {
+                        for k in keys.drain(..) {
+                            let _ = gs.unregister(k.as_str());
+                        }
+                    }
+                    registered = want;
+                }
+            })
+            .expect("esc thread");
+        Mutex::new(tx)
+    });
+    let _ = tx.lock().unwrap().send(on);
+}
+
+/// Hands an event from a shortcut, the tray or a second instance to one
+/// worker thread. Shortcut handlers run on threads that the main thread may be
+/// waiting on (Linux X11), and handling an event talks to the main thread, so
+/// doing it right there can freeze the app.
+pub fn dispatch(app: &AppHandle, ev: Event, mode_override: Option<Mode>) {
+    type Job = (Event, Option<Mode>);
+    static WORKER: std::sync::OnceLock<Mutex<std::sync::mpsc::Sender<Job>>> =
+        std::sync::OnceLock::new();
+    let tx = WORKER.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<Job>();
+        let app = app.clone();
+        std::thread::Builder::new()
+            .name("h-voice-events".into())
+            .spawn(move || {
+                while let Ok((ev, mode)) = rx.recv() {
+                    handle(&app, ev, mode);
+                }
+            })
+            .expect("events thread");
+        Mutex::new(tx)
+    });
+    let _ = tx.lock().unwrap().send((ev, mode_override));
+}
+
+pub fn handle(app: &AppHandle, ev: Event, mode_override: Option<Mode>) {
+    let st = app.state::<AppState>();
+    let mode = mode_override.unwrap_or(st.settings.lock().unwrap().mode);
+    let action = {
+        let mut ph = st.phase.lock().unwrap();
+        let (next, action) = session::step(*ph, mode, ev);
+        *ph = next;
+        action
+    };
+    match action {
+        Action::Nothing => {}
+        Action::StartRecording => start_recording(app),
+        Action::StopAndTranscribe => {
+            escape_shortcut(app, false);
+            let rec = st.recorder.stop();
+            match &rec {
+                Some(r) => eprintln!(
+                    "h-voice: recorded {:.1} s, {} ch, {} Hz, level {:.4}",
+                    r.samples.len() as f32 / (r.rate.max(1) as f32 * r.channels.max(1) as f32),
+                    r.channels,
+                    r.rate,
+                    hvoice_core::audio::rms(&r.samples)
+                ),
+                None => eprintln!("h-voice: recorded nothing"),
+            }
+            overlay(app, "working", "");
+            let app2 = app.clone();
+            std::thread::spawn(move || {
+                transcribe_and_deliver(&app2, rec);
+                handle(&app2, Event::Finished, None);
+            });
+        }
+        Action::Discard => {
+            escape_shortcut(app, false);
+            let _ = st.recorder.stop();
+            overlay(app, "cancelled", "");
+            hide_overlay_later(app, 700);
+        }
+    }
+}
+
+fn start_recording(app: &AppHandle) {
+    let st = app.state::<AppState>();
+    let id = st.session_id.fetch_add(1, Ordering::SeqCst) + 1;
+    if st.model_file().is_none() {
+        *st.phase.lock().unwrap() = Phase::Idle;
+        overlay(app, "error", "no_model");
+        hide_overlay_later(app, 2500);
+        show_main(app);
+        return;
+    }
+    // Load the model now, while the user speaks, so the result comes sooner.
+    {
+        let app2 = app.clone();
+        std::thread::spawn(move || {
+            let _ = app2.state::<AppState>().engine();
+        });
+    }
+    let (device, max_secs) = {
+        let s = st.settings.lock().unwrap();
+        (s.input_device.clone(), s.max_seconds)
+    };
+    if let Err(e) = st.recorder.start(device) {
+        *st.phase.lock().unwrap() = Phase::Idle;
+        overlay(app, "error", format!("mic:{e}"));
+        hide_overlay_later(app, 3000);
+        return;
+    }
+    escape_shortcut(app, true);
+    overlay(app, "starting", "");
+    // Level meter, "speak now" once audio flows, and the time limit.
+    let app2 = app.clone();
+    std::thread::spawn(move || {
+        let started = Instant::now();
+        let mut live_shown = false;
+        loop {
+            std::thread::sleep(Duration::from_millis(80));
+            let st = app2.state::<AppState>();
+            if st.session_id.load(Ordering::SeqCst) != id {
+                return;
+            }
+            let ph = *st.phase.lock().unwrap();
+            if !matches!(ph, Phase::Recording | Phase::HandsFree) {
+                return;
+            }
+            if !live_shown && st.recorder.is_live() {
+                live_shown = true;
+                overlay(&app2, "listening", "");
+            }
+            let _ = app2.emit("level", st.recorder.level());
+            if started.elapsed() >= Duration::from_secs(max_secs as u64) {
+                handle(&app2, Event::TimeLimit, None);
+                return;
+            }
+        }
+    });
+}
+
+pub fn options_from(s: &Settings) -> Options {
+    Options {
+        language: s.language.clone(),
+        auto_languages: s.auto_languages.clone(),
+        iraqi_hint: s.iraqi_hint,
+        vocabulary: s.vocabulary.clone(),
+        spoken_commands: s.spoken_commands,
+        quality: s.quality,
+        threads: s.thread_count(),
+        // "Fast" encodes only as much audio as was spoken; "Accurate" uses
+        // Whisper's full window and a beam search.
+        short_window: s.quality == hvoice_core::settings::Quality::Fast,
+    }
+}
+
+fn transcribe_and_deliver(app: &AppHandle, rec: Option<recorder::Recording>) {
+    let st = app.state::<AppState>();
+    let Some(rec) = rec else {
+        overlay(app, "error", "mic:no audio");
+        hide_overlay_later(app, 2000);
+        return;
+    };
+    let Some(samples) =
+        hvoice_core::audio::prepare_for_whisper(&rec.samples, rec.channels as usize, rec.rate)
+    else {
+        overlay(app, "empty", "");
+        hide_overlay_later(app, 1500);
+        return;
+    };
+    let engine = match st.engine() {
+        Ok(e) => e,
+        Err(e) => {
+            overlay(app, "error", format!("model:{e}"));
+            hide_overlay_later(app, 3000);
+            return;
+        }
+    };
+    let (opts, output_mode, restore) = {
+        let s = st.settings.lock().unwrap();
+        (options_from(&s), s.output, s.restore_clipboard)
+    };
+    let t = match engine.transcribe(&samples, &opts) {
+        Ok(t) => t,
+        Err(e) => {
+            overlay(app, "error", format!("run:{e}"));
+            hide_overlay_later(app, 3000);
+            return;
+        }
+    };
+    if t.text.is_empty() {
+        overlay(app, "empty", "");
+        hide_overlay_later(app, 1500);
+        return;
+    }
+    match output::deliver(&t.text, output_mode, restore, &st.clipboard) {
+        Ok(how) => {
+            let label = match how {
+                output::Delivered::Pasted => "pasted",
+                output::Delivered::Copied => "copied",
+                output::Delivered::Typed => "typed",
+            };
+            overlay(app, "done", label);
+        }
+        Err(e) => overlay(app, "error", format!("paste:{e}")),
+    }
+    {
+        let mut h = st.history.lock().unwrap();
+        h.insert(
+            0,
+            HistoryItem {
+                text: t.text.clone(),
+                at: now_secs(),
+                language: t.language.clone(),
+                secs: t.audio_secs,
+            },
+        );
+        h.truncate(HISTORY_MAX);
+    }
+    st.save_history();
+    let _ = app.emit("history", ());
+    hide_overlay_later(app, 1200);
+}
+
+fn register_shortcut(app: &AppHandle) -> Result<(), String> {
+    let st = app.state::<AppState>();
+    let sc = st.settings.lock().unwrap().shortcut.clone();
+    let gs = app.global_shortcut();
+    let _ = gs.unregister_all();
+    let r = gs
+        .on_shortcut(sc.as_str(), |app, _, e| {
+            let st = app.state::<AppState>();
+            match e.state {
+                ShortcutState::Pressed => {
+                    let mut pa = st.pressed_at.lock().unwrap();
+                    // Key repeat sends Pressed again while held; keep the first time.
+                    if pa.is_none() {
+                        *pa = Some(Instant::now());
+                    }
+                    drop(pa);
+                    dispatch(app, Event::Pressed, None);
+                }
+                ShortcutState::Released => {
+                    let held = st
+                        .pressed_at
+                        .lock()
+                        .unwrap()
+                        .take()
+                        .map(|t| t.elapsed().as_millis() as u64)
+                        .unwrap_or(10_000);
+                    dispatch(app, Event::Released { held_ms: held }, None);
+                }
+            }
+        })
+        .map_err(|e| e.to_string());
+    *st.shortcut_error.lock().unwrap() = r.as_ref().err().cloned();
+    r
+}
+
+fn show_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+
+// ---------- commands for the settings window ----------
+
+#[derive(Serialize)]
+struct ModelView {
+    id: &'static str,
+    file: &'static str,
+    size_mb: u32,
+    name_ar: &'static str,
+    name_en: &'static str,
+    note_ar: &'static str,
+    note_en: &'static str,
+    installed: bool,
+}
+
+#[derive(Serialize)]
+struct StateView {
+    settings: Settings,
+    models: Vec<ModelView>,
+    languages: Vec<(&'static str, &'static str, &'static str)>,
+    devices: Vec<String>,
+    model_ready: bool,
+    shortcut_error: Option<String>,
+    os: &'static str,
+    version: &'static str,
+    models_dir: String,
+    cpu_supported: bool,
+}
+
+#[tauri::command]
+fn get_state(state: tauri::State<AppState>) -> StateView {
+    let settings = state.settings.lock().unwrap().clone();
+    let models = models::MODELS
+        .iter()
+        .map(|m: &ModelInfo| ModelView {
+            id: m.id,
+            file: m.file,
+            size_mb: m.size_mb,
+            name_ar: m.name_ar,
+            name_en: m.name_en,
+            note_ar: m.note_ar,
+            note_en: m.note_en,
+            installed: download::model_path(&state.paths.models, m).exists(),
+        })
+        .collect();
+    StateView {
+        settings,
+        models,
+        languages: hvoice_core::settings::SUPPORTED_LANGUAGES.to_vec(),
+        devices: recorder::input_devices(),
+        model_ready: state.model_file().is_some(),
+        shortcut_error: state.shortcut_error.lock().unwrap().clone(),
+        os: std::env::consts::OS,
+        version: env!("CARGO_PKG_VERSION"),
+        models_dir: state.paths.models.display().to_string(),
+        cpu_supported: selftest::cpu_supported(),
+    }
+}
+
+#[tauri::command]
+fn save_settings(app: AppHandle, settings: Settings) -> Result<(), String> {
+    let st = app.state::<AppState>();
+    let s = settings.sanitized();
+    let old = st.settings.lock().unwrap().clone();
+    s.save(&st.paths.settings).map_err(|e| e.to_string())?;
+    let shortcut_changed = s.shortcut != old.shortcut;
+    let autostart_changed = s.launch_at_login != old.launch_at_login;
+    *st.settings.lock().unwrap() = s.clone();
+    if !s.keep_history {
+        st.history.lock().unwrap().clear();
+    }
+    st.save_history();
+    if autostart_changed {
+        use tauri_plugin_autostart::ManagerExt;
+        let al = app.autolaunch();
+        let _ = if s.launch_at_login {
+            al.enable()
+        } else {
+            al.disable()
+        };
+    }
+    if shortcut_changed {
+        if let Err(e) = register_shortcut(&app) {
+            // Put the old one back so the app keeps working.
+            let restored = Settings {
+                shortcut: old.shortcut.clone(),
+                ..s
+            };
+            let _ = restored.save(&st.paths.settings);
+            *st.settings.lock().unwrap() = restored;
+            let _ = register_shortcut(&app);
+            return Err(format!("shortcut:{e}"));
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn download_model(app: AppHandle, id: String) -> Result<(), String> {
+    let m = models::find(&id).ok_or("unknown model")?;
+    let st = app.state::<AppState>();
+    let cancel = Arc::new(AtomicBool::new(false));
+    *st.download_cancel.lock().unwrap() = Some(cancel.clone());
+    let dir = st.paths.models.clone();
+    let app2 = app.clone();
+    let r = download::fetch(dir, m, cancel, move |p| {
+        let _ = app2.emit("download", p);
+    })
+    .await;
+    let (state, error) = match &r {
+        Ok(_) => ("done", None),
+        Err(e) => ("error", Some(e.clone())),
+    };
+    let _ = app.emit(
+        "download",
+        download::Progress {
+            id: id.clone(),
+            done: 0,
+            total: 0,
+            state,
+            error,
+        },
+    );
+    r.map(|_| ())
+}
+
+#[tauri::command]
+fn cancel_download(state: tauri::State<AppState>) {
+    if let Some(c) = state.download_cancel.lock().unwrap().take() {
+        c.store(true, Ordering::Relaxed);
+    }
+}
+
+#[tauri::command]
+fn delete_model(state: tauri::State<AppState>, id: String) -> Result<(), String> {
+    let m = models::find(&id).ok_or("unknown model")?;
+    *state.engine.lock().unwrap() = None;
+    let p = download::model_path(&state.paths.models, m);
+    if p.exists() {
+        std::fs::remove_file(p).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn get_history(state: tauri::State<AppState>) -> Vec<HistoryItem> {
+    state.history.lock().unwrap().clone()
+}
+
+#[tauri::command]
+fn clear_history(state: tauri::State<AppState>) {
+    state.history.lock().unwrap().clear();
+    let _ = std::fs::remove_file(&state.paths.history);
+}
+
+#[tauri::command]
+fn copy_text(state: tauri::State<AppState>, text: String) -> Result<(), String> {
+    state.clipboard.set(&text)
+}
+
+/// Record 3 seconds and report how loud it was, so the user can see the mic works.
+/// The audio is thrown away.
+#[tauri::command]
+async fn test_mic(app: AppHandle) -> Result<f32, String> {
+    let st = app.state::<AppState>();
+    if *st.phase.lock().unwrap() != Phase::Idle {
+        return Err("busy".into());
+    }
+    let dev = st.settings.lock().unwrap().input_device.clone();
+    st.recorder.start(dev)?;
+    let mut peak = 0f32;
+    for _ in 0..30 {
+        let _ =
+            tauri::async_runtime::spawn_blocking(|| std::thread::sleep(Duration::from_millis(100)))
+                .await;
+        let l = st.recorder.level();
+        peak = peak.max(l);
+        let _ = app.emit("level", l);
+    }
+    let _ = st.recorder.stop();
+    Ok(peak)
+}
+
+#[tauri::command]
+fn toggle_dictation(app: AppHandle) {
+    dispatch(&app, Event::Pressed, Some(Mode::Toggle));
+}
+
+// ---------- app start ----------
+
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if args.iter().any(|a| a == "--toggle") {
+                dispatch(app, Event::Pressed, Some(Mode::Toggle));
+            } else {
+                show_main(app);
+            }
+        }))
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec!["--background"]),
+        ))
+        .invoke_handler(tauri::generate_handler![
+            get_state,
+            save_settings,
+            download_model,
+            cancel_download,
+            delete_model,
+            get_history,
+            clear_history,
+            copy_text,
+            test_mic,
+            toggle_dictation
+        ])
+        .setup(|app| {
+            let cfg = app.path().app_config_dir()?;
+            let data = app.path().app_data_dir()?;
+            std::fs::create_dir_all(&cfg)?;
+            std::fs::create_dir_all(&data)?;
+            let paths = Paths {
+                settings: cfg.join("settings.json"),
+                models: data.join("models"),
+                history: data.join("history.json"),
+            };
+            let settings = Settings::load(&paths.settings);
+            let history: Vec<HistoryItem> = if settings.keep_history {
+                std::fs::read(&paths.history)
+                    .ok()
+                    .and_then(|b| serde_json::from_slice(&b).ok())
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            app.manage(AppState {
+                settings: Mutex::new(settings),
+                phase: Mutex::new(Phase::Idle),
+                pressed_at: Mutex::new(None),
+                session_id: AtomicU64::new(0),
+                recorder: Recorder::spawn(),
+                engine: Mutex::new(None),
+                clipboard: ClipboardKeeper::new(),
+                history: Mutex::new(history),
+                paths,
+                download_cancel: Mutex::new(None),
+                shortcut_error: Mutex::new(None),
+                checked: Mutex::new(Default::default()),
+            });
+            let ah = app.handle().clone();
+            if let Err(e) = register_shortcut(&ah) {
+                eprintln!("shortcut could not be registered: {e}");
+            }
+
+            let open = MenuItem::with_id(app, "open", "H! Voice", true, None::<&str>)?;
+            let dictate =
+                MenuItem::with_id(app, "dictate", "Start / stop dictation", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+            let sep = PredefinedMenuItem::separator(app)?;
+            let menu = Menu::with_items(app, &[&open, &dictate, &sep, &quit])?;
+            let mut tray = TrayIconBuilder::with_id("main")
+                .tooltip("H! Voice")
+                .menu(&menu)
+                .show_menu_on_left_click(true)
+                .on_menu_event(|app, e| match e.id.as_ref() {
+                    "open" => show_main(app),
+                    "dictate" => dispatch(app, Event::Pressed, Some(Mode::Toggle)),
+                    "quit" => app.exit(0),
+                    _ => {}
+                });
+            if let Some(icon) = app.default_window_icon() {
+                tray = tray.icon(icon.clone());
+            }
+            tray.build(app)?;
+
+            let background = std::env::args().any(|a| a == "--background");
+            let st = app.state::<AppState>();
+            if !background
+                || st.model_file().is_none()
+                || st.shortcut_error.lock().unwrap().is_some()
+            {
+                show_main(&ah);
+            }
+            println!("H! Voice ready");
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            // Closing the settings window keeps H! Voice running in the tray.
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
+        .run(tauri::generate_context!())
+        .expect("error while running H! Voice");
+}
