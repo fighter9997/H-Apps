@@ -111,8 +111,11 @@ jobs:
           PLAINSY_KEY_PASSWORD: ${{ secrets.PLAINSY_KEY_PASSWORD }}
           EXPECTED_CERT: DF054F4842BFBFED1652B7E398CE3A4842CB706195E380F77B8DAA7EEEE5B058
         run: |
-          if [ -z "$PLAINSY_KEYSTORE" ] || [ -z "$PLAINSY_KEY_PASSWORD" ]; then
-            echo "::notice::The PLAINSY_KEYSTORE and PLAINSY_KEY_PASSWORD secrets are not set, so no signed release draft was made."
+          missing=""
+          [ -n "$PLAINSY_KEYSTORE" ] || missing="$missing PLAINSY_KEYSTORE"
+          [ -n "$PLAINSY_KEY_PASSWORD" ] || missing="$missing PLAINSY_KEY_PASSWORD"
+          if [ -n "$missing" ]; then
+            echo "::notice::No signed release draft: this run cannot see the repository secret(s):$missing"
             exit 0
           fi
           version=$(sed -nE 's/^version: *([0-9.]+).*/\1/p' pubspec.yaml)
