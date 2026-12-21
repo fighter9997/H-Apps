@@ -302,6 +302,7 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
       - uses: actions/download-artifact@v4
         with:
           pattern: H-Voice-*
@@ -341,4 +342,12 @@ jobs:
           Speak in any app: hold the shortcut, talk, let go, and the text is typed. Arabic (including Iraqi) and English. Free, no account, no ads, and your voice never leaves your computer. The app isn't signed with a paid certificate, so Windows and macOS ask you to confirm the first time.
           NOTES
           sed -i 's/^          //' notes.md
-          gh release create "$tag" out/* --draft --title "$title" --notes-file notes.md --target "$GITHUB_SHA"
+          # GitHub refuses a release on an older commit once main has moved on, so
+          # use main's newest commit when H-Voice is the same there.
+          git fetch -q origin main
+          target=$(git rev-parse origin/main)
+          if [ "$target" != "$GITHUB_SHA" ] && ! git diff --quiet "$GITHUB_SHA" "$target" -- H-Voice; then
+            echo "main has newer H-Voice changes; the run for them makes the draft."
+            exit 0
+          fi
+          gh release create "$tag" out/* --draft --title "$title" --notes-file notes.md --target "$target"
