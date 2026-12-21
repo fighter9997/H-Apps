@@ -56,6 +56,9 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       H_FIRSTRUN: "1"
       SCREEN_SIZE: 1366x768
+      # H! Clip's engine versions: the same as in clip.yaml (checked below).
+      WHISPER_TAG: v1.9.6
+      LLAMA_TAG: b13558
     defaults:
       run:
         shell: bash
@@ -97,6 +100,29 @@ jobs:
           gh release download "$tag" -R "$GITHUB_REPOSITORY" -p '${{ matrix.asset }}' -D "$RUNNER_TEMP/inst"
           ls -l "$RUNNER_TEMP/inst"
           echo "WHAT=$APP $tag (published installer)" >> "$GITHUB_ENV"
+      # H! Clip carries two offline engines that clip.yaml builds before the installer.
+      - name: H! Clip engines (which build)
+        id: engines
+        if: steps.want.outputs.go == '1' && (inputs.source || 'build') == 'build' && matrix.app == 'H-Clip'
+        run: |
+          grep -q "WHISPER_TAG: $WHISPER_TAG" .github/workflows/clip.yaml && grep -q "LLAMA_TAG: $LLAMA_TAG" .github/workflows/clip.yaml \
+            || { echo "::error::Engine versions differ from clip.yaml: update WHISPER_TAG and LLAMA_TAG here"; exit 1; }
+          echo "key=$(node -p 'process.platform + "-" + process.arch')" >> "$GITHUB_OUTPUT"
+      - name: H! Clip engines (reuse clip.yaml's build)
+        id: enginecache
+        if: steps.engines.outputs.key
+        uses: actions/cache@v4
+        with:
+          path: H-Clip/engines/${{ steps.engines.outputs.key }}
+          key: engines-${{ steps.engines.outputs.key }}-${{ env.WHISPER_TAG }}-${{ env.LLAMA_TAG }}-${{ hashFiles('H-Clip/tools/build-engines.sh') }}
+      - name: H! Clip engines (build them when there is no saved build)
+        if: steps.engines.outputs.key && steps.enginecache.outputs.cache-hit != 'true'
+        working-directory: H-Clip
+        run: WORK="$RUNNER_TEMP/eng" tools/build-engines.sh "$WHISPER_TAG" "$LLAMA_TAG" "engines/${{ steps.engines.outputs.key }}"
+      - name: H! Clip engines (runnable)
+        if: steps.engines.outputs.key
+        working-directory: H-Clip
+        run: chmod +x engines/*/*/whisper-cli* engines/*/*/llama-server* || true; ls -R engines | head -20
       - name: Build the installer from this branch
         if: steps.want.outputs.go == '1' && (inputs.source || 'build') == 'build'
         working-directory: ${{ matrix.app }}
