@@ -1,7 +1,7 @@
 {
   "name": "h-clip",
   "productName": "H! Clip",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Long video in, short captioned clips out. Free, offline, no watermark.",
   "main": "src/main/main.js",
   "author": "H!",
