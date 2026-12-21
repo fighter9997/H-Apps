@@ -98,6 +98,60 @@ jobs:
           gh release create "plainsy-ci-build" out/*.apk --draft \
             --target "${GITHUB_SHA}" --title "$title" \
             --notes "Built from ${GITHUB_SHA}. Draft only: signed and published by hand."
+      - name: Sign the APKs with the H! key and put them on the release draft
+        # Only on main, and only once the owner has saved the H! Plainsy key as
+        # the PLAINSY_KEYSTORE (base64 of the .p12) and PLAINSY_KEY_PASSWORD
+        # secrets. Without them this step says so and stops, without failing.
+        # The certificate is pinned: a different key fails here instead of
+        # shipping APKs that cannot update the ones people already have.
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLAINSY_KEYSTORE: ${{ secrets.PLAINSY_KEYSTORE }}
+          PLAINSY_KEY_PASSWORD: ${{ secrets.PLAINSY_KEY_PASSWORD }}
+          EXPECTED_CERT: DF054F4842BFBFED1652B7E398CE3A4842CB706195E380F77B8DAA7EEEE5B058
+        run: |
+          if [ -z "$PLAINSY_KEYSTORE" ] || [ -z "$PLAINSY_KEY_PASSWORD" ]; then
+            echo "::notice::The PLAINSY_KEYSTORE and PLAINSY_KEY_PASSWORD secrets are not set, so no signed release draft was made."
+            exit 0
+          fi
+          version=$(sed -nE 's/^version: *([0-9.]+).*/\1/p' pubspec.yaml)
+          title="H! Plainsy $version"
+          # A published release is the owner's: never touch it. Bump the version for a new one.
+          if gh api "repos/${GITHUB_REPOSITORY}/releases/tags/plainsy-v$version" --jq '.draft' 2>/dev/null | grep -qx false; then
+            echo "plainsy-v$version is already published; bump the version in pubspec.yaml for a new release."
+            exit 0
+          fi
+          ks="$RUNNER_TEMP/h-plainsy.p12"
+          trap 'rm -f "$ks"' EXIT
+          printf '%s' "$PLAINSY_KEYSTORE" | base64 -d > "$ks"
+          signer=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          mkdir -p signed
+          for f in out/h-plainsy-*-unsigned-key.apk; do
+            abi=$(basename "$f" | sed -E 's/^h-plainsy-(.*)-unsigned-key\.apk$/\1/')
+            o="signed/H-Plainsy-$version-$abi.apk"
+            "$signer" sign --ks "$ks" --ks-type PKCS12 --ks-key-alias plainsy \
+              --ks-pass env:PLAINSY_KEY_PASSWORD --key-pass env:PLAINSY_KEY_PASSWORD \
+              --v1-signing-enabled false --v2-signing-enabled true --out "$o" "$f"
+            cert=$("$signer" verify --print-certs "$o" | sed -nE 's/.*certificate SHA-256 digest: //p' | head -1 | tr a-f A-F)
+            [ "$cert" = "$EXPECTED_CERT" ] || { echo "::error::$o is not signed with the H! Plainsy key"; exit 1; }
+          done
+          rm -f "$ks"
+          ls -l signed
+          gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --jq ".[] | select(.draft and .name == \"$title\") | .id" \
+            | xargs -r -I{} gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/{}"
+          cat > notes.md <<'NOTES'
+          يمسح البيانات المخفية من صورك، مثل الموقع ونوع الجهاز والتاريخ، ويخلي الصورة بنفس جودتها. ويصفّي النصوص المنسوخة من التنسيق. مجاني، بدون إعلانات، وكل شي يصير داخل جهازك بدون إنترنت.
+
+          - **أغلب الهواتف:** حمّل `arm64-v8a.apk`.
+          - **الهواتف القديمة:** `armeabi-v7a.apk`. و`x86_64.apk` للمحاكيات.
+          - أول مرة يطلب الهاتف تسمح بتثبيت التطبيقات من هذا المصدر.
+
+          Removes hidden data from your photos (location, device, date and more) and keeps them at full quality, and cleans the formatting from copied text. Free, no ads, and everything stays on your phone. Most phones need `arm64-v8a.apk`.
+          NOTES
+          sed -i 's/^          //' notes.md
+          gh release create "plainsy-v$version" signed/*.apk --draft --target "$GITHUB_SHA" \
+            --title "$title" --notes-file notes.md
 
   web:
     needs: test
