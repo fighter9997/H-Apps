@@ -78,6 +78,7 @@ test('first start: fresh profile, window not blank, starts fast', async () => {
   if (process.env.H_EXPECT_PROFILE) expect(ud).toContain(process.env.H_EXPECT_PROFILE);
   const report = await w.finish();
   report.case = 'first start'; report.windowMs = tWindow; report.readyMs = tReady;
+  console.log("machine:", JSON.stringify(report.machine));
   await app.close();
   watch.check(report, REPORT);
 });
@@ -121,7 +122,9 @@ test(`${N} phone photos with broken files: stop in the middle, then a full scan`
   console.log('result:', sum, '|', sub);
   // Every photo is looked at; the broken ones are counted and left alone, not a crash.
   expect(sub).toMatch(/ما گدرت أقراها/);
-  expect(await page.locator('.group').count()).toBeGreaterThanOrEqual(COPIES);
+  // Each photo with a copy and a WhatsApp version makes one group (the list shows them a page at a time).
+  expect(Number((sum.match(/(\d+)\s*مجموعة/) || [])[1] || 0)).toBeGreaterThanOrEqual(COPIES);
+  expect(await page.locator('.group').count()).toBeGreaterThan(0);
   await expect(page.locator('.thumb img').first()).toHaveAttribute('src', /^data:image\/jpeg/, { timeout: 60000 });
   await w.expectNotBlank('scan finished');
   const report = await w.finish(); report.case = 'big photo scan'; report.photos = N; report.broken = BROKEN;

@@ -87,6 +87,7 @@ test('first start: fresh profile, window not blank, starts fast', async () => {
   if (process.env.H_EXPECT_PROFILE) expect(ud).toContain(process.env.H_EXPECT_PROFILE);
   const report = await w.finish();
   report.case = 'first start'; report.windowMs = tWindow; report.readyMs = tReady;
+  console.log("machine:", JSON.stringify(report.machine));
   await app.close();
   watch.check(report, REPORT);
 });

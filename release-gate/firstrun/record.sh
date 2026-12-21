@@ -14,7 +14,9 @@ case "$cmd" in
     mkdir -p "$(dirname "$out")"
     case "$(uname -s)" in
       Linux) src=(-f x11grab -framerate 10 -video_size "${SCREEN_SIZE:-1366x768}" -i "${DISPLAY:-:99}") ;;
-      Darwin) src=(-f avfoundation -capture_cursor 1 -framerate 10 -i "${MAC_SCREEN:-1}:none") ;;
+      Darwin)
+        idx=$("$FF" -hide_banner -f avfoundation -list_devices true -i "" 2>&1 | sed -n 's/.*\[\([0-9]*\)\] Capture screen 0.*/\1/p' | head -1)
+        src=(-f avfoundation -capture_cursor 1 -framerate 10 -i "${idx:-1}:none") ;;
       *) src=(-f gdigrab -framerate 10 -draw_mouse 1 -i desktop) ;;
     esac
     "$FF" -hide_banner -loglevel error -y "${src[@]}" -c:v libx264 -preset ultrafast -crf 32 -pix_fmt yuv420p -f matroska "$out" </dev/null >"$out.log" 2>&1 &

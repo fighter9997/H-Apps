@@ -53,6 +53,19 @@ async function looksBlank(app) {
   return r;
 }
 
+// What the test really ran on: cores the app could use and its memory limit.
+function machine() {
+  const os = require('node:os');
+  const fs = require('node:fs');
+  let memLimit = null;
+  try {
+    const cg = fs.readFileSync('/proc/self/cgroup', 'utf8').trim().split(':').pop();
+    const v = fs.readFileSync(`/sys/fs/cgroup${cg}/memory.max`, 'utf8').trim();
+    if (v !== 'max') memLimit = `${Math.round(Number(v) / 1048576)} MB`;
+  } catch {}
+  return { platform: `${process.platform} ${os.release()} ${process.arch}`, cores: os.availableParallelism ? os.availableParallelism() : os.cpus().length, memory: `${Math.round(os.totalmem() / 1048576)} MB`, memLimit, gpuArgs: process.env.H_E2E_ARGS || '' };
+}
+
 async function start(app, page, { name = 'app' } = {}) {
   const state = { name, roundTrips: [], maxRoundTrip: 0, unresponsive: 0, stopped: false, blankChecks: [], progress: [] };
   await app.evaluate(({ BrowserWindow }) => {
@@ -110,6 +123,7 @@ async function start(app, page, { name = 'app' } = {}) {
       } catch {}
       const report = {
         name,
+        machine: machine(),
         rendererMaxGapMs: r.maxGap,
         rendererLongGapsMs: r.gaps,
         mainMaxRoundTripMs: state.maxRoundTrip,
