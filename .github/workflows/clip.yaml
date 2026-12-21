@@ -14,6 +14,11 @@ on:
     paths: ["H-Clip/**", "!H-Clip/eval/**", ".github/workflows/clip.yaml"]
   workflow_call:
   workflow_dispatch:
+    inputs:
+      print_recording:
+        description: "Also print the first-run screen recordings into the log (base64), for reading where artifacts can't be downloaded"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -164,9 +169,21 @@ jobs:
         env:
           H_CLIP_EXECUTABLE: ${{ github.workspace }}/H-Clip/${{ matrix.exe }}
           H_CLIP_SHOTS: ${{ github.workspace }}/H-Clip/e2e-results/screens
+          # The first-run test records the real screen (Windows and Linux).
+          H_CLIP_RECORD: ${{ github.workspace }}/H-Clip/e2e-results/recordings
         run: |
           test -f "$H_CLIP_EXECUTABLE"
           ${{ matrix.wrap }} npm run test:e2e
+      - name: Print the first-run screen recording into the log
+        if: always() && inputs.print_recording
+        shell: bash
+        run: |
+          for f in e2e-results/recordings/*.mp4; do
+            [ -f "$f" ] || continue
+            echo "REC-BEGIN $(basename "$f")"
+            base64 -w 76 "$f" | sed 's/^/REC:/'
+            echo "REC-END"
+          done
       - name: The built app carries working engines
         shell: bash
         run: |
@@ -256,5 +273,9 @@ jobs:
           A long video in, short vertical clips with animated Arabic and English captions out. Free, no watermark, runs on your computer; the internet is needed once, to download the speech model. The app isn't signed with a paid certificate, so Windows and macOS ask you to confirm the first time you open it.
           NOTES
           sed -i 's/^          //' notes.md
+          # What changed in this version, when release-notes/<version>.md says.
+          if [ -f "release-notes/$version.md" ]; then
+            { cat "release-notes/$version.md"; echo; cat notes.md; } > notes2.md && mv notes2.md notes.md
+          fi
           gh release create "clip-v$version" out/* --draft --target "$GITHUB_SHA" \
             --title "$title" --notes-file notes.md

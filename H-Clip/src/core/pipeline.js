@@ -64,10 +64,21 @@ async function analyze(opts, { base, onUpdate, signal } = {}) {
 
   // 1. models
   const need = [...new Set([findModel, captionModel, ...(opts.smart && opts.llmModel ? [opts.llmModel] : [])])];
-  for (const id of need) {
-    if (models.isReady(base, id)) continue;
-    send('download', 0, { model: id });
-    await models.download(base, id, { signal, onProgress: ({ received, total }) => send('download', total ? received / total : 0, { model: id, received, total }) });
+  // Progress counts the bytes of every model still to fetch, so the bar moves
+  // evenly across them and the screen shows one "x / y MB".
+  const missing = need.filter((id) => !models.isReady(base, id));
+  const allBytes = missing.reduce((n, id) => n + (models.spec(id).size || 0), 0);
+  let doneBytes = 0;
+  for (const id of missing) {
+    send('download', allBytes ? doneBytes / allBytes : 0, { model: id, received: doneBytes, total: allBytes });
+    await models.download(base, id, {
+      signal,
+      onProgress: (p) => {
+        const received = doneBytes + p.received;
+        send('download', allBytes ? received / allBytes : 0, { model: id, received, total: allBytes, speed: p.speed, retry: p.retry, retries: p.retries });
+      },
+    });
+    doneBytes += models.spec(id).size || 0;
   }
   check();
 

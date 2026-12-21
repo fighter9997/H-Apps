@@ -58,6 +58,14 @@ function createWindow() {
   });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
+  // If the window's page dies (out of memory, a GPU fault), it would stay an
+  // empty frame. Stop the running task (a model download continues from where
+  // it stopped next time) and load the page again.
+  win.webContents.on('render-process-gone', (_e, d) => {
+    console.error('H! Clip: window page stopped:', d.reason);
+    if (task) task.ctrl.abort();
+    if (d.reason !== 'clean-exit' && win && !win.isDestroyed()) setTimeout(() => !win.isDestroyed() && win.webContents.reload(), 500);
+  });
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
 }
 
@@ -81,7 +89,10 @@ function defaultOutDir() {
 }
 
 function modelStatus() {
-  return Object.fromEntries(Object.entries(models.MODELS).map(([id, m]) => [id, { kind: m.kind, size: m.size, ready: models.isReady(base(), id) }]));
+  return Object.fromEntries(Object.keys(models.MODELS).map((id) => {
+    const m = models.spec(id);
+    return [id, { kind: m.kind, size: m.size, ready: models.isReady(base(), id) }];
+  }));
 }
 
 function send(channel, payload) {
