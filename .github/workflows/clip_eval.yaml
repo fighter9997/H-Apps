@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       part:
-        description: "all, iraqi (real Iraqi dialect accuracy + Arabic long-video search), speed, longfix, longbeam, longapp, longapp-greedy, arabic, sums, smartcheck, or highlights2"
+        description: "all, iraqi (real Iraqi dialect accuracy + Arabic long-video search), speed, longfix, longbeam, longapp, longapp-greedy, arabic, confidence, sums, smartcheck, or highlights2"
         default: all
 
 permissions:
@@ -544,6 +544,69 @@ jobs:
             python3 asr.py ar-${{ matrix.tag }}-$set models/m.bin d-$set ar --json-out
           done
           grep -h RESULT -r . --include=*.log || true
+
+  confidence:
+    # Do the app's "not sure" marks land on the wrong words? The app's own
+    # speech path and the models it ships: the Arabic dialect model for
+    # Arabic, turbo for English. Same held-out clips as the accuracy tests.
+    name: confidence ${{ matrix.lang }}
+    if: inputs.part == 'confidence'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 170
+    permissions:
+      contents: write # to read the draft model release clip-models-v1
+    strategy:
+      fail-fast: false
+      matrix:
+        lang: [ar, en]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+      - run: pip install -q huggingface_hub pyarrow
+      - uses: actions/cache@v4
+        with: { path: H-Clip/eval/whisper.cpp/build/bin, key: "whisper-${{ env.WHISPER_TAG }}-avx2" }
+      - run: ./build_whisper.sh
+      - name: Model
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          mkdir -p models
+          if [ "${{ matrix.lang }}" = ar ]; then
+            gh release download clip-models-v1 -R "${{ github.repository }}" -p ggml-ar-dialectal-v2-q5_0.bin -D models
+            echo "325b7dc691ac04174d91abbd58af74543236a146b87ea2f2f9ecfd9b260a9b6a  models/ggml-ar-dialectal-v2-q5_0.bin" | sha256sum -c
+            mv models/ggml-ar-dialectal-v2-q5_0.bin models/m.bin
+          else
+            curl -sSfL --retry 8 --retry-all-errors --retry-delay 30 -o models/m.bin "$MODEL_BASE/ggml-large-v3-turbo-q5_0.bin"
+          fi
+          ls -l models
+      - name: Test speech
+        run: |
+          if [ "${{ matrix.lang }}" = ar ]; then
+            python3 data.py fleurs ar_eg d-fleurs 30
+            python3 data.py parquet karimBD/Iraqi_shiekh_hara_sawtarabi_MediaSpeech d-media 30
+            python3 data.py parquet xtz999/iraqi_arabic_speech_youssef d-iqread 30
+            FILTER='language=iraq|عراق|IQ' python3 data.py parquet oddadmix/dialectal-arabic-lahgtna-v2 d-lahgtna 40 transcript_text
+            python3 data.py concat karimBD/Iraqi_shiekh_hara_sawtarabi_MediaSpeech d-long 15
+          else
+            python3 data.py fleurs en_us d-fleurs 30
+            python3 data.py tedlium d-ted 2
+          fi
+      - name: Transcribe with the app's code, then score words and marks
+        run: |
+          printf '#!/bin/sh\nexec node "$(dirname "$0")/app_cli.js" "$@"\n' > app_whisper.sh && chmod +x app_whisper.sh
+          export H_CLIP_WHISPER="$PWD/whisper.cpp/build/bin/whisper-cli"
+          export WHISPER_CLI="$PWD/app_whisper.sh"
+          names=""
+          for d in d-*; do
+            n="conf-${{ matrix.lang }}-${d#d-}"
+            python3 asr.py "$n" models/m.bin "$d" ${{ matrix.lang }} --json-out | grep -E '^(RESULT|FAILED)'
+            names="$names $n"
+          done
+          python3 confidence.py $names
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "confidence-${{ matrix.lang }}", path: H-Clip/eval/results, retention-days: 14 }
 
   sums:
     # Size and SHA-256 that Hugging Face reports for more model files.

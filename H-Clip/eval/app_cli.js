@@ -16,7 +16,7 @@ const val = (k) => (args.includes(k) ? args[args.indexOf(k) + 1] : undefined);
     language: val('-l') || 'auto',
     greedy: args.includes('--greedy'),
   });
-  fs.writeFileSync(`${val('-of')}.json`, JSON.stringify({ transcription: r.words.map((w) => ({ text: w.w })) }));
+  fs.writeFileSync(`${val('-of')}.json`, JSON.stringify({ transcription: r.words.map((w) => (w.p === undefined ? { text: w.w } : { text: w.w, p: w.p })) }));
   process.stderr.write(`app path: ${r.words.length} words in ${((Date.now() - t) / 1000).toFixed(1)} s\n`);
 })().catch((e) => {
   process.stderr.write(String(e && e.stack ? e.stack : e));
