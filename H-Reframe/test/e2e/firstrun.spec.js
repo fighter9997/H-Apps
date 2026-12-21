@@ -128,6 +128,8 @@ test('big video, every platform: honest progress, stop in the middle, then finis
   }
 
   // 2. Start again and let it finish, watching every job's percent.
+  // Videos that were finished before the stop stay; the new run writes its own files next to them.
+  const before = new Set(fs.existsSync(out) ? fs.readdirSync(out) : []);
   await page.click('#exportBtn');
   const last = {};
   let lastChange = Date.now();
@@ -153,13 +155,23 @@ test('big video, every platform: honest progress, stop in the middle, then finis
     await page.waitForTimeout(1000);
   }
   await w.expectNotBlank('export finished');
-  const files = fs.readdirSync(out).filter((f) => f.endsWith('.mp4'));
+  // Every platform gets the whole video. Stories takes 60 seconds at most, so it comes in parts.
+  const files = fs.readdirSync(out).filter((f) => f.endsWith('.mp4') && !before.has(f));
   const boxes = await page.locator('#platforms input').count();
-  expect(files.length).toBe(boxes);
+  const full = MINUTES * 60;
+  const partsWanted = full > 60 ? Math.ceil(full / 60 - 1 / 60) : 0;
+  let whole = 0, parts = 0, total = 0;
   for (const f of files) {
     const o = await probe(path.join(out, f));
-    expect(Math.abs(o.duration - MINUTES * 60), `${f} has the full length`).toBeLessThan(2);
+    expect(o.width > 0, `${f} is a real video`).toBe(true);
+    total += o.duration;
+    if (/ part \d+/.test(f)) { parts += 1; expect(o.duration, `${f} fits a story`).toBeLessThanOrEqual(61); }
+    else { whole += 1; expect(Math.abs(o.duration - full), `${f} has the full length`).toBeLessThan(2); }
   }
+  console.log(`new files: ${files.length} (${whole} whole, ${parts} story parts)`);
+  expect(whole, 'one whole video for every platform without a length limit').toBe(boxes - (partsWanted ? 1 : 0));
+  expect(parts, 'the stories parts').toBe(partsWanted);
+  expect(Math.abs(total - boxes * full), 'nothing is missing from the parts').toBeLessThan(2 * files.length);
   const report = await w.finish(); report.case = 'big video export';
   await app.close();
   watch.check(report, REPORT);

@@ -90,7 +90,10 @@
       "category": "Graphics",
       "icon": "resources/icon.png"
     },
-    "publish": null
+    "publish": null,
+    "toolsets": {
+      "appimage": "1.0.3"
+    }
   },
   "desktopName": "h-twins.desktop"
 }

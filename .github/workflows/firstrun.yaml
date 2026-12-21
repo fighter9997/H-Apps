@@ -86,7 +86,7 @@ jobs:
 
       # ---------- the installer ----------
       - name: Get the published installer
-        if: steps.want.outputs.go == '1' && inputs.source != 'build'
+        if: steps.want.outputs.go == '1' && (inputs.source || 'build') != 'build'
         run: |
           prefix=$(echo "${APP#H-}" | tr 'A-Z' 'a-z')
           tag=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=50" --jq "[.[] | select(.draft|not) | select(.tag_name|test(\"^${prefix}-v\"))][0].tag_name")
@@ -96,7 +96,7 @@ jobs:
           ls -l "$RUNNER_TEMP/inst"
           echo "WHAT=$APP $tag (published installer)" >> "$GITHUB_ENV"
       - name: Build the installer from this branch
-        if: steps.want.outputs.go == '1' && inputs.source == 'build'
+        if: steps.want.outputs.go == '1' && (inputs.source || 'build') == 'build'
         working-directory: ${{ matrix.app }}
         run: |
           npm run ${{ matrix.dist }}
@@ -203,23 +203,26 @@ jobs:
               Xvfb :99 -screen 0 1366x768x24 >/dev/null 2>&1 & sleep 2
               export DISPLAY=:99
               bash ../release-gate/firstrun/record.sh start "$rec"
-              echo "COND=Ubuntu 24.04, 2 cores, 2 GB memory, no GPU, 1366x768, Arabic HOME, 8 Mbit/s line cut for 4 min" >> "$GITHUB_ENV"
-              # Slow line for everything leaving the machine.
-              dev=$(ip route show default | awk '{print $5; exit}')
-              sudo modprobe sch_netem 2>/dev/null || { sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)" >/dev/null && sudo modprobe sch_netem; }
-              if sudo tc qdisc add dev "$dev" root netem rate 8mbit delay 150ms; then echo "NET=slow line on" >> "$GITHUB_ENV"; else echo "NET=could not slow the line (tc failed): not tested" >> "$GITHUB_ENV"; fi
-              export H_NET_CUT="sudo tc qdisc change dev $dev root netem loss 100%"
-              export H_NET_RESTORE="sudo tc qdisc change dev $dev root netem rate 8mbit delay 150ms"
+              # Slow line in both directions (downloads too), then measured, not assumed.
+              net=../release-gate/firstrun/net.sh
+              if sudo bash $net on 8mbit; then speed=$(sudo bash $net measure); line="line measured at $speed Mbit/s down, cut for 4 min in the middle"; else line="could not slow the line: not tested"; fi
+              echo "NET=$line" >> "$GITHUB_ENV"
+              echo "COND=Ubuntu 24.04, 2 cores, 2 GB memory, no GPU, 1366x768, Arabic HOME, $line" >> "$GITHUB_ENV"
+              export H_NET_CUT="sudo bash $PWD/$net cut"
+              export H_NET_RESTORE="sudo bash $PWD/$net back"
               export H_NET_CUT_S=240
               # 2 cores and 2 GB for the app and the test, as on an old laptop.
               sudo --preserve-env systemd-run --scope -q -p MemoryMax=2G -p MemorySwapMax=0 -p AllowedCPUs=0,1 \
                 runuser -u runner --preserve-environment -- env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_CACHE_HOME -u XDG_STATE_HOME HOME="$UHOME" PATH="$PATH" npx playwright test --config test/e2e/playwright.config.js firstrun.spec.js
               code=$?
-              sudo tc qdisc del dev "$dev" root || true
+              sudo bash $net off
               ;;
             Windows)
               bash ../release-gate/firstrun/record.sh start "$rec"
-              echo "COND=Windows Server (runner), 2 cores, no GPU, Arabic AppData and Temp, installed into C:\\برامج تجربة, full-speed internet" >> "$GITHUB_ENV"
+              echo "COND=Windows Server (runner), 2 cores, no GPU, Arabic AppData and Temp, installed into C:\\برامج تجربة, full-speed internet, the app's internet blocked for 4 min in the middle" >> "$GITHUB_ENV"
+              # A cut on Windows: the firewall blocks the app itself, both ways.
+              export H_NET_CUT="New-NetFirewallRule -DisplayName h-cut-out -Direction Outbound -Action Block -Program '$APP_EXE' | Out-Null; New-NetFirewallRule -DisplayName h-cut-in -Direction Inbound -Action Block -Program '$APP_EXE' | Out-Null"
+              export H_NET_RESTORE="Remove-NetFirewallRule -DisplayName h-cut-out,h-cut-in"
               # 2 CPU cores for the test and everything it starts.
               pwsh -NoProfile -Command '$p = Start-Process -FilePath cmd.exe -ArgumentList "/c","npx playwright test --config test/e2e/playwright.config.js firstrun.spec.js" -NoNewWindow -PassThru; $p.ProcessorAffinity = 3; $p.WaitForExit(); exit $p.ExitCode'
               code=$?
@@ -235,6 +238,17 @@ jobs:
       - name: Stop recording
         if: always() && steps.want.outputs.go == '1'
         run: bash release-gate/firstrun/record.sh stop "$REC" "$WHAT | ${{ matrix.name }} | $COND" || true
+      - name: Print the screen video into the log
+        # Where the artifact store can't be reached, the video can still be read from here.
+        if: always()
+        shell: bash
+        run: |
+          for f in out/screen-*.mp4; do
+            [ -f "$f" ] || continue
+            echo "REC-BEGIN $(basename "$f") $(wc -c < "$f")"
+            base64 -w 76 "$f" | sed 's/^/REC:/'
+            echo "REC-END"
+          done
       - name: Report
         if: always() && steps.want.outputs.go == '1'
         run: |
@@ -244,11 +258,12 @@ jobs:
             echo "- Conditions: ${COND:-}"
             [ -n "${APPIMAGE_PLAIN:-}" ] && echo "- AppImage started with a double-click equivalent: $APPIMAGE_PLAIN"
             [ -n "${NET:-}" ] && echo "- Network: $NET"
-            ls out/*.txt 2>/dev/null | while read -r f; do echo "- $(cat "$f")"; done
+            for f in out/*.txt; do [ -f "$f" ] && echo "- $(cat "$f")"; done
             if [ -f out/firstrun.json ]; then
               node -e "for (const r of require('./out/firstrun.json')) console.log('- ' + r.case + ': longest window pause ' + r.rendererMaxGapMs + ' ms, main ' + r.mainMaxRoundTripMs + ' ms' + (r.readyMs ? ', ready after ' + r.readyMs + ' ms' : '') + (r.problems.length ? ' — ' + r.problems.join('; ') : ''))"
             fi
           } | tee -a "$GITHUB_STEP_SUMMARY"
+          exit 0
       - name: Keep the videos and results
         if: always() && steps.want.outputs.go == '1'
         uses: actions/upload-artifact@v4
@@ -279,14 +294,14 @@ jobs:
           sudo apt-get install -y -qq xvfb ffmpeg imagemagick webkit2gtk-driver libwebkit2gtk-4.1-0 libayatana-appindicator3-1 libxdo3 dbus-x11 >/dev/null
           cargo install tauri-driver --locked --quiet
       - name: Get the published installers
-        if: inputs.source != 'build'
+        if: (inputs.source || 'build') != 'build'
         run: |
           tag=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=50" --jq '[.[] | select(.draft|not) | select(.tag_name|test("^voice-v"))][0].tag_name')
           mkdir -p "$RUNNER_TEMP/inst"
           gh release download "$tag" -R "$GITHUB_REPOSITORY" -p '*.deb' -p '*.AppImage' -D "$RUNNER_TEMP/inst"
           echo "WHAT=H-Voice $tag (published installer)" >> "$GITHUB_ENV"
       - name: Build the installers from this branch
-        if: inputs.source == 'build'
+        if: (inputs.source || 'build') == 'build'
         run: |
           sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev libxdo-dev patchelf >/dev/null
           cd H-Voice/app && npm ci && GGML_NATIVE=OFF npx tauri build
@@ -310,12 +325,11 @@ jobs:
           Xvfb :99 -screen 0 1366x768x24 >/dev/null 2>&1 & sleep 2
           export DISPLAY=:99
           bash release-gate/firstrun/record.sh start "$PWD/out/screen-H-Voice-Linux.mkv"
-          dev=$(ip route show default | awk '{print $5; exit}')
-          sudo modprobe sch_netem 2>/dev/null || { sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)" >/dev/null && sudo modprobe sch_netem; }
-          if sudo tc qdisc add dev "$dev" root netem rate 2mbit delay 150ms; then net="2 Mbit/s, cut for 4 min at 20%"; else net="could not slow the line: not tested"; fi
-          echo "COND=Ubuntu 24.04, 2 cores, 2 GB memory, no GPU, 1366x768, Arabic HOME, $net" >> "$GITHUB_ENV"
-          export H_NET_CUT="sudo tc qdisc change dev $dev root netem loss 100%"
-          export H_NET_RESTORE="sudo tc qdisc change dev $dev root netem rate 2mbit delay 150ms"
+          net=release-gate/firstrun/net.sh
+          if sudo bash $net on 2mbit; then speed=$(sudo bash $net measure); line="line measured at $speed Mbit/s down, cut for 4 min at 20%"; else line="could not slow the line: not tested"; fi
+          echo "COND=Ubuntu 24.04, 2 cores, 2 GB memory, no GPU, 1366x768, Arabic HOME, $line" >> "$GITHUB_ENV"
+          export H_NET_CUT="sudo bash $PWD/$net cut"
+          export H_NET_RESTORE="sudo bash $PWD/$net back"
           export H_NET_CUT_S=240 H_VOICE_APP=/usr/bin/h-voice
           export H_SCREEN_COLOURS="import -display :99 -window root png:- | convert png:- -scale 120x68! -depth 5 -format %k info:"
           set +e
@@ -323,7 +337,7 @@ jobs:
             runuser -u runner --preserve-environment -- env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_CACHE_HOME -u XDG_STATE_HOME HOME="$h" PATH="$PATH:$HOME/.cargo/bin" \
             dbus-run-session -- bash -c 'tauri-driver > "$0/tauri-driver.log" 2>&1 & sleep 2; node release-gate/firstrun/voice-firstrun.mjs "$0/voice-firstrun.json"' "$PWD/out"
           code=$?
-          sudo tc qdisc del dev "$dev" root || true
+          sudo bash $net off
           ls -l "$h/.local/share/app.h-apps.voice/models" 2>/dev/null || true
           exit $code
       - name: This branch's downloader on the same bad line (the code the next version uses)
@@ -331,19 +345,31 @@ jobs:
         id: branch
         run: |
           cargo build --release -p hvoice-cli --manifest-path H-Voice/Cargo.toml -q
-          dev=$(ip route show default | awk '{print $5; exit}')
-          sudo tc qdisc add dev "$dev" root netem rate 2mbit delay 150ms
+          net=release-gate/firstrun/net.sh
+          sudo bash $net on 2mbit
+          echo "line measured at $(sudo bash $net measure) Mbit/s down"
           dir="$RUNNER_TEMP/نماذج"
-          ( sleep 90; echo "cut"; sudo tc qdisc change dev "$dev" root netem loss 100%; sleep 240; echo "back"; sudo tc qdisc change dev "$dev" root netem rate 2mbit delay 150ms ) &
+          ( sleep 90; echo "cut"; sudo bash $net cut; sleep 240; echo "back"; sudo bash $net back ) &
           set +e
           timeout 1500 H-Voice/target/release/hvoice-cli download base --dir "$dir" 2>&1 | tee out/branch-download.log
           code=${PIPESTATUS[0]}
-          sudo tc qdisc del dev "$dev" root || true
+          sudo bash $net off
           ls -l "$dir"
           exit $code
       - name: Stop recording
         if: always()
         run: bash release-gate/firstrun/record.sh stop "$PWD/out/screen-H-Voice-Linux.mkv" "$WHAT | Linux | $COND" || true
+      - name: Print the screen video into the log
+        # Where the artifact store can't be reached, the video can still be read from here.
+        if: always()
+        shell: bash
+        run: |
+          for f in out/screen-*.mp4; do
+            [ -f "$f" ] || continue
+            echo "REC-BEGIN $(basename "$f") $(wc -c < "$f")"
+            base64 -w 76 "$f" | sed 's/^/REC:/'
+            echo "REC-END"
+          done
       - name: Report
         if: always()
         run: |
@@ -352,10 +378,11 @@ jobs:
             echo "### $WHAT on Linux: ${{ steps.run.outcome }}"
             echo "- Conditions: ${COND:-}"
             echo "- AppImage started with a double-click equivalent: ${APPIMAGE_PLAIN:-}"
-            ls out/*.txt 2>/dev/null | while read -r f; do echo "- $(cat "$f")"; done
+            for f in out/*.txt; do [ -f "$f" ] && echo "- $(cat "$f")"; done
             echo "- This branch's downloader, same line, cut 4 min: ${{ steps.branch.outcome }} ($(tail -1 out/branch-download.log 2>/dev/null))"
             [ -f out/voice-firstrun.json ] && node -e "const r=require('./out/voice-firstrun.json'); console.log('- tries: ' + r.tries + ', messages: ' + JSON.stringify(r.messages) + (r.problems.length ? ' — ' + r.problems.join('; ') : ''))"
           } | tee -a "$GITHUB_STEP_SUMMARY"
+          exit 0
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: firstrun-H-Voice-Linux, path: out, retention-days: 30 }
@@ -429,7 +456,19 @@ jobs:
           set +e
           bash release-gate/firstrun/record.sh stop "$PWD/out/screen-H-Voice-${{ runner.os }}.mkv" "$WHAT | ${{ matrix.name }} | first start only"
           echo "### $WHAT on ${{ matrix.name }}: first start ${{ steps.run.outcome }} (the model download is tested on Linux)" | tee -a "$GITHUB_STEP_SUMMARY"
-          ls out/*.txt 2>/dev/null | while read -r f; do echo "- $(cat "$f")"; done | tee -a "$GITHUB_STEP_SUMMARY"
+          for f in out/*.txt; do [ -f "$f" ] && echo "- $(cat "$f")"; done | tee -a "$GITHUB_STEP_SUMMARY"
+          exit 0
+      - name: Print the screen video into the log
+        # Where the artifact store can't be reached, the video can still be read from here.
+        if: always()
+        shell: bash
+        run: |
+          for f in out/screen-*.mp4; do
+            [ -f "$f" ] || continue
+            echo "REC-BEGIN $(basename "$f") $(wc -c < "$f")"
+            base64 -w 76 "$f" | sed 's/^/REC:/'
+            echo "REC-END"
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "firstrun-H-Voice-${{ matrix.name }}", path: out, retention-days: 30 }

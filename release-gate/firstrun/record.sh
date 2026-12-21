@@ -19,7 +19,13 @@ case "$cmd" in
         src=(-f avfoundation -capture_cursor 1 -framerate 10 -i "${idx:-1}:none") ;;
       *) src=(-f gdigrab -framerate 10 -draw_mouse 1 -i desktop) ;;
     esac
-    "$FF" -hide_banner -loglevel error -y "${src[@]}" -c:v libx264 -preset ultrafast -crf 32 -pix_fmt yuv420p -f matroska "$out" </dev/null >"$out.log" 2>&1 &
+    enc=(-c:v libx264 -preset ultrafast -crf 32 -pix_fmt yuv420p -f matroska "$out")
+    case "$(uname -s)" in
+      Linux|Darwin) "$FF" -hide_banner -loglevel error -y "${src[@]}" "${enc[@]}" </dev/null >"$out.log" 2>&1 & ;;
+      # Windows has no Ctrl+C for a background process: ffmpeg reads "q" from a file instead,
+      # so the video is closed properly and keeps its last seconds.
+      *) : > "$out.ctl"; ( tail -f "$out.ctl" | { "$FF" -hide_banner -loglevel error -y "${src[@]}" "${enc[@]}" >"$out.log" 2>&1; touch "$out.done"; } ) & ;;
+    esac
     echo $! > "$pidf"
     sleep 4
     if ! kill -0 "$(cat "$pidf")" 2>/dev/null; then
@@ -31,8 +37,15 @@ case "$cmd" in
   stop)
     if [ -f "$pidf" ]; then
       p=$(cat "$pidf")
-      if [ "$(uname -s)" = Linux ] || [ "$(uname -s)" = Darwin ]; then kill -INT "$p" 2>/dev/null; else taskkill //PID "$p" //T //F >/dev/null 2>&1 || kill "$p" 2>/dev/null; fi
-      for i in $(seq 1 20); do kill -0 "$p" 2>/dev/null || break; sleep 1; done
+      if [ "$(uname -s)" = Linux ] || [ "$(uname -s)" = Darwin ]; then
+        kill -INT "$p" 2>/dev/null
+        for i in $(seq 1 20); do kill -0 "$p" 2>/dev/null || break; sleep 1; done
+      else
+        printf 'q\n' >> "$out.ctl"
+        for i in $(seq 1 20); do [ -f "$out.done" ] && break; sleep 1; done
+        [ -f "$out.done" ] || taskkill //IM ffmpeg.exe //F >/dev/null 2>&1
+        kill "$p" 2>/dev/null; taskkill //IM tail.exe //F >/dev/null 2>&1 || true
+      fi
     fi
     [ -s "$out" ] || { echo "No screen recording was made." | tee -a "$out.txt"; exit 0; }
     mp4="${out%.mkv}.mp4"
