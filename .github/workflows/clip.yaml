@@ -164,6 +164,8 @@ jobs:
         env:
           H_CLIP_EXECUTABLE: ${{ github.workspace }}/H-Clip/${{ matrix.exe }}
           H_CLIP_SHOTS: ${{ github.workspace }}/H-Clip/e2e-results/screens
+          # The first-run test records the real screen (Windows and Linux).
+          H_CLIP_RECORD: ${{ github.workspace }}/H-Clip/e2e-results/recordings
         run: |
           test -f "$H_CLIP_EXECUTABLE"
           ${{ matrix.wrap }} npm run test:e2e

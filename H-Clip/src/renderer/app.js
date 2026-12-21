@@ -296,7 +296,8 @@
     if (!t.total) return '';
     if (t.retry) return T.dlRetry(t.retry, t.retries);
     const sp = t.speed >= 1e5 ? ` · ${(t.speed / 1e6).toFixed(1)} MB/s` : '';
-    return `${mb(t.received)} / ${mb(t.total)} MB${sp}`;
+    // Kept left-to-right inside the Arabic screen, or the numbers swap places.
+    return `\u2066${mb(t.received)} / ${mb(t.total)} MB${sp}\u2069`;
   }
   // Progress arrives several times a second. The screen is built once per
   // stage and only the numbers change after that: rebuilding it on every

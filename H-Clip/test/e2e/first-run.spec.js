@@ -14,7 +14,40 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
+const { spawn } = require('node:child_process');
 const { ffmpegPath } = require('../../src/core/ffmpeg');
+const RECORD = process.env.H_CLIP_RECORD;
+
+// Records the real screen, not a picture made by the test.
+function startRecording() {
+  if (!RECORD) return null;
+  let input;
+  if (process.platform === 'win32') input = ['-f', 'gdigrab', '-framerate', '15', '-draw_mouse', '1', '-i', 'desktop'];
+  else if (process.platform === 'linux' && process.env.DISPLAY) input = ['-f', 'x11grab', '-framerate', '15', '-i', process.env.DISPLAY];
+  else return null;
+  fs.mkdirSync(RECORD, { recursive: true });
+  const file = path.join(RECORD, `first-run-${process.platform}-${EXE ? 'built-app' : 'source'}.mp4`);
+  const p = spawn(ffmpegPath(), ['-hide_banner', '-loglevel', 'error', '-y', ...input, '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', file], { stdio: ['pipe', 'ignore', 'inherit'] });
+  p.on('error', (e) => console.error('screen recording failed to start:', e.message));
+  return { p, file };
+}
+async function stopRecording(r) {
+  if (!r) return;
+  try {
+    r.p.stdin.write('q');
+  } catch {}
+  await new Promise((resolve) => {
+    const t = setTimeout(() => {
+      r.p.kill();
+      resolve();
+    }, 20000);
+    r.p.on('exit', () => {
+      clearTimeout(t);
+      resolve();
+    });
+  });
+  console.log(`screen recording: ${r.file} (${fs.existsSync(r.file) ? fs.statSync(r.file).size : 0} bytes)`);
+}
 
 const ROOT = path.join(__dirname, '..', '..');
 const SHOTS = process.env.H_CLIP_SHOTS;
@@ -66,6 +99,9 @@ test('first run: model downloads over a slow connection that drops, and the wind
   const specs = path.join(work, 'specs.json');
   fs.writeFileSync(specs, JSON.stringify({ 'whisper-ar': { url: net.url, sha256: SHA, size: SIZE } }));
   const modelsHome = path.join(work, 'models-home'); // empty: a fresh install
+  const out = path.join(work, 'out');
+  const rec = startRecording();
+  if (rec) await new Promise((r) => setTimeout(r, 1500));
   const args = EXE ? [] : [ROOT];
   if (process.getuid && process.getuid() === 0) args.unshift('--no-sandbox');
   const app = await electron.launch({
@@ -76,7 +112,7 @@ test('first run: model downloads over a slow connection that drops, and the wind
   try {
     const page = await app.firstWindow();
     await page.waitForSelector('body[data-ready="1"]');
-    await page.evaluate(() => window.hclip.setSettings({ uiLang: 'en', theme: 'dark' }));
+    await page.evaluate((o) => window.hclip.setSettings({ uiLang: 'ar', theme: 'dark', outDir: o }), out);
     await page.reload();
     await page.waitForSelector('body[data-ready="1"]');
     await app.evaluate(({ dialog }, p) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [p] }); }, video);
@@ -85,7 +121,8 @@ test('first run: model downloads over a slow connection that drops, and the wind
     // Count progress messages reaching the window.
     await page.evaluate(() => { window.__updates = 0; window.hclip.onTask(() => window.__updates++); });
     await page.click('#go');
-    await expect(page.locator('.stages li.now')).toContainText('Downloading', { timeout: 15000 });
+    // The download row is the first stage on the list.
+    await expect(page.locator('.stages li:first-child.now')).toBeVisible({ timeout: 15000 });
     await page.evaluate(() => { window.__card = document.querySelector('.work-card'); });
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].maximize());
 
@@ -100,7 +137,7 @@ test('first run: model downloads over a slow connection that drops, and the wind
           const card = document.querySelector('.work-card');
           const r = card && card.getBoundingClientRect();
           return {
-            stage: (document.querySelector('.stages li.now span:nth-child(2)') || {}).textContent || '',
+            downloading: Boolean(document.querySelector('.stages li:first-child.now')),
             val: (document.querySelector('.stages li.now .val') || {}).textContent || '',
             pct: Number(((document.querySelector('#pct') || {}).textContent || '').replace('%', '')),
             same: card === window.__card,
@@ -111,14 +148,14 @@ test('first run: model downloads over a slow connection that drops, and the wind
         new Promise((_, rej) => setTimeout(() => rej(new Error('The window did not answer within 3 s')), 3000)),
       ]);
       if (s.clips) break;
-      if (!/Downloading/.test(s.stage)) {
+      if (!s.downloading) {
         await page.waitForTimeout(250);
         continue;
       }
       expect(s.visible, 'the progress card is on screen').toBe(true);
       expect(s.same, 'the card is updated in place, not rebuilt').toBe(true);
       seen.push(s);
-      if (/trying again/.test(s.val)) sawRetry = true;
+      if (/أعيد المحاولة/.test(s.val)) sawRetry = true;
       if (!shotTaken && s.pct >= 50 && SHOTS) {
         fs.mkdirSync(SHOTS, { recursive: true });
         await page.screenshot({ path: path.join(SHOTS, 'first-run-download.png') });
@@ -136,17 +173,29 @@ test('first run: model downloads over a slow connection that drops, and the wind
     expect(seen.some((s) => /\d+ \/ 25 MB/.test(s.val))).toBe(true);
     expect(sawRetry, 'the screen said it was trying again').toBe(true);
     // Once bytes flow again the retry message goes away.
-    expect(/trying again/.test(seen.at(-1).val)).toBe(false);
+    expect(/أعيد المحاولة/.test(seen.at(-1).val)).toBe(false);
 
     // Three connections: the drop and the silence each continued from where they stopped.
     expect(net.log.length).toBe(3);
-    expect(net.log[1].from).toBeGreaterThan(SIZE * 0.3);
-    expect(net.log[2].from).toBeGreaterThan(SIZE * 0.6);
+    // (how much arrived before each break depends on the system's network buffers)
+    expect(net.log[1].from).toBeGreaterThan(0);
+    expect(net.log[1].from).toBeLessThanOrEqual(SIZE * 0.36);
+    expect(net.log[2].from).toBeGreaterThan(net.log[1].from);
+    expect(net.log[2].from).toBeLessThanOrEqual(SIZE * 0.71);
 
     // Progress messages stay a few per second, not one per network packet.
     const updates = await page.evaluate(() => window.__updates);
     const secs = (net.log.at(-1).at - net.log[0].at) / 1000 + 10;
     expect(updates / secs).toBeLessThan(15);
+
+    // A finished clip: export the first one and check the file.
+    const boxes = page.locator('[data-pick]');
+    const n = await boxes.count();
+    for (let i = 1; i < n; i++) await boxes.nth(i).uncheck();
+    await page.click('#exportBtn');
+    await expect(page.locator('#exOpen')).toBeVisible({ timeout: 180000 });
+    expect(fs.readdirSync(out).filter((f) => f.endsWith('.mp4')).length).toBe(1);
+    if (rec) await page.waitForTimeout(2500);
 
     // The model on disk is the exact file.
     const f = path.join(modelsHome, 'models', 'ggml-ar-dialectal-v2-q5_0.bin');
@@ -155,5 +204,6 @@ test('first run: model downloads over a slow connection that drops, and the wind
   } finally {
     await app.close();
     net.server.close();
+    await stopRecording(rec);
   }
 });

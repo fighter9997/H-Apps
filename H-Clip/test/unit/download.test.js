@@ -77,7 +77,9 @@ test('download: a dropped connection is retried and continues from where it stop
     assert.ok(fs.readFileSync(p).equals(DATA));
     assert.equal(s.log.length, 2);
     assert.equal(s.log[0].from, 0);
-    assert.ok(s.log[1].from >= 1024 * 1024 - 64 * 1024, `resumed from ${s.log[1].from}`);
+    // It asks only for what is not on disk yet (how much arrived before the
+    // drop depends on the system's network buffers).
+    assert.ok(s.log[1].from > 0 && s.log[1].from <= 1024 * 1024 + 16 * 1024, `resumed from ${s.log[1].from}`);
     assert.ok(calls.some((c) => c.retry === 1), 'the screen is told about the retry');
   } finally {
     s.server.close();
