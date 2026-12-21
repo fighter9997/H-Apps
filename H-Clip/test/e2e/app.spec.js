@@ -86,9 +86,14 @@ test('long video to finished clips, Arabic interface', async () => {
 
     // Edit: title, style, trim by a sentence, framing.
     await page.fill('#ttl', 'السر اللي غيّر حياتي');
+    // The settings beside the player sit on three tabs: Edit, Captions, Format.
+    await page.click('[data-tab="captions"]');
     await page.locator('input[name=cstyle][value=glass]').check({ force: true });
+    await page.click('[data-tab="edit"]');
     await page.click('[data-trim="e+"]');
+    await page.click('[data-tab="format"]');
     await page.locator('input[name=framing][value=crop]').check({ force: true });
+    await page.click('[data-tab="edit"]');
     // Check the doubtful words one by one: fix the first, keep the second as it is.
     const unsure = page.locator('#words button.unsure');
     const before = await unsure.count();
@@ -127,6 +132,7 @@ test('long video to finished clips, Arabic interface', async () => {
     await expect(page.locator('#fixSame')).toHaveCount(0);
     await expect(shi).toHaveCount(0);
     await shot(page, 'ar-3b-review');
+    await page.click('[data-tab="format"]');
     await page.click('#truePv');
     await expect(page.locator('#truePvImg')).toHaveAttribute('src', /^data:image\/jpeg/, { timeout: 60000 });
     await shot(page, 'ar-4-edit');
