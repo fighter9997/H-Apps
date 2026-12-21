@@ -1,0 +1,257 @@
+name: H! first run
+
+# A new user's first run on a weak computer, for the H! desktop apps.
+# It installs the app from its REAL installer (the published release, or one
+# built from this branch) on fresh Windows, macOS (Apple silicon and Intel) and
+# Linux machines, then runs the app's test/e2e/firstrun.spec.js against the
+# installed app with: no GPU (software drawing), 2 CPU cores, 2 GB of memory
+# (Linux), a 1366x768 screen, an Arabic user name, Arabic file names, big real
+# files, and (Linux) a slow line that is cut in the middle of a download.
+# The whole screen is recorded. See docs/RELEASE-CHECKLIST.md.
+# Nothing is published from here.
+
+on:
+  # While the gate itself is being built, a push to its branch tests the published apps.
+  push:
+    branches: [firstrun-gate]
+    paths: [".github/workflows/firstrun.yaml", "release-gate/firstrun/**", "H-*/test/e2e/firstrun.spec.js"]
+  workflow_dispatch:
+    inputs:
+      app:
+        description: "App"
+        type: choice
+        options: [all, H-Reframe, H-Twins, H-Clip, H-Voice]
+        default: all
+      source:
+        description: "release = the published installers; build = build them from this branch"
+        type: choice
+        options: [release, build]
+        default: release
+  workflow_call:
+    inputs:
+      app: { type: string, required: true }
+      source: { type: string, default: build }
+
+permissions:
+  contents: read
+
+jobs:
+  electron:
+    name: ${{ matrix.app }} · ${{ matrix.name }}
+    if: inputs.app != 'H-Voice'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [H-Reframe, H-Twins, H-Clip]
+        name: [Windows, macOS Apple silicon, macOS Intel, Linux]
+        include:
+          - { name: Windows, os: windows-latest, asset: "*win-x64.exe", dist: dist:win }
+          - { name: macOS Apple silicon, os: macos-latest, asset: "*mac-arm64.dmg", dist: dist:mac }
+          - { name: macOS Intel, os: macos-15-intel, asset: "*mac-x64.dmg", dist: dist:mac }
+          - { name: Linux, os: ubuntu-24.04, asset: "*.AppImage", dist: dist:linux }
+    env:
+      APP: ${{ matrix.app }}
+      GH_TOKEN: ${{ github.token }}
+      H_FIRSTRUN: "1"
+      SCREEN_SIZE: 1366x768
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Skip apps not asked for
+        id: want
+        run: |
+          want="${{ inputs.app || 'all' }}"
+          if [ "$want" = all ] || [ "$want" = "$APP" ]; then echo go=1 >> "$GITHUB_OUTPUT"; else echo go=0 >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/checkout@v4
+        if: steps.want.outputs.go == '1'
+      - uses: actions/setup-node@v4
+        if: steps.want.outputs.go == '1'
+        with: { node-version: "22" }
+      - name: Test tools (Playwright, ffmpeg for test files)
+        if: steps.want.outputs.go == '1'
+        working-directory: ${{ matrix.app }}
+        run: npm ci
+      - name: Screen recorder
+        if: steps.want.outputs.go == '1'
+        run: |
+          case "$RUNNER_OS" in
+            Linux) sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg xvfb x11-utils imagemagick >/dev/null; echo "FFMPEG=ffmpeg" >> "$GITHUB_ENV" ;;
+            *) npm i --no-save --prefix "$RUNNER_TEMP/ff" ffmpeg-static@5.3.0 >/dev/null
+               f=$(node -p "require('$RUNNER_TEMP/ff/node_modules/ffmpeg-static'.replace(/\\\\/g,'/'))"); echo "FFMPEG=$f" >> "$GITHUB_ENV" ;;
+          esac
+
+      # ---------- the installer ----------
+      - name: Get the published installer
+        if: steps.want.outputs.go == '1' && inputs.source != 'build'
+        run: |
+          prefix=$(echo "${APP#H-}" | tr 'A-Z' 'a-z')
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=50" --jq "[.[] | select(.draft|not) | select(.tag_name|test(\"^${prefix}-v\"))][0].tag_name")
+          test -n "$tag" || { echo "No published release for $APP"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/inst"
+          gh release download "$tag" -R "$GITHUB_REPOSITORY" -p '${{ matrix.asset }}' -D "$RUNNER_TEMP/inst"
+          ls -l "$RUNNER_TEMP/inst"
+          echo "WHAT=$APP $tag (published installer)" >> "$GITHUB_ENV"
+      - name: Build the installer from this branch
+        if: steps.want.outputs.go == '1' && inputs.source == 'build'
+        working-directory: ${{ matrix.app }}
+        run: |
+          npm run ${{ matrix.dist }}
+          mkdir -p "$RUNNER_TEMP/inst"
+          cp dist/${{ matrix.asset }} "$RUNNER_TEMP/inst/"
+          echo "WHAT=$APP built from ${GITHUB_REF_NAME} $(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
+
+      # ---------- an Arabic user name ----------
+      - name: Arabic user profile (Windows)
+        if: steps.want.outputs.go == '1' && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $u = 'C:\Users\حسين تجربة'
+          foreach ($d in 'AppData\Roaming','AppData\Local','AppData\Local\Temp','Desktop') { New-Item -ItemType Directory -Force -Path (Join-Path $u $d) | Out-Null }
+          # Where Windows (and Electron) look for AppData: the user's shell folders.
+          $k = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders'
+          Set-ItemProperty $k -Name AppData -Value "$u\AppData\Roaming"
+          Set-ItemProperty $k -Name 'Local AppData' -Value "$u\AppData\Local"
+          [IO.File]::AppendAllText($env:GITHUB_ENV, "TEMP=$u\AppData\Local\Temp`nTMP=$u\AppData\Local\Temp`nH_EXPECT_PROFILE=حسين تجربة`n", [Text.UTF8Encoding]::new($false))
+      - name: Arabic user profile (Linux)
+        if: steps.want.outputs.go == '1' && runner.os == 'Linux'
+        run: |
+          h="/home/runner/حسين تجربة"
+          mkdir -p "$h"
+          { echo "UHOME=$h"; echo "H_EXPECT_PROFILE=حسين تجربة"; } >> "$GITHUB_ENV"
+
+      # ---------- install, like a person ----------
+      - name: Install (Windows, silent, into a folder with Arabic letters)
+        if: steps.want.outputs.go == '1' && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $inst = Get-ChildItem "$env:RUNNER_TEMP\inst\*.exe" | Select-Object -First 1
+          $dir = 'C:\برامج تجربة\' + $env:APP
+          $p = Start-Process -FilePath $inst.FullName -ArgumentList '/S', "/D=$dir" -Wait -PassThru
+          "installer exit code: $($p.ExitCode)"
+          Start-Sleep 3
+          Get-Process | Where-Object { $_.Path -like "$dir*" } | Stop-Process -Force -ErrorAction SilentlyContinue
+          $exe = Get-ChildItem $dir -Filter 'H! *.exe' | Where-Object { $_.Name -notlike 'Uninstall*' } | Select-Object -First 1
+          if (-not $exe) { Get-ChildItem $dir; throw "the app's .exe is not in $dir" }
+          "installed: $($exe.FullName)"
+          $var = 'H_' + $env:APP.Substring(2).ToUpper() + '_EXECUTABLE'
+          [IO.File]::AppendAllText($env:GITHUB_ENV, "$var=$($exe.FullName)`nAPP_EXE=$($exe.FullName)`n", [Text.UTF8Encoding]::new($false))
+      - name: Install (macOS, from the .dmg to Applications)
+        if: steps.want.outputs.go == '1' && runner.os == 'macOS'
+        run: |
+          dmg=$(ls "$RUNNER_TEMP"/inst/*.dmg | head -1)
+          hdiutil attach -nobrowse -readonly -mountpoint /Volumes/hinst "$dmg"
+          a=$(ls -d /Volumes/hinst/*.app | head -1)
+          cp -R "$a" /Applications/
+          hdiutil detach /Volumes/hinst
+          name=$(basename "$a" .app)
+          exe="/Applications/$name.app/Contents/MacOS/$name"
+          test -x "$exe"
+          var="H_$(echo "${APP#H-}" | tr 'a-z' 'A-Z')_EXECUTABLE"
+          { echo "$var=$exe"; echo "APP_EXE=$exe"; } >> "$GITHUB_ENV"
+      - name: Install (Linux AppImage) and start it the way a person would
+        if: steps.want.outputs.go == '1' && runner.os == 'Linux'
+        run: |
+          mkdir -p "$UHOME/تطبيقات"
+          img=$(ls "$RUNNER_TEMP"/inst/*.AppImage | head -1)
+          cp "$img" "$UHOME/تطبيقات/"
+          exe="$UHOME/تطبيقات/$(basename "$img")"
+          chmod +x "$exe"
+          Xvfb :98 -screen 0 1366x768x24 >/dev/null 2>&1 & sleep 2
+          # Double-click equivalent: no arguments, on a fresh Ubuntu, nothing extra installed.
+          set +e
+          DISPLAY=:98 HOME="$UHOME" timeout 25 "$exe" > "$RUNNER_TEMP/appimage-plain.log" 2>&1; code=$?
+          set -e
+          echo "exit code $code (124 = still running after 25 s, which is good)"; tail -5 "$RUNNER_TEMP/appimage-plain.log"
+          if [ $code = 124 ]; then echo "APPIMAGE_PLAIN=starts" >> "$GITHUB_ENV"; else echo "APPIMAGE_PLAIN=fails (exit $code): $(grep -m1 -iE 'fuse|sandbox|error' "$RUNNER_TEMP/appimage-plain.log" | cut -c1-160)" >> "$GITHUB_ENV"; fi
+          # What the README must tell users if it failed; then go on so the rest can be tested.
+          if grep -qi fuse "$RUNNER_TEMP/appimage-plain.log"; then sudo apt-get install -y -qq libfuse2t64 >/dev/null; fi
+          var="H_$(echo "${APP#H-}" | tr 'a-z' 'A-Z')_EXECUTABLE"
+          { echo "$var=$exe"; echo "APP_EXE=$exe"; } >> "$GITHUB_ENV"
+          if grep -qiE 'sandbox' "$RUNNER_TEMP/appimage-plain.log"; then echo "H_E2E_ARGS=--no-sandbox" >> "$GITHUB_ENV"; fi
+
+      # ---------- test files ----------
+      - name: Real Arabic speech for H! Clip (FLEURS)
+        if: steps.want.outputs.go == '1' && matrix.app == 'H-Clip'
+        run: |
+          python3 H-Voice/tools/ci/fleurs.py ar_eg "$RUNNER_TEMP/speech" 10
+          ls "$RUNNER_TEMP"/speech/*.wav | head -10 | while read -r f; do echo "file '$f'"; done > "$RUNNER_TEMP/speech/list.txt"
+          "$FFMPEG" -hide_banner -loglevel error -y -f concat -safe 0 -i "$RUNNER_TEMP/speech/list.txt" -ar 16000 -ac 1 "$RUNNER_TEMP/speech/all.wav"
+          echo "H_CLIP_SPEECH=$RUNNER_TEMP/speech/all.wav" >> "$GITHUB_ENV"
+
+      # ---------- run ----------
+      - name: First run on a weak computer (recorded)
+        if: steps.want.outputs.go == '1'
+        id: run
+        working-directory: ${{ matrix.app }}
+        env:
+          H_FIRSTRUN_REPORT: ${{ github.workspace }}/out/firstrun.json
+        run: |
+          mkdir -p ../out
+          base="${H_E2E_ARGS:-} --disable-gpu --disable-gpu-compositing"
+          export H_E2E_ARGS="$base"
+          rec="${{ github.workspace }}/out/screen-$APP-${{ matrix.name }}.mkv"; rec="${rec// /-}"
+          echo "REC=$rec" >> "$GITHUB_ENV"
+          set +e
+          case "$RUNNER_OS" in
+            Linux)
+              Xvfb :99 -screen 0 1366x768x24 >/dev/null 2>&1 & sleep 2
+              export DISPLAY=:99
+              bash ../release-gate/firstrun/record.sh start "$rec"
+              echo "COND=Ubuntu 24.04, 2 cores, 2 GB memory, no GPU, 1366x768, Arabic HOME, 8 Mbit/s line cut for 4 min" >> "$GITHUB_ENV"
+              # Slow line for everything leaving the machine.
+              dev=$(ip route show default | awk '{print $5; exit}')
+              sudo modprobe sch_netem 2>/dev/null || { sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)" >/dev/null && sudo modprobe sch_netem; }
+              if sudo tc qdisc add dev "$dev" root netem rate 8mbit delay 150ms; then echo "NET=slow line on" >> "$GITHUB_ENV"; else echo "NET=could not slow the line (tc failed): not tested" >> "$GITHUB_ENV"; fi
+              export H_NET_CUT="sudo tc qdisc change dev $dev root netem loss 100%"
+              export H_NET_RESTORE="sudo tc qdisc change dev $dev root netem rate 8mbit delay 150ms"
+              export H_NET_CUT_S=240
+              # 2 cores and 2 GB for the app and the test, as on an old laptop.
+              sudo --preserve-env systemd-run --scope -q -p MemoryMax=2G -p MemorySwapMax=0 -p AllowedCPUs=0,1 \
+                runuser -u runner --preserve-environment -- env HOME="$UHOME" PATH="$PATH" npx playwright test --config test/e2e/playwright.config.js firstrun.spec.js
+              code=$?
+              sudo tc qdisc del dev "$dev" root || true
+              ;;
+            Windows)
+              bash ../release-gate/firstrun/record.sh start "$rec"
+              echo "COND=Windows Server (runner), 2 cores, no GPU, Arabic AppData and Temp, installed into C:\\برامج تجربة, full-speed internet" >> "$GITHUB_ENV"
+              # 2 CPU cores for the test and everything it starts.
+              pwsh -NoProfile -Command '$p = Start-Process -FilePath cmd.exe -ArgumentList "/c","npx playwright test --config test/e2e/playwright.config.js firstrun.spec.js" -NoNewWindow -PassThru; $p.ProcessorAffinity = 3; $p.WaitForExit(); exit $p.ExitCode'
+              code=$?
+              ;;
+            macOS)
+              bash ../release-gate/firstrun/record.sh start "$rec"
+              echo "COND=$(sw_vers -productName) $(sw_vers -productVersion) $(uname -m), $(sysctl -n hw.ncpu) cores, no GPU flag, installed from the .dmg, full-speed internet" >> "$GITHUB_ENV"
+              npx playwright test --config test/e2e/playwright.config.js firstrun.spec.js
+              code=$?
+              ;;
+          esac
+          exit $code
+      - name: Stop recording
+        if: always() && steps.want.outputs.go == '1'
+        run: bash release-gate/firstrun/record.sh stop "$REC" "$WHAT | ${{ matrix.name }} | $COND" || true
+      - name: Report
+        if: always() && steps.want.outputs.go == '1'
+        run: |
+          {
+            echo "### $WHAT on ${{ matrix.name }}: ${{ steps.run.outcome }}"
+            echo "- Conditions: ${COND:-}"
+            [ -n "${APPIMAGE_PLAIN:-}" ] && echo "- AppImage started with a double-click equivalent: $APPIMAGE_PLAIN"
+            [ -n "${NET:-}" ] && echo "- Network: $NET"
+            ls out/*.txt 2>/dev/null | while read -r f; do echo "- $(cat "$f")"; done
+            if [ -f out/firstrun.json ]; then
+              node -e "for (const r of require('./out/firstrun.json')) console.log('- ' + r.case + ': longest window pause ' + r.rendererMaxGapMs + ' ms, main ' + r.mainMaxRoundTripMs + ' ms' + (r.readyMs ? ', ready after ' + r.readyMs + ' ms' : '') + (r.problems.length ? ' — ' + r.problems.join('; ') : ''))"
+            fi
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Keep the videos and results
+        if: always() && steps.want.outputs.go == '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: firstrun-${{ matrix.app }}-${{ matrix.name }}
+          path: |
+            out
+            ${{ matrix.app }}/e2e-results
+          if-no-files-found: ignore
+          retention-days: 30

@@ -1,0 +1,65 @@
+# H! release checklist / قائمة فحص قبل أي إصدار
+
+Every H! app must pass **all** of this before a release is published. One
+failed line means no release. A line that could not be run is written as
+"not tested" in the report, never as passed.
+
+كل تطبيق H! لازم يعبر كل البنود قبل النشر. بند واحد فاشل = ماكو إصدار. البند
+اللي ما انفحص ينكتب «ما انفحص»، مو «نجح».
+
+How it runs: **Actions > H! first run > Run workflow** (`.github/workflows/firstrun.yaml`).
+It installs the app from the real installer (the published release, or one
+built from the branch) on fresh Windows, macOS (Apple silicon and Intel) and
+Linux machines and runs `test/e2e/firstrun.spec.js` of the app against the
+installed app. The release gate (`release_gate.yaml`) runs it too.
+
+## 1. Install like a new user / تنصيب مثل مستخدم جديد
+
+- [ ] Download the installer from the release page, not a build folder.
+- [ ] Windows: the `.exe` installs silently into a folder with Arabic letters and spaces (`C:\برامج تجربة\...`) and the app starts from there.
+- [ ] macOS: the `.dmg` opens, the app is copied to Applications and starts. (Gatekeeper's "Open Anyway" needs a person: checked by hand, or written as not tested.)
+- [ ] Linux: the AppImage starts on a fresh Ubuntu **without** extra packages. If it needs `libfuse2`, the README says so in plain words.
+- [ ] The app starts on the first try with no settings, no models and no cache (a fresh profile).
+- [ ] The second start works too and remembers the settings.
+
+## 2. Weak computer / حاسبة ضعيفة
+
+- [ ] No graphics card: runs with `--disable-gpu` (software drawing). The CI machines have no real GPU.
+- [ ] Two CPU cores (Windows: CPU affinity; Linux: `taskset` and a CPU quota).
+- [ ] 2 GB of memory for the app (Linux: a memory limit on the app's process group). The app must not be killed.
+- [ ] Small screen: 1366×768.
+- [ ] The window shows within 20 seconds and is never blank (checked on a real screenshot of the window, not on the page code).
+- [ ] The window never freezes: the longest pause of the window is under 2.5 seconds, during the whole job.
+
+## 3. Arabic names / أسماء عربية
+
+- [ ] Arabic user profile: Windows AppData and Temp, and Linux HOME, point to a folder named `حسين تجربة` (with a space).
+- [ ] Arabic file and folder names in every input and output.
+
+## 4. Internet (apps that download something) / الإنترنت
+
+- [ ] Slow internet (Linux: 8 Mbit/s with 150 ms delay).
+- [ ] The connection is cut in the middle for 30 seconds, then comes back (Linux: `tc`; Windows: a firewall rule on the app). The app either goes on by itself, or shows a clear message with a retry button. It never sits at the same number forever.
+- [ ] The download can be cancelled, and starting again does not start from zero when the file is big.
+- [ ] A broken or changed file is never used (checksum).
+
+## 5. The main job, for real / الشغل الأساسي
+
+- [ ] A big real file (Reframe: a 5-minute 1080p video; Twins: hundreds of 12 MP photos with a few broken ones; Clip: real speech with the real engine and the real model; Voice: the real model download).
+- [ ] Progress is honest: it only goes forward, it moves at least every 3 minutes, and it reaches the end.
+- [ ] Cancel works in the middle and leaves no half files.
+- [ ] A broken input file gives a clear message in the app's language, not a code error, and the app keeps working.
+- [ ] The job finishes and the result is checked (file count, size, length, or the text).
+
+## 6. Video of the real test / فيديو الفحص الحقيقي
+
+- [ ] The screen of the test machine is recorded for the whole run (install, first start, the main job, the stop, the end), with ffmpeg on the machine itself: Windows `gdigrab`, Linux `x11grab` on the test screen, macOS `avfoundation`.
+- [ ] Not edited, only cut at the start and end. No happy-path rerun: the video is of the same run as the report.
+- [ ] Each video says which machine and which conditions (system, cores, memory limit, GPU off, network speed and cut).
+- [ ] The videos go with the report to the owner. A system whose video could not be recorded says so.
+
+## 7. Report / التقرير
+
+- [ ] Every app and system gets one line: passed, failed, or not tested (with the reason).
+- [ ] The watchdog numbers (longest pause, start time) are kept as a CI artifact.
+- [ ] Nothing is published until the owner says yes. The owner publishes the release.
