@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       part:
-        description: "all, iraqi (real Iraqi dialect accuracy + Arabic long-video search), speed, longfix, longbeam, longapp, longapp-greedy, sums, smartcheck, or highlights2"
+        description: "all, iraqi (real Iraqi dialect accuracy + Arabic long-video search), speed, longfix, longbeam, longapp, longapp-greedy, arabic, sums, smartcheck, or highlights2"
         default: all
 
 permissions:
@@ -426,6 +426,124 @@ jobs:
           export H_CLIP_WHISPER="$PWD/whisper.cpp/build/bin/whisper-cli"
           export WHISPER_CLI="$PWD/app_whisper.sh"
           python3 asr.py ${{ matrix.name }} models/${{ matrix.model }} data ${{ matrix.lang }} --json-out --extra="${{ matrix.extra }}"
+
+  arconvert:
+    # Arabic fine-tunes of whisper-large-v3-turbo (Apache-2.0), converted to
+    # whisper.cpp format here and cut to q5_0 like the app's turbo model.
+    name: arconvert ${{ matrix.tag }}
+    if: inputs.part == 'arabic'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { tag: dialectal, repo: oddadmix/whisper-large-v3-turbo-arabic-dialectal-v2, alt: oddadmix/whisper-large-v3-turbo-arabic-dialectal }
+          - { tag: cv17, repo: Omar10lfc/whisper-large-v3-turbo-arabic, alt: "" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with: { path: H-Clip/eval/whisper.cpp/build/bin, key: "whisper-${{ env.WHISPER_TAG }}-avx2-quantize" }
+      - name: whisper.cpp with quantize
+        run: |
+          [ -d whisper.cpp ] || git clone --depth 1 --branch "$WHISPER_TAG" https://github.com/ggml-org/whisper.cpp
+          cmake -S whisper.cpp -B whisper.cpp/build -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DWHISPER_BUILD_TESTS=OFF -DBUILD_SHARED_LIBS=OFF -DWHISPER_BUILD_EXAMPLES=ON
+          cmake --build whisper.cpp/build -j"$(nproc)" --config Release --target whisper-cli whisper-quantize || cmake --build whisper.cpp/build -j"$(nproc)" --config Release --target quantize
+          ls whisper.cpp/build/bin
+      - run: pip install -q --index-url https://download.pytorch.org/whl/cpu torch && pip install -q transformers safetensors huggingface_hub numpy
+      - name: Download and convert
+        run: |
+          git clone --depth 1 https://github.com/openai/whisper /tmp/openai-whisper
+          python3 - <<'PY'
+          import os, json
+          from huggingface_hub import snapshot_download, HfApi
+          repo, alt = "${{ matrix.repo }}", "${{ matrix.alt }}"
+          api = HfApi()
+          for r in [repo, alt]:
+              if not r: continue
+              try:
+                  info = api.model_info(r)
+                  print("MODEL", r, "sha", info.sha, "license", (info.card_data or {}).get("license") if info.card_data else None)
+                  snapshot_download(r, local_dir="hf", allow_patterns=["*.json", "*.safetensors", "*.txt", "*.model"])
+                  open("hf/SOURCE", "w").write(f"{r}@{info.sha}\n")
+                  break
+              except Exception as e:
+                  print("not available:", r, e)
+          # The converter reads vocab.json and added_tokens.json; newer repos keep
+          # only tokenizer.json, so take them from the base model they share.
+          from huggingface_hub import hf_hub_download
+          import shutil
+          for f in ["vocab.json", "added_tokens.json"]:
+              if not os.path.exists(os.path.join("hf", f)):
+                  shutil.copy(hf_hub_download("openai/whisper-large-v3-turbo", f), os.path.join("hf", f))
+                  print("from base model:", f)
+          PY
+          cat hf/SOURCE; ls -l hf
+          mkdir -p out
+          python3 whisper.cpp/models/convert-h5-to-ggml.py hf /tmp/openai-whisper out
+          ls -l out
+          Q=$(ls whisper.cpp/build/bin/ | grep -E '^(whisper-)?quantize$' | head -1)
+          mkdir -p models
+          whisper.cpp/build/bin/$Q out/ggml-model.bin models/ggml-ar-${{ matrix.tag }}-q5_0.bin q5_0
+          ls -l models; sha256sum models/*.bin out/ggml-model.bin
+      - uses: actions/upload-artifact@v4
+        with: { name: "armodel-${{ matrix.tag }}", path: "H-Clip/eval/models/ggml-ar-${{ matrix.tag }}-q5_0.bin", retention-days: 7 }
+
+  arabic:
+    # Same clips for every model: formal Arabic (FLEURS), Arabic TV with
+    # dialects (MediaSpeech), Iraqi read speech, real Iraqi talk (Lahgtna test
+    # split; the dialectal fine-tune was trained on Lahgtna's train split).
+    name: arabic ${{ matrix.tag }}
+    if: inputs.part == 'arabic' && !cancelled()
+    needs: arconvert
+    runs-on: ubuntu-24.04
+    timeout-minutes: 170
+    strategy:
+      fail-fast: false
+      matrix:
+        tag: [turbo, dialectal, cv17]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+      - run: pip install -q huggingface_hub pyarrow
+      - uses: actions/cache@v4
+        with: { path: H-Clip/eval/whisper.cpp/build/bin, key: "whisper-${{ env.WHISPER_TAG }}-avx2" }
+      - run: ./build_whisper.sh
+      - uses: actions/cache@v4
+        if: matrix.tag == 'turbo'
+        with: { path: H-Clip/eval/models, key: "clip-asr-ggml-large-v3-turbo-q5_0.bin" }
+      - name: Model
+        run: |
+          mkdir -p models
+          if [ "${{ matrix.tag }}" = turbo ]; then
+            [ -f models/ggml-large-v3-turbo-q5_0.bin ] || curl -sSfL --retry 8 --retry-all-errors --retry-delay 30 -o models/ggml-large-v3-turbo-q5_0.bin "$MODEL_BASE/ggml-large-v3-turbo-q5_0.bin"
+            cp models/ggml-large-v3-turbo-q5_0.bin models/m.bin
+          fi
+      - uses: actions/download-artifact@v4
+        if: matrix.tag != 'turbo'
+        with: { name: "armodel-${{ matrix.tag }}", path: H-Clip/eval/models }
+      - name: Model file
+        run: |
+          [ -f models/m.bin ] || mv models/ggml-ar-${{ matrix.tag }}-q5_0.bin models/m.bin
+          ls -l models
+      - name: Test speech
+        run: |
+          python3 data.py fleurs ar_eg d-fleurs 30
+          python3 data.py parquet karimBD/Iraqi_shiekh_hara_sawtarabi_MediaSpeech d-media 30
+          python3 data.py parquet xtz999/iraqi_arabic_speech_youssef d-iqread 30
+          FILTER='language=iraq|عراق|IQ' python3 data.py parquet oddadmix/dialectal-arabic-lahgtna-v2 d-lahgtna 40 transcript_text
+          python3 data.py concat karimBD/Iraqi_shiekh_hara_sawtarabi_MediaSpeech d-long 15
+      - name: Transcribe and score (the app's own speech path)
+        run: |
+          printf '#!/bin/sh\nexec node "$(dirname "$0")/app_cli.js" "$@"\n' > app_whisper.sh && chmod +x app_whisper.sh
+          export H_CLIP_WHISPER="$PWD/whisper.cpp/build/bin/whisper-cli"
+          export WHISPER_CLI="$PWD/app_whisper.sh"
+          for set in fleurs media iqread lahgtna long; do
+            python3 asr.py ar-${{ matrix.tag }}-$set models/m.bin d-$set ar --json-out
+          done
+          grep -h RESULT -r . --include=*.log || true
 
   sums:
     # Size and SHA-256 that Hugging Face reports for more model files.
