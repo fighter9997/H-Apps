@@ -1,6 +1,6 @@
 """Does the app's "not sure" mark catch the wrong words? (CI only)
 
-usage: python3 confidence.py NAME [NAME ...]
+usage: python3 confidence.py NAME[+SECOND] [NAME[+SECOND] ...]
 
 Reads results/NAME.json (reference text per file, from asr.py --json-out)
 and results/NAME-<file>.json (the app's words with their confidence p,
@@ -12,6 +12,11 @@ word or added. For several thresholds it prints:
   marked   share of all words the app marks (what the user has to check)
   after    word error rate left if the user fixes every marked word
            (words the app missed entirely stay counted as errors)
+
+With +SECOND (another asr.py --json-out run on the same files, by a second
+model), a word also counts as marked when the second model heard something
+else there. The table is printed for that mark alone and for "p below the
+threshold or the second model disagrees".
 """
 import json
 import os
@@ -53,13 +58,18 @@ def align(ref, hyp):
     return wrong, dels
 
 
-def score_file(ref_text, words):
-    """One file -> (list of (p, wrong, errors) per app word, deletions, ref word count)."""
+def tokens(words):
     toks, owner = [], []
     for k, w in enumerate(words):
         for t in textnorm.normalize(w.get("text", "")).split():
             toks.append(t)
             owner.append(k)
+    return toks, owner
+
+
+def score_file(ref_text, words, second=None):
+    """One file -> (list of (p, wrong, errors, disagrees) per app word, deletions, ref word count)."""
+    toks, owner = tokens(words)
     ref = textnorm.normalize(ref_text).split()
     if len(ref) * len(toks) > 4e7:  # too long for this alignment; skip
         return None
@@ -70,34 +80,51 @@ def score_file(ref_text, words):
         if wrong_tok[t]:
             bad[k] = True
             errs[k] += 1
+    differ = [False] * len(words)
+    if second is not None:
+        other = tokens(second)[0]
+        if len(other) * len(toks) <= 4e7:
+            # the second model is the "reference" here: a word it did not hear the same is marked
+            diff_tok, _ = align(other, toks)
+            for t, k in enumerate(owner):
+                if diff_tok[t]:
+                    differ[k] = True
     rows = []
     for k, w in enumerate(words):
         if not textnorm.normalize(w.get("text", "")).split():
             continue  # punctuation only: nothing to score
-        rows.append((w.get("p"), bad[k], errs[k]))
+        rows.append((w.get("p"), bad[k], errs[k], differ[k]))
     return rows, dels, len(ref)
 
 
-def summarize(name, rows, dels, refw, skipped):
-    no_p = sum(1 for p, _, _ in rows if p is None)
+def summarize(name, rows, dels, refw, skipped, second=False):
+    no_p = sum(1 for r in rows if r[0] is None)
     total = len(rows)
-    wrong = sum(1 for _, b, _ in rows if b)
-    errs = sum(e for _, _, e in rows) + dels
+    wrong = sum(1 for r in rows if r[1])
+    errs = sum(r[2] for r in rows) + dels
     lines = [f"CONF {name}: words={total} wrong={wrong} missed={dels} WER={errs / max(refw, 1):.1%} no_p={no_p} skipped_files={skipped}"]
     table = []
-    for t in THRESHOLDS:
-        marked = [(b, e) for p, b, e in rows if p is not None and p < t]
-        caught = sum(1 for b, _ in marked if b)
-        fixed = sum(e for b, e in marked if b)
+
+    def line(label, marked):
+        caught = sum(1 for r in marked if r[1])
+        fixed = sum(r[2] for r in marked if r[1])
         after = (errs - fixed) / max(refw, 1)
-        table.append({"t": t, "caught": caught / max(wrong, 1), "marked": len(marked) / max(total, 1), "after": after})
-        lines.append(f"  p<{t:.1f}: caught {caught / max(wrong, 1):.0%} of wrong words, marks {len(marked) / max(total, 1):.0%} of words, WER after fixing {after:.1%}")
+        table.append({"mark": label, "caught": caught / max(wrong, 1), "marked": len(marked) / max(total, 1), "after": after})
+        lines.append(f"  {label}: caught {caught / max(wrong, 1):.0%} of wrong words, marks {len(marked) / max(total, 1):.0%} of words, WER after fixing {after:.1%}")
+
+    for t in THRESHOLDS:
+        line(f"p<{t:.1f}", [r for r in rows if r[0] is not None and r[0] < t])
+    if second:
+        line("second model disagrees", [r for r in rows if r[3]])
+        for t in THRESHOLDS:
+            line(f"p<{t:.1f} or disagrees", [r for r in rows if r[3] or (r[0] is not None and r[0] < t)])
     return lines, {"words": total, "wrong": wrong, "missed": dels, "wer": errs / max(refw, 1), "table": table}
 
 
 def main():
     out = {}
-    for name in sys.argv[1:]:
+    for arg in sys.argv[1:]:
+        name, _, second = arg.partition("+")
         res = json.load(open(os.path.join("results", name + ".json"), encoding="utf-8"))
         rows, dels, refw, skipped = [], 0, 0, 0
         for it in res["items"]:
@@ -106,14 +133,18 @@ def main():
                 skipped += 1
                 continue
             words = json.load(open(path, encoding="utf-8")).get("transcription", [])
-            r = score_file(it["ref"], words)
+            other = None
+            if second:
+                p2 = os.path.join("results", f"{second}-{os.path.splitext(it['file'])[0]}.json")
+                other = json.load(open(p2, encoding="utf-8")).get("transcription", []) if os.path.exists(p2) else []
+            r = score_file(it["ref"], words, other)
             if r is None:
                 skipped += 1
                 continue
             rows += r[0]
             dels += r[1]
             refw += r[2]
-        lines, out[name] = summarize(name, rows, dels, refw, skipped)
+        lines, out[arg] = summarize(arg, rows, dels, refw, skipped, bool(second))
         print("\n".join(lines), flush=True)
         if os.environ.get("GITHUB_STEP_SUMMARY"):
             with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:

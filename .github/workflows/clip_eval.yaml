@@ -15,8 +15,11 @@ on:
   workflow_dispatch:
     inputs:
       part:
-        description: "all, iraqi (real Iraqi dialect accuracy + Arabic long-video search), speed, longfix, longbeam, longapp, longapp-greedy, arabic, confidence, sums, smartcheck, or highlights2"
+        description: "all, iraqi (real Iraqi dialect accuracy + Arabic long-video search), speed, longfix, longbeam, longapp, longapp-greedy, arabic, confidence, confidence2, sums, smartcheck, or highlights2"
         default: all
+      from_run:
+        description: "confidence2: id of the confidence run whose results it adds a second model to"
+        default: ""
 
 permissions:
   contents: read
@@ -607,6 +610,66 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "confidence-${{ matrix.lang }}", path: H-Clip/eval/results, retention-days: 14 }
+
+  confidence2:
+    # Second opinion: words where another model heard something else are
+    # marked too. Reuses the first model's words from a confidence run
+    # (from_run) and adds the second model on the same clips.
+    name: confidence2 ${{ matrix.name }}
+    if: inputs.part == 'confidence2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 170
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: en-base, lang: en, model: ggml-base.bin, extra: "--greedy" }
+          - { name: ar-small, lang: ar, model: ggml-small.bin, extra: "--greedy" }
+          - { name: ar-turbo, lang: ar, model: ggml-large-v3-turbo-q5_0.bin, extra: "" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+      - run: pip install -q huggingface_hub pyarrow
+      - uses: actions/cache@v4
+        with: { path: H-Clip/eval/whisper.cpp/build/bin, key: "whisper-${{ env.WHISPER_TAG }}-avx2" }
+      - run: ./build_whisper.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: confidence-${{ matrix.lang }}
+          path: H-Clip/eval/results
+          run-id: ${{ inputs.from_run }}
+          github-token: ${{ github.token }}
+      - name: Model
+        run: |
+          mkdir -p models
+          curl -sSfL --retry 8 --retry-all-errors --retry-delay 30 -o models/m2.bin "$MODEL_BASE/${{ matrix.model }}"
+          ls -l models results | head -50
+      - name: Test speech
+        run: |
+          if [ "${{ matrix.lang }}" = ar ]; then
+            python3 data.py fleurs ar_eg d-fleurs 30
+            python3 data.py parquet karimBD/Iraqi_shiekh_hara_sawtarabi_MediaSpeech d-media 30
+            python3 data.py parquet xtz999/iraqi_arabic_speech_youssef d-iqread 30
+            FILTER='language=iraq|عراق|IQ' python3 data.py parquet oddadmix/dialectal-arabic-lahgtna-v2 d-lahgtna 40 transcript_text
+            python3 data.py concat karimBD/Iraqi_shiekh_hara_sawtarabi_MediaSpeech d-long 15
+          else
+            python3 data.py fleurs en_us d-fleurs 30
+            python3 data.py tedlium d-ted 2
+          fi
+      - name: Second model with the app's code, then score both marks
+        run: |
+          printf '#!/bin/sh\nexec node "$(dirname "$0")/app_cli.js" "$@"\n' > app_whisper.sh && chmod +x app_whisper.sh
+          export H_CLIP_WHISPER="$PWD/whisper.cpp/build/bin/whisper-cli"
+          export WHISPER_CLI="$PWD/app_whisper.sh"
+          pairs=""
+          for d in d-*; do
+            n="conf-${{ matrix.lang }}-${d#d-}"
+            python3 asr.py "two-${{ matrix.name }}-${d#d-}" models/m2.bin "$d" ${{ matrix.lang }} --json-out --extra="${{ matrix.extra }}" | grep -E '^(RESULT|FAILED)'
+            pairs="$pairs $n+two-${{ matrix.name }}-${d#d-}"
+          done
+          python3 confidence.py $pairs
 
   sums:
     # Size and SHA-256 that Hugging Face reports for more model files.
