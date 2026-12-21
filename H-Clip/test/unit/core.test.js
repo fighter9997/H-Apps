@@ -180,7 +180,7 @@ test('language choices map to whisper and pick the speech models', () => {
   assert.deepEqual(speechPlan('auto'), { findModel: 'whisper-turbo', captionModel: 'whisper-turbo', greedyFind: false });
   for (const id of ['whisper-base', 'whisper-turbo']) assert.ok(MODELS[id], id);
   const beam = buildArgs({ model: 'm', wav: 'w', outBase: 'o', language: 'ar' });
-  assert.ok(beam.includes('-sow') && beam.includes('-oj'));
+  assert.ok(beam.includes('-sow') && beam.includes('-ojf'));
   assert.ok(!beam.includes('-bs') && !beam.includes('--prompt'));
   const greedy = buildArgs({ model: 'm', wav: 'w', outBase: 'o', language: 'en', greedy: true });
   assert.equal(greedy[greedy.indexOf('-bs') + 1], '1');
@@ -255,4 +255,19 @@ test('long audio: one engine run per batch, each piece placed at its own time', 
     else process.env.H_CLIP_WHISPER = before;
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('words keep how sure the model was (lowest text token), and edits keep it', () => {
+  const { parseWhisperJson, cleanWords } = require('../../src/core/transcript');
+  const r = parseWhisperJson({
+    transcription: [
+      { offsets: { from: 0, to: 400 }, text: ' شلونك', tokens: [{ text: '[_BEG_]', p: 0.2 }, { text: ' شل', p: 0.9 }, { text: 'ونك', p: 0.4 }] },
+      { offsets: { from: 400, to: 800 }, text: ' زين', tokens: [{ text: ' زين', p: 0.97 }] },
+      { offsets: { from: 800, to: 1200 }, text: ' بلا' },
+    ],
+  });
+  assert.deepEqual(r.words.map((w) => w.p), [0.4, 0.97, undefined]);
+  const kept = cleanWords([{ w: 'x', s: 0, e: 1, p: 0.3, ok: true }]);
+  assert.equal(kept[0].p, 0.3);
+  assert.equal(kept[0].ok, true);
 });

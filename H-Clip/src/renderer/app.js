@@ -379,6 +379,10 @@
   }
   const clip = () => S.project.clips[S.current];
   const wordsIn = (c) => S.project.words.filter((w) => w.e > c.start + 0.02 && w.s < c.end - 0.02);
+  // A word the speech model was not sure of, that nobody has checked yet.
+  // Threshold from eval part confidence (see H-Clip/README.md).
+  const UNSURE = 0.5;
+  const isUnsure = (w) => w.p !== undefined && w.p < UNSURE && !w.ok;
 
   function renderStudio() {
     setCrumb(S.video.name);
@@ -540,6 +544,7 @@
           </div>
           <div class="card">
             <span class="txt">${esc(T.words)}</span>
+            <div class="review" id="review" aria-live="polite"></div>
             <div class="words" id="words" dir="auto"></div>
           </div>
           <div class="card">
@@ -737,8 +742,21 @@
     seek.addEventListener('input', () => setTime(c.start + ((c.end - c.start) * Number(seek.value)) / 1000));
     raf = requestAnimationFrame(tick);
     window.addEventListener('resize', applyCapStyle);
+    let until = null;
+    fg.addEventListener('timeupdate', () => {
+      if (until !== null && fg.currentTime >= until) {
+        until = null;
+        fg.pause();
+      }
+    });
     return {
       seekTo: setTime,
+      // Plays from t and stops at end (used to hear a word while checking it).
+      playFrom(t, end) {
+        setTime(t);
+        until = end || null;
+        fg.play().catch(() => {});
+      },
       stop() {
         cancelAnimationFrame(raf);
         fg.pause();
@@ -755,7 +773,12 @@
   function renderWords() {
     const box = $('#words');
     const ws = wordsIn(clip());
-    box.innerHTML = ws.map((w) => `<button type="button" data-k="${S.project.words.indexOf(w)}" data-s="${w.s}" data-e="${w.e}">${esc(w.w)}</button>`).join(' ');
+    box.innerHTML = ws
+      .map((w) => {
+        const unsure = isUnsure(w);
+        return `<button type="button" data-k="${S.project.words.indexOf(w)}" data-s="${w.s}" data-e="${w.e}"${unsure ? ` class="unsure" aria-label="${esc(w.w)} (${esc(T.unsureWord)})"` : ''}>${esc(w.w)}</button>`;
+      })
+      .join(' ');
     box.querySelectorAll('button').forEach((b) => {
       b.addEventListener('click', () => player && player.seekTo(Number(b.dataset.s)));
       b.addEventListener('dblclick', () => editWord(b));
@@ -764,8 +787,36 @@
       });
       b.title = T.editWord;
     });
+    renderReview();
   }
-  function editWord(b) {
+  function renderReview() {
+    const el = $('#review');
+    if (!el) return;
+    const n = wordsIn(clip()).filter(isUnsure).length;
+    const has = S.project.words.some((w) => w.p !== undefined);
+    if (!has) {
+      el.innerHTML = '';
+      return;
+    }
+    el.innerHTML = n
+      ? `<span><b>${esc(T.toCheck(n))}</b><small>${esc(T.reviewHint)}</small></span><button class="btn small" type="button" id="nextUnsure">${esc(T.checkNext)}</button>`
+      : `<span class="ok">${esc(T.allChecked)}</span>`;
+    const btn = $('#nextUnsure');
+    if (btn) btn.addEventListener('click', () => reviewNext());
+    renderDock();
+  }
+  // Opens the next doubtful word for fixing, plays the video from just before it,
+  // and after Enter goes on to the one after.
+  function reviewNext() {
+    const next = wordsIn(clip()).find(isUnsure);
+    if (!next) return renderReview();
+    const b = $(`#words button[data-k="${S.project.words.indexOf(next)}"]`);
+    if (!b) return;
+    b.scrollIntoView({ block: 'nearest' });
+    if (player) player.playFrom(Math.max(clip().start, next.s - 0.6), next.e + 0.4);
+    editWord(b, { review: true });
+  }
+  function editWord(b, { review = false } = {}) {
     const k = Number(b.dataset.k);
     const w = S.project.words[k];
     const inp = document.createElement('input');
@@ -775,19 +826,28 @@
     b.replaceWith(inp);
     inp.focus();
     inp.select();
+    let done = false;
     const commit = (save) => {
-      const v = inp.value.trim();
-      if (save && v && v !== w.w) {
-        S.project.words[k] = { ...w, w: v.replace(/\s+/g, ' ') };
+      if (done) return;
+      done = true;
+      const v = inp.value.trim().replace(/\s+/g, ' ');
+      if (save && v) {
+        // Saved (changed or not) means a person checked it.
+        S.project.words[k] = { ...w, w: v, ok: true };
         persist();
       }
       renderWords();
+      if (save && review && wordsIn(clip()).some(isUnsure)) reviewNext();
+      else if (review) {
+        const again = $(`#words button[data-k="${k}"]`);
+        if (again) again.focus();
+      }
     };
     inp.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') commit(true);
       if (e.key === 'Escape') commit(false);
     });
-    inp.addEventListener('blur', () => commit(true));
+    inp.addEventListener('blur', () => commit(!review && true));
   }
 
   // Moves an edge by one sentence, so a word is never cut in half.
@@ -867,7 +927,8 @@
       document.body.appendChild(dock);
     }
     const n = S.picked.size;
-    dock.innerHTML = `<span class="what">${esc(T.selected(n))}<small>${esc(T.exportHint)}</small></span><button class="btn primary" type="button" id="exportBtn" ${n ? '' : 'disabled'}>${ICON.export}${esc(T.export)}</button>`;
+    const left = S.project ? S.project.clips.filter((c) => S.picked.has(c.id)).reduce((m, c) => m + wordsIn(c).filter(isUnsure).length, 0) : 0;
+    dock.innerHTML = `<span class="what">${esc(T.selected(n))}<small>${esc(left ? T.unchecked(left) : T.exportHint)}</small></span><button class="btn primary" type="button" id="exportBtn" ${n ? '' : 'disabled'}>${ICON.export}${esc(T.export)}</button>`;
     $('#exportBtn').addEventListener('click', exportPicked);
   }
 

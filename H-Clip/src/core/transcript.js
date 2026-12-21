@@ -1,7 +1,8 @@
 'use strict';
 
 // Turns whisper.cpp output into words with times, sentences and plain text.
-// whisper-cli is run with "-ml 1 -sow -oj", so each JSON segment is one word.
+// whisper-cli is run with "-ml 1 -sow -ojf", so each JSON segment is one word,
+// with its tokens and how sure the model was of each (p, 0..1).
 
 const SPECIAL = /^\s*\[_?[A-Z_]+[^\]]*\]\s*$/; // [_BEG_], [_TT_120], [BLANK_AUDIO] ...
 const END_PUNCT = /[.!?؟…。]["'»”)\]]*$/;
@@ -28,7 +29,21 @@ function round(x) {
   return Math.round(x * 1000) / 1000;
 }
 
-// whisper JSON (as text or parsed) -> { language, words: [{ w, s, e }] }
+// How sure the model was of a segment: the lowest p of its text tokens.
+// undefined when the JSON has no token detail (output made without -ojf).
+function sureness(seg) {
+  if (!Array.isArray(seg.tokens)) return undefined;
+  let p;
+  for (const t of seg.tokens) {
+    const txt = String(t.text || '');
+    if (!txt.trim() || SPECIAL.test(txt) || /^\[_/.test(txt.trim())) continue;
+    const v = Number(t.p);
+    if (Number.isFinite(v)) p = p === undefined ? v : Math.min(p, v);
+  }
+  return p === undefined ? undefined : Math.round(p * 1000) / 1000;
+}
+
+// whisper JSON (as text or parsed) -> { language, words: [{ w, s, e, p? }] }
 function parseWhisperJson(input) {
   const js = typeof input === 'string' ? JSON.parse(input) : input;
   const segs = Array.isArray(js && js.transcription) ? js.transcription : [];
@@ -43,10 +58,13 @@ function parseWhisperJson(input) {
     // A segment can hold more than one word; share its time by length.
     const parts = raw.trim().split(/\s+/).filter(Boolean);
     const total = parts.reduce((n, p) => n + p.length, 0) || 1;
+    const sure = sureness(seg);
     let t = s;
     for (const p of parts) {
       const d = ((e - s) * p.length) / total;
-      words.push({ w: p, s: round(t), e: round(t + d) });
+      const word = { w: p, s: round(t), e: round(t + d) };
+      if (sure !== undefined) word.p = sure;
+      words.push(word);
       t += d;
     }
   }
@@ -61,7 +79,10 @@ function cleanWords(words) {
     if (!w || !String(w.w || '').trim()) continue;
     const s = Math.max(Number(w.s) || 0, last);
     const e = Math.max(Number(w.e) || 0, s + 0.04);
-    out.push({ w: String(w.w).trim(), s, e });
+    const word = { w: String(w.w).trim(), s, e };
+    if (w.p !== undefined) word.p = w.p;
+    if (w.ok) word.ok = true;
+    out.push(word);
     last = s;
   }
   const bad = new Set();

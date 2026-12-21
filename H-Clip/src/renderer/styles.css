@@ -42,7 +42,7 @@
   --live-ink: #b3341f; /* live colour for text, 4.5:1 on its soft fill */
   --live-soft: rgba(226, 83, 61, .12);
   --ok: #1d7f45;
-  --warn: #9a6200;
+  --warn: #855300;
   --danger: #c4312b;
   --glass: rgba(255, 255, 255, .62);
   --glass-line: rgba(255, 255, 255, .7);
@@ -448,3 +448,15 @@ main.view { position: relative; overflow: auto; padding: var(--s5) var(--s5) 120
 .cap .w { margin: 0 .1em; }
 .mark { direction: ltr; unicode-bidi: isolate; }
 .clip > div:nth-child(2) { padding-inline-end: 26px; min-width: 0; }
+
+/* Words the speech model was not sure of: underlined and tinted so they can be
+   found at a glance, with a review bar that walks through them one by one. */
+.words button.unsure { color: var(--warn); text-decoration: underline wavy; text-decoration-thickness: 1.5px; text-underline-offset: 4px; background: color-mix(in srgb, var(--warn) 9%, transparent); }
+.words button.unsure.on { color: var(--live-ink); }
+.review { display: flex; align-items: center; gap: var(--s3, 12px); flex-wrap: wrap; margin: 4px 0 8px; }
+.review:empty { display: none; }
+.review > span { display: flex; flex-direction: column; gap: 2px; flex: 1 1 200px; }
+.review > span small { color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+.review > span b { color: var(--warn); }
+.review .ok { color: var(--ok); font-weight: 600; }
+.btn.small { min-height: 36px; padding: 6px 14px; font-size: 14px; }

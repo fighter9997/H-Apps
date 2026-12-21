@@ -32,7 +32,7 @@ async function extractAudio(input, out, { start, end, signal, onProgress, durati
 // wav/outBase may be lists: one engine run then reads every file in turn with
 // the model loaded once, and each file is heard on its own.
 function buildArgs({ model, wav, outBase, language, prompt, greedy }) {
-  const args = ['-m', model, '-t', String(threads()), '-l', language || 'auto', '-ml', '1', '-sow', '-oj', '-pp', '-np'];
+  const args = ['-m', model, '-t', String(threads()), '-l', language || 'auto', '-ml', '1', '-sow', '-ojf', '-pp', '-np'];
   const wavs = [].concat(wav);
   const outs = [].concat(outBase);
   wavs.forEach((w, i) => args.push('-f', w, '-of', outs[i]));

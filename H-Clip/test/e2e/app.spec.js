@@ -89,6 +89,22 @@ test('long video to finished clips, Arabic interface', async () => {
     await page.locator('input[name=cstyle][value=glass]').check({ force: true });
     await page.click('[data-trim="e+"]');
     await page.locator('input[name=framing][value=crop]').check({ force: true });
+    // Check the doubtful words one by one: fix the first, keep the second as it is.
+    const unsure = page.locator('#words button.unsure');
+    const before = await unsure.count();
+    expect(before).toBeGreaterThan(1);
+    await expect(page.locator('#review')).toContainText('تأكد من');
+    await page.click('#nextUnsure');
+    await expect(page.locator('#words input')).toBeFocused();
+    await page.keyboard.type('هوايه');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#words input')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#words input')).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(unsure).toHaveCount(before - 2);
+    await expect(page.locator('#words button', { hasText: 'هوايه' })).toHaveCount(1);
+    await shot(page, 'ar-3b-review');
     await page.click('#truePv');
     await expect(page.locator('#truePvImg')).toHaveAttribute('src', /^data:image\/jpeg/, { timeout: 60000 });
     await shot(page, 'ar-4-edit');

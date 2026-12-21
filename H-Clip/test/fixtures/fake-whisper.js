@@ -73,9 +73,14 @@ for (const { wav, out } of pairs) {
   }
   said = i;
   const step = seconds / Math.max(1, words.length);
+  // Like -ojf: each word's tokens with how sure the model was; every 9th word is a doubtful one.
   const transcription = words.map((w, k) => ({
     offsets: { from: Math.round(k * step * 1000), to: Math.round((k * step + step * 0.85) * 1000) },
     text: ` ${w}`,
+    tokens: [
+      { text: '[_BEG_]', p: 0.99 },
+      { text: ` ${w}`, p: (said * 31 + k) % 9 === 4 ? 0.31 : 0.93 },
+    ],
   }));
   for (const p of [10, 35, 60, 85, 100]) process.stderr.write(`whisper_print_progress_callback: progress = ${p}%\n`);
   fs.writeFileSync(`${out}.json`, JSON.stringify({ result: { language: lang === 'auto' ? 'ar' : lang }, transcription }));
