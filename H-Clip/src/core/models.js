@@ -1,7 +1,8 @@
 'use strict';
 
 // The speech and language models live outside the installer (they are large)
-// and are fetched once, on first use, from Hugging Face. Each file is checked
+// and are fetched once, on first use, from Hugging Face or, for the Arabic
+// model we convert ourselves, from this project's own release. Each file is checked
 // against a pinned SHA-256 before it is used, so a changed or broken download
 // is never run.
 
@@ -23,6 +24,20 @@ const MODELS = {
     size: 574041195,
     license: 'MIT',
   },
+  // Arabic: oddadmix/whisper-large-v3-turbo-arabic-dialectal-v2 (Apache-2.0),
+  // a fine-tune of the turbo model on dialects including Iraqi, converted to
+  // whisper.cpp format and cut to q5_0 by .github/workflows/clip_models.yaml,
+  // which checks it rebuilds to this exact SHA-256. On the same clips (eval part
+  // arabic): Iraqi read speech 5% wrong words (turbo 9%), a 15-minute Arabic
+  // recording 29% (turbo 39%); formal Arabic 10% (turbo 8.5%).
+  'whisper-ar': {
+    kind: 'speech',
+    file: 'ggml-ar-dialectal-v2-q5_0.bin',
+    url: 'https://github.com/fighter9997/H-Apps/releases/download/clip-models-v1/ggml-ar-dialectal-v2-q5_0.bin',
+    sha256: '325b7dc691ac04174d91abbd58af74543236a146b87ea2f2f9ecfd9b260a9b6a',
+    size: 574041195,
+    license: 'Apache-2.0',
+  },
   // Listens to English videos to find the moments (4.3% of words wrong on a
   // 21-minute talk, about a minute on 4 cores); turbo then writes the captions.
   'whisper-base': {
@@ -33,7 +48,7 @@ const MODELS = {
     size: 147951465,
     license: 'MIT',
   },
-  // Smart ranking (optional): rates candidate moments and writes titles.
+  // Smart titles (optional): writes a title for each chosen clip.
   'llm': {
     kind: 'llm',
     file: 'Qwen3.5-4B-Q4_K_M.gguf',

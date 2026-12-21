@@ -233,6 +233,12 @@ jobs:
             ls out/$pat >/dev/null 2>&1 || { echo "Missing installer: $pat"; exit 1; }
           done
           title="H! Clip $version"
+          # The Arabic speech model is downloaded from the clip-models-v1 release.
+          models=$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --jq '.[] | select(.tag_name == "clip-models-v1") | if .draft then "draft" else "published" end' | head -1)
+          if [ "$models" != published ]; then
+            echo "::warning::Publish the clip-models-v1 release (now: ${models:-missing}) before H! Clip, or Arabic model downloads fail."
+            echo "Publish the clip-models-v1 release first (now: ${models:-missing})." >> "$GITHUB_STEP_SUMMARY"
+          fi
           # A published release is the owner's: never touch it. Bump the version for a new one.
           if gh api "repos/${GITHUB_REPOSITORY}/releases/tags/clip-v$version" --jq '.draft' 2>/dev/null | grep -qx false; then
             echo "clip-v$version is already published; bump the version in package.json for a new release."

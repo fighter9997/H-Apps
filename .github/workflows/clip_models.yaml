@@ -1,0 +1,87 @@
+name: H! Clip models
+
+# Builds the Arabic speech model that H! Clip downloads, from its pinned source
+# revision, checks it matches the SHA-256 pinned in H-Clip/src/core/models.js,
+# and puts it on a DRAFT release (tag clip-models-v1). The draft stays private
+# until the owner publishes it; a published release is never changed here.
+#
+# Source: oddadmix/whisper-large-v3-turbo-arabic-dialectal-v2 (Apache-2.0),
+# a fine-tune of openai/whisper-large-v3-turbo (MIT).
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [h-clip, main]
+    paths: [".github/workflows/clip_models.yaml"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: clip-models
+  cancel-in-progress: false
+
+env:
+  WHISPER_TAG: v1.9.6
+  SOURCE_REPO: oddadmix/whisper-large-v3-turbo-arabic-dialectal-v2
+  SOURCE_REV: b12b09bc6601f2116410ccc9716596de0301c24a
+  OUT_FILE: ggml-ar-dialectal-v2-q5_0.bin
+  OUT_SHA256: 325b7dc691ac04174d91abbd58af74543236a146b87ea2f2f9ecfd9b260a9b6a
+  TAG: clip-models-v1
+  HF_HUB_DISABLE_PROGRESS_BARS: "1"
+
+jobs:
+  arabic:
+    name: Arabic speech model
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: whisper.cpp converter and quantizer
+        run: |
+          git clone --depth 1 --branch "$WHISPER_TAG" https://github.com/ggml-org/whisper.cpp /tmp/wcpp
+          cmake -S /tmp/wcpp -B /tmp/wcpp/build -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DWHISPER_BUILD_TESTS=OFF -DBUILD_SHARED_LIBS=OFF -DWHISPER_BUILD_EXAMPLES=ON
+          cmake --build /tmp/wcpp/build -j"$(nproc)" --config Release --target whisper-quantize || cmake --build /tmp/wcpp/build -j"$(nproc)" --config Release --target quantize
+          git clone --depth 1 https://github.com/openai/whisper /tmp/openai-whisper
+      - run: pip install -q --index-url https://download.pytorch.org/whl/cpu torch && pip install -q transformers safetensors huggingface_hub numpy
+      - name: Download the pinned revision and convert
+        run: |
+          python3 - <<'PY'
+          import os, shutil
+          from huggingface_hub import snapshot_download, hf_hub_download
+          snapshot_download(os.environ["SOURCE_REPO"], revision=os.environ["SOURCE_REV"], local_dir="/tmp/hf",
+                            allow_patterns=["*.json", "*.safetensors", "*.txt", "*.model"])
+          for f in ["vocab.json", "added_tokens.json"]:
+              if not os.path.exists(f"/tmp/hf/{f}"):
+                  shutil.copy(hf_hub_download("openai/whisper-large-v3-turbo", f), f"/tmp/hf/{f}")
+                  print("from base model:", f)
+          PY
+          mkdir -p /tmp/out
+          python3 /tmp/wcpp/models/convert-h5-to-ggml.py /tmp/hf /tmp/openai-whisper /tmp/out
+          Q=$(ls /tmp/wcpp/build/bin/ | grep -E '^(whisper-)?quantize$' | head -1)
+          /tmp/wcpp/build/bin/$Q /tmp/out/ggml-model.bin "/tmp/out/$OUT_FILE" q5_0
+          ls -l /tmp/out
+          got=$(sha256sum "/tmp/out/$OUT_FILE" | cut -d' ' -f1)
+          echo "built $got"
+          if [ "$got" != "$OUT_SHA256" ]; then echo "::error::Built model does not match the pinned SHA-256"; exit 1; fi
+      - name: Draft release with the model
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > /tmp/notes.md <<EOF
+          Speech model files that H! Clip downloads on first use. The app checks each file's SHA-256 before using it.
+
+          **$OUT_FILE** (SHA-256 \`$OUT_SHA256\`)
+          Arabic and dialects, including Iraqi. Built by \`.github/workflows/clip_models.yaml\` from
+          [$SOURCE_REPO](https://huggingface.co/$SOURCE_REPO) revision \`$SOURCE_REV\`, converted to whisper.cpp format and cut to q5_0.
+          Licence: Apache-2.0 (the fine-tune, by oddadmix), based on openai/whisper-large-v3-turbo (MIT). No changes to the weights apart from the format and q5_0.
+          EOF
+          state=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null || echo none)
+          if [ "$state" = false ]; then echo "Release $TAG is published; leaving it as it is."; exit 0; fi
+          if [ "$state" = none ]; then
+            gh release create "$TAG" --draft --title "H! Clip models" --notes-file /tmp/notes.md --target "$GITHUB_SHA" "/tmp/out/$OUT_FILE"
+          else
+            gh release upload "$TAG" "/tmp/out/$OUT_FILE" --clobber
+            gh release edit "$TAG" --notes-file /tmp/notes.md
+          fi
+          gh release view "$TAG" --json isDraft,assets --jq '{isDraft, assets: [.assets[] | {name, size}]}'

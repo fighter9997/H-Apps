@@ -176,7 +176,8 @@ test('language choices map to whisper and pick the speech models', () => {
   assert.equal(whisperLang('iq'), 'ar');
   assert.equal(whisperLang('xx'), 'auto');
   assert.deepEqual(speechPlan('en'), { findModel: 'whisper-base', captionModel: 'whisper-turbo', greedyFind: true });
-  for (const l of ['ar', 'iq', 'auto']) assert.deepEqual(speechPlan(l), { findModel: 'whisper-turbo', captionModel: 'whisper-turbo', greedyFind: false });
+  for (const l of ['ar', 'iq']) assert.deepEqual(speechPlan(l), { findModel: 'whisper-ar', captionModel: 'whisper-ar', greedyFind: false });
+  assert.deepEqual(speechPlan('auto'), { findModel: 'whisper-turbo', captionModel: 'whisper-turbo', greedyFind: false });
   for (const id of ['whisper-base', 'whisper-turbo']) assert.ok(MODELS[id], id);
   const beam = buildArgs({ model: 'm', wav: 'w', outBase: 'o', language: 'ar' });
   assert.ok(beam.includes('-sow') && beam.includes('-oj'));
@@ -207,8 +208,8 @@ test('smart ranking pool: one candidate per 30 seconds, up to the limit', () => 
   assert.ok(pool.every((c) => c.text && c.end > c.start));
 });
 
-test('models: every download is https from Hugging Face', () => {
-  for (const m of Object.values(models.MODELS)) assert.match(m.url, /^https:\/\/huggingface\.co\//);
+test('models: every download is https from Hugging Face or this project\'s own release', () => {
+  for (const m of Object.values(models.MODELS)) assert.match(m.url, /^https:\/\/(huggingface\.co\/|github\.com\/fighter9997\/H-Apps\/releases\/download\/clip-models-v\d+\/)/);
 });
 
 test('models: every model has a pinned size and SHA-256', () => {

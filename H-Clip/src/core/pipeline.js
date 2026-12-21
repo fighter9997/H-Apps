@@ -42,6 +42,9 @@ function whisperLang(language) {
 //   talk, so the accurate model (turbo) listens to everything.
 function speechPlan(language) {
   if (whisperLang(language) === 'en') return { findModel: 'whisper-base', captionModel: 'whisper-turbo', greedyFind: true };
+  // Arabic chosen by name: the Arabic dialect model for everything. Auto keeps
+  // turbo, which tells the languages apart.
+  if (whisperLang(language) === 'ar') return { findModel: 'whisper-ar', captionModel: 'whisper-ar', greedyFind: false };
   return { findModel: 'whisper-turbo', captionModel: 'whisper-turbo', greedyFind: false };
 }
 

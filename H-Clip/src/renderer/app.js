@@ -194,7 +194,7 @@
   // base model and writes captions with the accurate one; Arabic and auto use
   // the accurate one throughout.
   function planModels(language, smart) {
-    return [...(language === 'en' ? ['whisper-base', 'whisper-turbo'] : ['whisper-turbo']), ...(smart && S.info.models.llm ? ['llm'] : [])];
+    return [...(language === 'en' ? ['whisper-base', 'whisper-turbo'] : language === 'ar' ? ['whisper-ar'] : ['whisper-turbo']), ...(smart && S.info.models.llm ? ['llm'] : [])];
   }
   // Minutes, from speeds measured on a 4-core computer, scaled by this computer's cores.
   function estimateMinutes(duration, st) {
@@ -932,7 +932,7 @@
       <p class="txt">${esc(T.outFolder)}</p>
       <div class="row-item"><span class="grow ellipsis num" id="outDir" dir="ltr">${esc(s.outDir || S.info.defaultOutDir)}</span><button class="btn" type="button" id="chOut">${esc(T.changeFolder)}</button></div>
       <p class="txt">${esc(T.models)}</p>
-      <div class="rows">${modelRow('whisper-turbo', T.mWhisperTurbo)}${modelRow('whisper-base', T.mWhisperBase)}${modelRow('llm', T.mLlm)}</div>
+      <div class="rows">${modelRow('whisper-ar', T.mWhisperAr)}${modelRow('whisper-turbo', T.mWhisperTurbo)}${modelRow('whisper-base', T.mWhisperBase)}${modelRow('llm', T.mLlm)}</div>
       <p class="muted small">${brand(T.about)} <bdi dir="ltr">v${esc(S.info.version)}</bdi></p>
       <div class="actions"><button class="btn primary" type="button" id="setClose">${esc(T.close)}</button></div>
     </div></div>`;

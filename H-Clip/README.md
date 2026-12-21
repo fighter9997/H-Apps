@@ -35,12 +35,15 @@ A long video in (podcast, stream, lesson), short vertical clips out, ready for T
 | --- | --- |
 | إنگليزي، محاضرة كاملة 21 دقيقة (TED) | 3% |
 | إنگليزي مقروء (FLEURS) | 6% |
-| عربي فصيح مقروء (FLEURS) | 9% |
-| عراقي حقيقي، ناس يحچون (Lahgtna) | 31% |
-| أخبار وبرامج عربية بلهجات مختلفة (MediaSpeech) | 31% |
-| نفس الأخبار العربية كتسجيل واحد متواصل 15 دقيقة | 39% |
+| عربي فصيح مقروء (FLEURS) | 10% |
+| عراقي مقروء | 5% |
+| عراقي حقيقي، ناس يحچون (Lahgtna) | 16% |
+| تسجيل عربي متواصل 15 دقيقة، أخبار بلهجات | 29% |
+| مقاطع أخبار وبرامج عربية قصيرة (MediaSpeech) | 34.5% |
 
-يعني الإنگليزي والفصحى دقيقين جداً. اللهجات، ومنها العراقية، تطلع بيها تقريباً كلمة من كل 3 تحتاج تصليح، وبالتسجيلات العربية الطويلة شوية أكثر، وهذا أحسن شي حصلناه من نموذج مجاني يشتغل بدون نت. البرنامج يقسم الصوت الطويل لقطع قصيرة عند السكتات حتى ما تضيع كلمات (التسجيل المتواصل كان 42% قبلها). لهذا خلينا تصليح الكلمة بدوستين.
+للعربي يستخدم البرنامج نموذج متدرب على اللهجات، ومنها العراقية. قسناه ويه النموذج العام على نفس المقاطع بالضبط، ونزّل الغلط بالعراقي من 31% إلى 16%، وبالتسجيل الطويل من 39% إلى 29%، وبالعراقي المقروء من 9% إلى 5%. بالفصحى والأخبار القصيرة صار أسوأ شوية (من 8.5% إلى 10%، ومن 31% إلى 34.5%)، فإذا الفيديو فصحى بحتة اختار "تلقائي" حتى يستخدم النموذج العام. ملاحظة: هذا النموذج تدرّب على قسم ثاني من نفس مجموعة Lahgtna، فرقم الـ16% يمكن أحسن من الواقع؛ رقم العراقي المقروء (5%) من مجموعة ما شافها أبداً.
+
+الإنگليزي والفصحى دقيقين جداً. بالأخبار واللهجات الثقيلة تبقى تقريباً كلمة من كل 3 أو 4 تحتاج تصليح، لهذا خلينا تصليح الكلمة بدوستين. البرنامج يقسم الصوت الطويل لقطع قصيرة عند السكتات حتى ما تضيع كلمات.
 
 **اختيار اللحظات:** علّمنا بإيدنا أحلى اللحظات بـ3 محاضرات TED (15 لحظة) قبل ما نشوف شنو يختار البرنامج. من أول 5 مقاطع لكل محاضرة:
 
@@ -95,7 +98,7 @@ xattr -cr "/Applications/H! Clip.app"
 
 An Electron app with a plain HTML/JS interface (no framework).
 
-- **Speech:** [whisper.cpp](https://github.com/ggml-org/whisper.cpp) v1.9.6, built per platform in CI (CPU variants picked at run time on x64, Metal on Apple silicon). English: `ggml-base` finds the moments, `ggml-large-v3-turbo-q5_0` (beam search) writes the clips' captions. Arabic and auto: turbo for the whole video, because the small models get about half the words wrong on Arabic talk. Audio over 40 s is cut at its quietest moments into pieces of up to 28 s, heard one by one with the model loaded once per 60 pieces (`src/core/whisper.js`); on a 15-minute Arabic recording this cut word errors from 42% to 39%.
+- **Speech:** [whisper.cpp](https://github.com/ggml-org/whisper.cpp) v1.9.6, built per platform in CI (CPU variants picked at run time on x64, Metal on Apple silicon). English: `ggml-base` finds the moments, `ggml-large-v3-turbo-q5_0` (beam search) writes the clips' captions. Arabic: `ggml-ar-dialectal-v2-q5_0`, our whisper.cpp conversion of [oddadmix/whisper-large-v3-turbo-arabic-dialectal-v2](https://huggingface.co/oddadmix/whisper-large-v3-turbo-arabic-dialectal-v2) (Apache-2.0), rebuilt and checked against its pinned SHA-256 by `.github/workflows/clip_models.yaml` and downloaded from this repo's `clip-models-v1` release. Auto: turbo, which tells the languages apart. The small models get about half the words wrong on Arabic talk. Audio over 40 s is cut at its quietest moments into pieces of up to 28 s, heard one by one with the model loaded once per 60 pieces (`src/core/whisper.js`); on a 15-minute Arabic recording this cut turbo's word errors from 42% to 39%, and the Arabic model brings it to 29% (eval part `arabic`).
 - **Moments:** sentence-aligned windows scored for a hook, a complete thought, pace, emotion and how specific the words are (`src/core/highlights.js`). Smart titles: [llama.cpp](https://github.com/ggml-org/llama.cpp) b13558 and Qwen3.5 4B (Q4_K_M), on this computer, write each chosen clip's title in the video's language. Re-ranking with the same model (`llm.rescore`) found 6 of 15 hand-marked moments in the app's own code against 7 without it, so the app does not use it.
 - **Video and captions:** bundled ffmpeg and libass. libass in this ffmpeg has no HarfBuzz, so the Arabic caption fonts (Cairo, IBM Plex Sans Arabic) carry extra presentation-form entries made by `tools/add_presentation_forms.py`; they are renamed copies under the SIL Open Font License.
 - **Tests:** `test/unit` (core logic), `test/integration` (the real speech engine on a known recording), `test/e2e` (Playwright drives the app from a long video to exported files, and checks every screen with axe-core against WCAG 2.2 AA in both languages and themes).
@@ -111,4 +114,4 @@ npm run test:e2e            # drives the app (Linux needs xvfb-run)
 npm run dist:linux          # or dist:mac, dist:win
 ```
 
-Code: GPL-3.0. Speech models: MIT (OpenAI Whisper, converted by whisper.cpp). Qwen3.5: Apache-2.0. Fonts: SIL Open Font License 1.1.
+Code: GPL-3.0. Speech models: MIT (OpenAI Whisper, converted by whisper.cpp); the Arabic model is Apache-2.0 (oddadmix). Qwen3.5: Apache-2.0. Fonts: SIL Open Font License 1.1.
