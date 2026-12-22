@@ -72,26 +72,147 @@ function hasSdrFilters() {
   return sdrFilters;
 }
 
-async function probe(file) {
+// opts.onMeasure(seconds) reports how far the length measuring has got;
+// opts.signal cancels it (rejects with err.cancelled).
+async function probe(file, { signal, onMeasure } = {}) {
   const info = await probeOnly(file);
-  // Webm/mkv written as a stream (screen recorders, browsers) carry no length
-  // in their header, so read through the file once to find where it ends.
-  if (!(info.duration > 0)) info.duration = await measureDuration(file);
+  const needLength = !(info.duration > 0);
+  // Browser recordings stamp frames to the millisecond, so ffprobe guesses
+  // 1000 fps (or none). Exporting at that guess doubles a 30 fps recording to
+  // 60 (or ffmpeg fills 1000 fps), so find the real rate from the frames.
+  const needFps = !(info.fps > 0 && info.fps <= 60.5);
+  if (needLength) {
+    // Webm/mkv written as a stream (screen recorders, browsers) carry no length
+    // in their header, so read through the file once to find where it ends.
+    const m = await measureMedia(file, info.videoIndex, { signal, onMeasure });
+    info.duration = m.duration;
+    if (needFps && m.fps) Object.assign(info, { fps: m.fps, fpsMeasured: true });
+  } else if (needFps) {
+    const fps = await sampleFps(file, info.videoIndex, signal);
+    if (fps) Object.assign(info, { fps, fpsMeasured: true });
+  }
   if (!(info.duration > 0)) throw new Error('Could not tell how long this video is');
   info.toSdr = Boolean(info.hdr) && (await hasSdrFilters());
   return info;
 }
 
-// Copies the video and sound to nowhere and keeps the last time reached.
-// No decoding, so this is quick even for long files.
-async function measureDuration(file) {
-  let end = 0;
-  await runFfmpeg(['-i', file, '-map', '0:v:0', '-map', '0:a:0?', '-c', 'copy', '-f', 'null', '-'], {
-    onProgress: (s) => {
-      if (s > end) end = s;
-    },
+function cancelled() {
+  return Object.assign(new Error('Cancelled'), { cancelled: true });
+}
+
+// Copies the picture and sound to nowhere (no decoding, so it is quick even
+// for long files) and lists every packet. The length is where the longer of
+// the two ends, as in a normal file's header: ffmpeg's own progress time is
+// the shorter one, which cut the end off a recording whose sound or picture
+// stops early. A damaged end (a crashed recording) keeps what was read.
+function measureMedia(file, videoIndex, { signal, onMeasure } = {}) {
+  return new Promise((resolve, reject) => {
+    if (signal && signal.aborted) return reject(cancelled());
+    const v = Number.isInteger(videoIndex) ? `0:${videoIndex}` : '0:v:0';
+    const args = ['-hide_banner', '-nostdin', '-v', 'error', '-i', file, '-map', v, '-map', '0:a:0?', '-c', 'copy', '-f', 'framecrc', '-'];
+    const child = spawn(ffmpegPath(), args, { windowsHide: true });
+    const tb = [];
+    const st = [];
+    let buf = '';
+    let log = '';
+    let lastSent = 0;
+    let lastSentAt = 0;
+    const span = () => {
+      let a = Infinity;
+      let b = -Infinity;
+      for (const x of st) if (x) { a = Math.min(a, x.first); b = Math.max(b, x.end); }
+      return b > a ? b - a : 0;
+    };
+    const line = (l) => {
+      if (l.startsWith('#tb ')) {
+        const m = /^#tb (\d+): (\d+)\/(\d+)/.exec(l);
+        if (m) tb[Number(m[1])] = Number(m[2]) / Number(m[3]);
+        return;
+      }
+      if (l.startsWith('#')) return;
+      const f = l.split(',');
+      const i = Number(f[0]);
+      const pts = Number(f[2]);
+      const dur = Number(f[3]);
+      if (!tb[i] || !Number.isFinite(pts) || Math.abs(pts) > 9e15) return;
+      const t = pts * tb[i];
+      const end = t + (dur > 0 ? dur * tb[i] : 0);
+      const x = st[i] || (st[i] = { first: t, last: t, end, n: 0, noDur: 0 });
+      x.first = Math.min(x.first, t);
+      x.last = Math.max(x.last, t);
+      x.end = Math.max(x.end, end);
+      x.n++;
+      if (!(dur > 0)) x.noDur++;
+      if (onMeasure) {
+        const s = span();
+        const now = Date.now();
+        if (s > lastSent && ((!lastSent && s >= 1) || now - lastSentAt >= 100)) {
+          lastSent = s;
+          lastSentAt = now;
+          onMeasure(s);
+        }
+      }
+    };
+    const abort = () => child.kill('SIGKILL');
+    if (signal) signal.addEventListener('abort', abort, { once: true });
+    child.stdout.on('data', (d) => {
+      buf += d.toString();
+      let k;
+      while ((k = buf.indexOf('\n')) !== -1) {
+        line(buf.slice(0, k).trim());
+        buf = buf.slice(k + 1);
+      }
+    });
+    child.stderr.on('data', (d) => {
+      log += d.toString();
+      if (log.length > 20000) log = log.slice(-10000);
+    });
+    child.on('error', reject);
+    child.on('close', (code) => {
+      if (signal) signal.removeEventListener('abort', abort);
+      if (signal && signal.aborted) return reject(cancelled());
+      if (buf.trim()) line(buf.trim());
+      // Frames with no duration of their own (Chrome) last about as long as
+      // the gap between frames, so the last one is not left out.
+      const vid = st[0];
+      let fps = 0;
+      if (vid && vid.n > 1 && vid.last > vid.first) {
+        fps = (vid.n - 1) / (vid.last - vid.first);
+        if (vid.noDur) vid.end = Math.max(vid.end, vid.last + 1 / fps);
+      }
+      const duration = span();
+      if (code !== 0 && !(duration > 0)) {
+        return reject(new Error(`ffmpeg failed (code ${code}):\n${log.trim().split('\n').slice(-8).join('\n')}`));
+      }
+      if (onMeasure && duration > lastSent) onMeasure(duration);
+      resolve({ duration: Math.round(duration * 1000) / 1000, fps });
+    });
   });
-  return end;
+}
+
+// Frame rate from the first 10 seconds of frame times. 0 when unsure.
+function sampleFps(file, videoIndex, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal && signal.aborted) return reject(cancelled());
+    const sel = Number.isInteger(videoIndex) ? String(videoIndex) : 'v:0';
+    const args = ['-v', 'error', '-select_streams', sel, '-read_intervals', '%+10', '-show_entries', 'packet=pts_time', '-of', 'csv=p=0', file];
+    const child = spawn(ffprobePath(), args, { windowsHide: true });
+    let out = '';
+    const abort = () => child.kill('SIGKILL');
+    if (signal) signal.addEventListener('abort', abort, { once: true });
+    child.stdout.on('data', (d) => {
+      if (out.length < 2e6) out += d;
+    });
+    child.on('error', () => resolve(0));
+    child.on('close', () => {
+      if (signal) signal.removeEventListener('abort', abort);
+      if (signal && signal.aborted) return reject(cancelled());
+      const t = out.split('\n').map(Number.parseFloat).filter(Number.isFinite);
+      if (t.length < 10) return resolve(0);
+      const span = Math.max(...t) - Math.min(...t);
+      resolve(span > 0.2 ? (t.length - 1) / span : 0);
+    });
+  });
 }
 
 function probeOnly(file) {
@@ -121,6 +242,9 @@ function parseRate(r) {
   return a / b;
 }
 
+const PRIMARIES = new Set(['bt709', 'bt470m', 'bt470bg', 'smpte170m', 'smpte240m', 'film', 'bt2020', 'smpte428', 'smpte431', 'smpte432', 'jedec-p22']);
+const MATRICES = new Set(['bt709', 'fcc', 'bt470bg', 'smpte170m', 'smpte240m', 'ycgco', 'bt2020nc', 'bt2020c', 'chroma-derived-nc', 'chroma-derived-c', 'ictcp']);
+
 // Keeps what the app needs. Width and height are as shown on screen,
 // so a phone video recorded sideways with a rotation flag counts as tall.
 function summarize(j) {
@@ -137,7 +261,12 @@ function summarize(j) {
   const duration = Number((j.format && j.format.duration) || v.duration || 0);
   const fps = parseRate(v.avg_frame_rate) || parseRate(v.r_frame_rate);
   const hdr = { 'arib-std-b67': 'hlg', smpte2084: 'pq' }[v.color_transfer] || null;
-  return { width, height, duration, fps, hasAudio: Boolean(a), videoCodec: v.codec_name, audioCodec: a ? a.codec_name : null, hdr };
+  // Colour tags zscale can work with; anything else counts as missing.
+  const colors = {
+    primaries: PRIMARIES.has(v.color_primaries) ? v.color_primaries : null,
+    matrix: MATRICES.has(v.color_space) ? v.color_space : null,
+  };
+  return { width, height, duration, fps, hasAudio: Boolean(a), videoCodec: v.codec_name, audioCodec: a ? a.codec_name : null, hdr, colors, videoIndex: v.index };
 }
 
 module.exports = { runFfmpeg, probe, summarize, ffmpegPath, ffprobePath, unpacked, hasSdrFilters };

@@ -116,3 +116,59 @@ test('phone HDR video (HLG and PQ) keeps its colours', async (t) => {
   }
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+// An upright phone clip (rotation flag, odd size) made into wide, square and
+// tall videos with every framing must keep its colours too, now that the
+// colour conversion runs after the framing.
+test('upright HDR phone clip keeps its colours in every shape and framing', async (t) => {
+  if (!(await hasSdrFilters())) return t.skip('no zscale in this ffmpeg');
+  const dir = tmpDir('h-reframe-hdr-rot-');
+  const flat = path.join(dir, 'flat.mp4');
+  ff(['-f', 'lavfi', '-i', 'smptehdbars=s=1366x766:d=2:r=30', ...enc, '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', flat]);
+  const sdr = path.join(dir, 'upright.mp4');
+  ff(['-display_rotation', '-90', '-i', flat, '-c', 'copy', sdr]);
+  const hlgFlat = path.join(dir, 'hlg flat.mov');
+  ff(['-i', flat, '-vf', 'zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt2020:t=arib-std-b67:m=bt2020nc:r=tv,format=yuv420p10le',
+    '-c:v', 'libx265', '-preset', 'ultrafast', '-x265-params', 'log-level=error', '-tag:v', 'hvc1', '-color_primaries', 'bt2020', '-color_trc', 'arib-std-b67', '-colorspace', 'bt2020nc', hlgFlat]);
+  const hlg = path.join(dir, 'upright hlg.mov');
+  ff(['-display_rotation', '-90', '-i', hlgFlat, '-c', 'copy', '-tag:v', 'hvc1', hlg]);
+  const [si, hi] = [await probe(sdr), await probe(hlg)];
+  assert.deepEqual([hi.width, hi.height, hi.hdr, hi.toSdr], [766, 1366, 'hlg', true]);
+  for (const framing of ['blur', 'crop', 'fit']) {
+    const plan = (input, info, baseName) => planExport({ input, info, platforms: ['youtube', 'square', 'tiktok'], framing, outDir: dir, baseName, preset: 'ultrafast' });
+    const a = plan(sdr, si, `sdr ${framing}`);
+    const b = plan(hlg, hi, `hlg ${framing}`);
+    const res = await runAll([...a, ...b]);
+    assert.ok(res.every((r) => r.ok), JSON.stringify(res.filter((r) => !r.ok)));
+    for (let i = 0; i < a.length; i++) {
+      const o = await probe(b[i].output);
+      const want = frameRgb(a[i].output, 1, 48, 48);
+      const got = frameRgb(b[i].output, 1, 48, 48);
+      let d = 0;
+      for (let k = 0; k < want.length; k++) d += Math.abs(want[k] - got[k]);
+      d /= want.length;
+      assert.ok(d < 14, `${framing} ${a[i].platform} ${o.width}x${o.height}: colours off by ${d.toFixed(1)}`);
+    }
+  }
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+// Tagged as HDR (PQ) but with no colour primaries or matrix in the file.
+// Before, zscale stopped with "no path between colorspaces" and nothing
+// could be exported, preview included.
+test('HDR file with missing colour tags still exports, previews and thumbnails', async (t) => {
+  if (!(await hasSdrFilters())) return t.skip('no zscale in this ffmpeg');
+  const dir = tmpDir('h-reframe-hdr-tags-');
+  const bars = path.join(dir, 'bars.mp4');
+  ff(['-f', 'lavfi', '-i', 'smptehdbars=s=640x360:d=2:r=30', ...enc, '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', bars]);
+  for (const [name, bsf] of [['no tags.mp4', 'colour_primaries=2:matrix_coefficients=2'], ['no matrix.mp4', 'colour_primaries=9:matrix_coefficients=2'], ['no primaries.mp4', 'colour_primaries=2:matrix_coefficients=9']]) {
+    const input = path.join(dir, name);
+    ff(['-i', bars, '-c', 'copy', '-bsf:v', `h264_metadata=transfer_characteristics=16:${bsf}`, input]);
+    const info = await probe(input);
+    assert.equal(info.hdr, 'pq', name);
+    const jobs = planExport({ input, info, platforms: ['youtube', 'tiktok'], framing: 'blur', thumbnail: { time: 1 }, outDir: dir, baseName: name, preset: 'ultrafast' });
+    const res = await runAll(jobs);
+    assert.ok(res.every((r) => r.ok), `${name}: ${JSON.stringify(res.filter((r) => !r.ok))}`);
+  }
+  fs.rmSync(dir, { recursive: true, force: true });
+});

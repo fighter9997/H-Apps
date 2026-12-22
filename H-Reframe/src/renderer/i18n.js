@@ -69,6 +69,7 @@ window.I18N = {
     part: 'جزء',
     privacy: 'كلشي يصير على جهازك. ما يطلع أي شي للنت.',
     loading: 'جاي أقرا الفيديو...',
+    measuring: (t) => `جاي أحسب طول الفيديو... وصلت ${t}`,
     notVideo: 'هذا الملف ما بيه فيديو أگدر أقراه',
   },
   en: {
@@ -139,6 +140,7 @@ window.I18N = {
     part: 'part',
     privacy: 'Everything happens on your computer. Nothing is uploaded.',
     loading: 'Reading the video...',
+    measuring: (t) => `Measuring the video's length... ${t} so far`,
     notVideo: 'No video in this file that I can read',
   },
 };

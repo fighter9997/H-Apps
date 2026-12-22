@@ -16,6 +16,7 @@ const SUB_EXT = ['srt', 'vtt'];
 
 let win = null;
 let exportCtrl = null;
+let probeCtrl = null; // the video being read; a newer pick stops it
 const allowedOpen = new Set(); // folders and files the app made or the user picked
 
 // Lets tests start each run with fresh settings.
@@ -83,10 +84,23 @@ ipcMain.handle('video:pick', async () => {
   return r.filePaths[0];
 });
 
-ipcMain.handle('video:probe', async (_e, p) => {
+ipcMain.handle('video:probe', async (e, p) => {
   checkFile(p, VIDEO_EXT);
-  const info = await probe(p);
-  return { path: p, url: pathToFileURL(p).href, name: path.basename(p), size: fs.statSync(p).size, info };
+  // A long screen recording with no length in its header is read through
+  // once. Picking another video stops that, and the reading shows how far
+  // it has got so the window never looks stuck.
+  if (probeCtrl) probeCtrl.abort();
+  const ctrl = new AbortController();
+  probeCtrl = ctrl;
+  try {
+    const onMeasure = (seconds) => {
+      if (!e.sender.isDestroyed()) e.sender.send('video:measuring', { path: p, seconds });
+    };
+    const info = await probe(p, { signal: ctrl.signal, onMeasure });
+    return { path: p, url: pathToFileURL(p).href, name: path.basename(p), size: fs.statSync(p).size, info };
+  } finally {
+    if (probeCtrl === ctrl) probeCtrl = null;
+  }
 });
 
 ipcMain.handle('subs:pick', async () => {
@@ -190,5 +204,6 @@ app.whenReady().then(() => {
 
 app.on('window-all-closed', () => {
   if (exportCtrl) exportCtrl.abort();
+  if (probeCtrl) probeCtrl.abort();
   if (process.platform !== 'darwin') app.quit();
 });
