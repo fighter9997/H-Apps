@@ -74,8 +74,24 @@ function hasSdrFilters() {
 
 async function probe(file) {
   const info = await probeOnly(file);
+  // Webm/mkv written as a stream (screen recorders, browsers) carry no length
+  // in their header, so read through the file once to find where it ends.
+  if (!(info.duration > 0)) info.duration = await measureDuration(file);
+  if (!(info.duration > 0)) throw new Error('Could not tell how long this video is');
   info.toSdr = Boolean(info.hdr) && (await hasSdrFilters());
   return info;
+}
+
+// Copies the video and sound to nowhere and keeps the last time reached.
+// No decoding, so this is quick even for long files.
+async function measureDuration(file) {
+  let end = 0;
+  await runFfmpeg(['-i', file, '-map', '0:v:0', '-map', '0:a:0?', '-c', 'copy', '-f', 'null', '-'], {
+    onProgress: (s) => {
+      if (s > end) end = s;
+    },
+  });
+  return end;
 }
 
 function probeOnly(file) {
