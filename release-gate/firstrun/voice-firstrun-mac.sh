@@ -43,14 +43,24 @@ press_download() { ax 'repeat with e in (entire contents of window 1)
 end repeat
 return "no button btn-base"'; }
 
-open "$app"; sleep 15
-t=$(texts)
+open "$app"
+# A slow Mac (an older Intel one) can take a while to draw the window: wait for
+# the model list up to two minutes, as a person would, before calling it broken.
+t=""; waited=0
+while [ $waited -lt 120 ]; do
+  sleep 5; waited=$((waited + 5))
+  pgrep -f "$app/Contents/MacOS/" >/dev/null || { say "FAIL: the app quit by itself ${waited} s after it was opened"; exit 1; }
+  t=$(texts)
+  echo "$t" | grep -qiE "not allowed|assistive access|-1719|-25211" && break
+  [ "$(base_button)" != none ] && break
+done
+say "window ready after ${waited} s"
 if echo "$t" | grep -qiE "not allowed|assistive access|-1719|-25211"; then
   say "NOT TESTED: this Mac does not let a script press buttons in other apps (Accessibility): $t"; exit 2
 fi
 say "window texts: $(echo "$t" | wc -l | tr -d ' ') lines"
 if echo "$t" | grep -qiE "not managed|must call|panicked"; then say "FAIL: the window shows an internal error: $(echo "$t" | head -3 | tr '\n' ' ')"; exit 1; fi
-r=$(press_download); say "$r"; [ "$r" = pressed ] || { say "FAIL: could not press Download ($r)"; exit 1; }
+r=$(press_download); say "$r"; [ "$r" = pressed ] || { say "FAIL: could not press Download ($r) after ${waited} s; the window shows: $(echo "$t" | head -8 | tr '\n' '|')"; exit 1; }
 cut=0; restored=0; last=-1; lastChange=$(date +%s); tries=1; start=$(date +%s); msgs=""
 while :; do
   now=$(date +%s)
