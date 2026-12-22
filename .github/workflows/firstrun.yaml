@@ -607,7 +607,11 @@ jobs:
             cp "H-Voice/target/compat/release/hvoice-cli$ext" "H-Voice/app/src-tauri/binaries/hvoice-engine-$triple$ext"
             extra='{"bundle":{"externalBin":["binaries/hvoice-engine"]}}'
           fi
-          (cd H-Voice/app && (npm ci || npm install) && if [ -n "$extra" ]; then npx tauri build --config "$extra"; else npx tauri build; fi)
+          # On GitHub's Macs, Spotlight sometimes holds the new disk image ("couldn't eject ...
+          # Resource busy"): indexing off, and one more try of the build.
+          if [ "$RUNNER_OS" = macOS ]; then sudo mdutil -a -i off >/dev/null 2>&1 || true; fi
+          build() { (cd H-Voice/app && (npm ci || npm install) && if [ -n "$extra" ]; then npx tauri build --config "$extra"; else npx tauri build; fi); }
+          build || { [ "$RUNNER_OS" = macOS ] && echo "::warning::dmg step failed once (runner disk busy); trying again" && sleep 20 && build; }
           find H-Voice/target/release/bundle -type f -name '${{ matrix.asset }}' -exec cp {} "$RUNNER_TEMP/inst/" \;
           ls -l "$RUNNER_TEMP/inst"
           echo "WHAT=H-Voice built from ${GITHUB_REF_NAME} $(git rev-parse --short HEAD)" >> "$GITHUB_ENV"

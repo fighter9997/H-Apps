@@ -220,7 +220,11 @@ jobs:
         shell: bash
         run: |
           npm ci || npm install
-          if [ -n "$TAURI_EXTRA" ]; then npx tauri build --config "$TAURI_EXTRA"; else npx tauri build; fi
+          # On GitHub's Macs, Spotlight sometimes holds the new disk image so the .dmg step
+          # fails with "couldn't eject ... Resource busy". Indexing off, and one more try.
+          if [ "$RUNNER_OS" = macOS ]; then sudo mdutil -a -i off >/dev/null 2>&1 || true; fi
+          build() { if [ -n "$TAURI_EXTRA" ]; then npx tauri build --config "$TAURI_EXTRA"; else npx tauri build; fi; }
+          build || { [ "$RUNNER_OS" = macOS ] && echo "::warning::dmg step failed once (runner disk busy); trying again" && sleep 20 && build; }
       - name: The programs need no Visual C++ runtime (Windows)
         # A new PC often has none; a program that needs vcruntime140.dll or
         # msvcp140.dll would not start there. The Universal CRT
