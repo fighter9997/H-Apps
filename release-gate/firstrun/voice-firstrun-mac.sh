@@ -22,15 +22,26 @@ repeat with e in (entire contents of window 1)
   end try
 end repeat
 return r'; }
+# The button of the model under test (WebKit gives the HTML id as AXDOMIdentifier),
+# never another model's Download.
+base_button() { ax 'repeat with e in (entire contents of window 1)
+  try
+    if role of e is "AXButton" and (value of attribute "AXDOMIdentifier" of e) is "btn-base" then return name of e
+  end try
+end repeat
+return "none"'; }
 press_download() { ax 'repeat with e in (entire contents of window 1)
   try
-    if role of e is "AXButton" and (name of e is "تنزيل" or name of e is "Download") then
-      click e
-      return "pressed"
+    if role of e is "AXButton" and (value of attribute "AXDOMIdentifier" of e) is "btn-base" then
+      if name of e is "تنزيل" or name of e is "Download" then
+        click e
+        return "pressed"
+      end if
+      return "btn-base says " & (name of e)
     end if
   end try
 end repeat
-return "no Download button"'; }
+return "no button btn-base"'; }
 
 open "$app"; sleep 15
 t=$(texts)
@@ -39,7 +50,7 @@ if echo "$t" | grep -qiE "not allowed|assistive access|-1719|-25211"; then
 fi
 say "window texts: $(echo "$t" | wc -l | tr -d ' ') lines"
 if echo "$t" | grep -qiE "not managed|must call|panicked"; then say "FAIL: the window shows an internal error: $(echo "$t" | head -3 | tr '\n' ' ')"; exit 1; fi
-say "$(press_download)"
+r=$(press_download); say "$r"; [ "$r" = pressed ] || { say "FAIL: could not press Download ($r)"; exit 1; }
 cut=0; restored=0; last=-1; lastChange=$(date +%s); tries=1; start=$(date +%s); msgs=""
 while :; do
   now=$(date +%s)
@@ -53,12 +64,13 @@ while :; do
   m=$(echo "$t" | grep -E "AXStaticText: .*(انقطع|توقف|ما گدر|stopped|dropped|connection|internet|النت)" | head -1)
   if [ -n "$m" ] && ! echo "$msgs" | grep -qF "$m"; then msgs="$msgs$m"$'\n'; say "message: $m"; lastChange=$now; fi
   # Stopped with a message and the button says Download again: a person presses it again.
-  if [ -n "$m" ] && echo "$t" | grep -qE "AXButton: (تنزيل|Download)$"; then
+  if [ -n "$m" ] && echo "$(base_button)" | grep -qE "^(تنزيل|Download)$"; then
     [ $tries -ge 3 ] && { say "FAIL: gave up after $tries tries"; exit 1; }
     if [ $cut != 0 ] && [ $restored = 0 ]; then sleep $(( CUT_S - (now - cut) > 0 ? CUT_S - (now - cut) : 0 )); eval "$H_NET_RESTORE"; restored=1; say "network back"; fi
     tries=$((tries + 1)); say "pressing Download again (try $tries): $(press_download)"; lastChange=$(date +%s)
   fi
-  if [ $((now - lastChange)) -ge 180 ]; then say "FAIL: nothing moved for 3 minutes at $pct%"; exit 1; fi
+  # While the line is dead on purpose no progress is expected; the 3 minutes count from when it comes back.
+  if ! { [ $cut != 0 ] && [ $restored = 0 ]; } && [ $((now - lastChange)) -ge 180 ]; then say "FAIL: nothing moved for 3 minutes at $pct%"; exit 1; fi
   if [ $((now - start)) -ge 2400 ]; then say "FAIL: not done in 40 minutes (at $pct%)"; exit 1; fi
   sleep 3
 done

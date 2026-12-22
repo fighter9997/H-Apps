@@ -30,14 +30,17 @@ function Texts($w) {
   }
   return $out
 }
+# The button of the model under test (its HTML id is its automation id), never
+# another model's: pressing another model's Download is a different thing to test.
+function BaseButton($w) {
+  $c = New-Object System.Windows.Automation.PropertyCondition($A::AutomationIdProperty, 'btn-base')
+  return $w.FindFirst($Scope::Descendants, $c)
+}
 function PressDownload($w) {
-  $c = New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty, $CT::Button)
-  foreach ($b in $w.FindAll($Scope::Descendants, $c)) {
-    if ($b.Current.Name -eq 'تنزيل' -or $b.Current.Name -eq 'Download') {
-      $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); return 'pressed'
-    }
-  }
-  return 'no Download button'
+  $b = BaseButton $w
+  if (-not $b) { return 'no button btn-base' }
+  if ($b.Current.Name -notmatch '^(تنزيل|Download)$') { return "btn-base says $($b.Current.Name)" }
+  $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); return 'pressed'
 }
 
 Say "data folder: $dir"
@@ -50,7 +53,7 @@ $lines = Texts $w
 Say "window texts: $($lines.Count) lines"
 if (($lines -join "`n") -match 'not managed|must call|panicked') { Say "FAIL: the window shows an internal error: $($lines[0..2] -join ' | ')"; exit 1 }
 if ($lines.Count -lt 5) { Say "FAIL: the window looks empty: $($lines -join ' | ')"; exit 1 }
-Say (PressDownload $w)
+$r = PressDownload $w; Say $r; if ($r -ne 'pressed') { Say "FAIL: could not press Download ($r)"; exit 1 }
 $cut = $null; $restored = $false; $last = -1; $lastChange = Get-Date; $tries = 1; $start = Get-Date; $msgs = @()
 while ($true) {
   $now = Get-Date
@@ -65,7 +68,8 @@ while ($true) {
   $m = $lines | Where-Object { $_ -match '^Text: .*(انقطع|توقف|ما گدرت|stopped|dropped|connection|internet|النت)' } | Select-Object -First 1
   if ($m -and $msgs -notcontains $m) { $msgs += $m; Say "message: $m"; $lastChange = $now }
   # Stopped with a message and the button says Download again: a person presses it again.
-  if ($m -and ($lines -match '^Button: (تنزيل|Download)$')) {
+  $bb = if ($w) { BaseButton $w } else { $null }
+  if ($m -and $bb -and $bb.Current.Name -match '^(تنزيل|Download)$') {
     if ($tries -ge 3) { Say "FAIL: gave up after $tries tries"; exit 1 }
     if ($cut -and -not $restored) {
       $left = $cutS - ($now - $cut).TotalSeconds; if ($left -gt 0) { Start-Sleep -Seconds $left }

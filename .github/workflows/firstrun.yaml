@@ -628,7 +628,7 @@ jobs:
             cutf="$RUNNER_TEMP/line-dead"; rm -f "$cutf"
             python release-gate/firstrun/slowproxy.py 8899 250000 "$cutf" > out/slowproxy.log 2>&1 &
             sleep 2
-            mbit=$(curl -s -p -x http://127.0.0.1:8899 -o /dev/null -r 0-3999999 -w '%{speed_download}' "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin" | awk '{printf "%.1f", $1*8/1e6}')
+            mbit=$(curl -sL -p -x http://127.0.0.1:8899 -o /dev/null -r 0-3999999 -w '%{speed_download}' "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin" | awk '{printf "%.1f", $1*8/1e6}')
             cond="Windows Server (runner), no GPU, Arabic AppData, installed into C:\\برامج تجربة, the app's line through a local proxy measured at $mbit Mbit/s, dead (no answer at all) for 4 min at 20%"
             echo "COND=$cond" >> "$GITHUB_ENV"
             export HTTPS_PROXY=http://127.0.0.1:8899 https_proxy=http://127.0.0.1:8899
