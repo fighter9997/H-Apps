@@ -1,7 +1,7 @@
 {
   "name": "h-reframe",
   "productName": "H! Reframe",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Make a version of your video for every platform. Free, offline, no ads.",
   "main": "src/main/main.js",
   "author": "H!",

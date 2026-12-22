@@ -343,6 +343,10 @@ jobs:
           Speak in any app: hold the shortcut, talk, let go, and the text is typed. Arabic (including Iraqi) and English. Free, no account, no ads, and your voice never leaves your computer. The app isn't signed with a paid certificate, so Windows and macOS ask you to confirm the first time.
           NOTES
           sed -i 's/^          //' notes.md
+          # What changed in this version, when release-notes/<version>.md says.
+          if [ -f "H-Voice/release-notes/$version.md" ]; then
+            { cat "H-Voice/release-notes/$version.md"; echo; cat notes.md; } > notes2.md && mv notes2.md notes.md
+          fi
           # GitHub refuses a release on an older commit once main has moved on, so
           # use main's newest commit when H-Voice is the same there.
           git fetch -q origin main
