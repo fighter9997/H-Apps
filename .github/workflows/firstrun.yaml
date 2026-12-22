@@ -11,10 +11,10 @@ name: H! first run
 # Nothing is published from here.
 
 on:
-  # While the gate itself is being built, a push to its branch tests the published apps.
+  # While the gate itself is being built, a push to its branch tests the apps built from it.
   push:
     branches: [firstrun-gate]
-    paths: [".github/workflows/firstrun.yaml", "release-gate/firstrun/**", "H-*/test/e2e/firstrun.spec.js"]
+    paths: [".github/workflows/firstrun.yaml", "release-gate/firstrun/**", "H-*/test/e2e/firstrun.spec.js", "H-*/src/**", "H-*/scripts/**", "H-*/package.json"]
   workflow_dispatch:
     inputs:
       app:
