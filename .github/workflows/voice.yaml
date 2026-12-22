@@ -239,6 +239,18 @@ jobs:
           $en = (Get-ChildItem data/en -Filter *.wav | Select-Object -First 1).FullName
           $ar = (Get-ChildItem data/ar -Filter *.wav | Select-Object -First 1).FullName
           ./H-Voice/tools/ci/smoke_windows.ps1 -Installer $inst.FullName -Model (Resolve-Path models/ggml-small-q5_1.bin) -WavEn $en -WavAr $ar -Out "$PWD/smoke"
+      - name: The microphone can be asked for (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          mnt=$(mktemp -d); hdiutil attach -nobrowse -readonly -mountpoint "$mnt" out/*.dmg >/dev/null
+          app=$(ls -d "$mnt"/*.app | head -1)
+          plutil -extract NSMicrophoneUsageDescription raw "$app/Contents/Info.plist" || { echo "::error::Info.plist has no microphone text, so macOS never asks for the mic"; exit 1; }
+          flags=$(codesign -dv "$app" 2>&1 | grep -o 'flags=[^ ]*' || true); echo "signature $flags"
+          if echo "$flags" | grep -q runtime; then
+            codesign -d --entitlements - --xml "$app" 2>/dev/null | grep -q com.apple.security.device.audio-input \
+              || { echo "::error::hardened runtime without the microphone entitlement: macOS would give the app silence"; exit 1; }
+          fi
+          hdiutil detach "$mnt" >/dev/null
       - name: Smoke test (macOS)
         if: runner.os == 'macOS'
         run: |

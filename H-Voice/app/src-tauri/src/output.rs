@@ -13,19 +13,34 @@ pub enum Delivered {
     Typed,
 }
 
+/// How long the app we pasted into gets to read the clipboard before the old
+/// content goes back. A busy app on a slow computer can take most of a second
+/// to get to the paste, and then it would paste the old content instead.
+pub const PUT_BACK_AFTER: Duration = Duration::from_millis(1000);
+
 /// Kept alive for the whole run: on Linux the clipboard only holds our text
 /// while this object exists.
-pub struct ClipboardKeeper(pub Mutex<Option<arboard::Clipboard>>);
+pub struct ClipboardKeeper {
+    cb: Mutex<Option<arboard::Clipboard>>,
+    /// What goes back on the clipboard once the wait after a paste is over,
+    /// with the text we pasted, numbered so a late wait knows it was replaced.
+    /// The wait runs on its own, so the next dictation can start at once; a
+    /// paste during the wait takes over what the user had copied.
+    pending: Mutex<(u64, Option<(Saved, String)>)>,
+}
 
 impl ClipboardKeeper {
     pub fn new() -> Self {
-        ClipboardKeeper(Mutex::new(arboard::Clipboard::new().ok()))
+        ClipboardKeeper {
+            cb: Mutex::new(arboard::Clipboard::new().ok()),
+            pending: Mutex::new((0, None)),
+        }
     }
     fn with<T>(
         &self,
         f: impl FnOnce(&mut arboard::Clipboard) -> Result<T, arboard::Error>,
     ) -> Result<T, String> {
-        let mut g = self.0.lock().unwrap();
+        let mut g = self.cb.lock().unwrap();
         if g.is_none() {
             *g = arboard::Clipboard::new().ok();
         }
@@ -37,7 +52,7 @@ impl ClipboardKeeper {
     }
     /// The text on the clipboard now, keeping why it could not be read.
     fn text_now(&self) -> Result<String, arboard::Error> {
-        let mut g = self.0.lock().unwrap();
+        let mut g = self.cb.lock().unwrap();
         if g.is_none() {
             *g = arboard::Clipboard::new().ok();
         }
@@ -65,6 +80,49 @@ impl ClipboardKeeper {
             None
         };
         Saved::pick(files, html, text, image)
+    }
+    /// What to put back after this paste: what the user had copied. When an
+    /// earlier paste is still waiting to put that back, it is taken over, so a
+    /// second dictation right after the first does not keep the first one's
+    /// text instead of the user's own.
+    fn before_paste(&self) -> Saved {
+        let mut p = self.pending.lock().unwrap();
+        p.0 += 1;
+        let waiting = p.1.take();
+        // Holding `pending` until the old content is read keeps a late wait
+        // from putting it back in the middle.
+        match take_over(waiting, || self.text_now()) {
+            Some(saved) => saved,
+            None => self.save(),
+        }
+    }
+    /// Nothing goes back after this paste; an earlier wait is called off.
+    fn forget_waiting(&self) {
+        let mut p = self.pending.lock().unwrap();
+        p.0 += 1;
+        p.1 = None;
+    }
+    fn hold(&self, saved: Saved, ours: &str) -> u64 {
+        let mut p = self.pending.lock().unwrap();
+        p.0 += 1;
+        p.1 = Some((saved, ours.to_string()));
+        p.0
+    }
+    /// After `PUT_BACK_AFTER`, puts back what the user had copied, unless a
+    /// newer paste took it over or something new was copied meanwhile.
+    pub fn put_back_after_paste(&self, ticket: u64) {
+        let mut p = self.pending.lock().unwrap();
+        if p.0 != ticket {
+            return;
+        }
+        let Some((saved, ours)) = p.1.take() else {
+            return;
+        };
+        if !still_ours(self.text_now(), &ours) {
+            eprintln!("h-voice: something new was copied; the clipboard is left as it is");
+        } else if let Err(e) = self.put_back(saved) {
+            eprintln!("h-voice: could not put the clipboard back: {e}");
+        }
     }
     fn put_back(&self, saved: Saved) -> Result<(), String> {
         match saved {
@@ -112,6 +170,17 @@ impl Saved {
             _ => Saved::Nothing,
         }
     }
+}
+
+/// What an earlier paste was waiting to put back, if the clipboard still holds
+/// that paste's text. If the user copied something since, that is what they
+/// have now, and it is read afresh instead.
+fn take_over(
+    waiting: Option<(Saved, String)>,
+    now: impl FnOnce() -> Result<String, arboard::Error>,
+) -> Option<Saved> {
+    let (saved, ours) = waiting?;
+    still_ours(now(), &ours).then_some(saved)
 }
 
 /// Whether the clipboard still holds the text we pasted. If something else
@@ -185,24 +254,29 @@ pub fn deliver(
     how: Output,
     restore: bool,
     cb: &ClipboardKeeper,
-) -> Result<Delivered, String> {
+) -> Result<(Delivered, Option<u64>), String> {
     if text.is_empty() {
         return Err("empty".into());
     }
     match how {
         Output::Clipboard => {
             cb.set(text)?;
-            Ok(Delivered::Copied)
+            Ok((Delivered::Copied, None))
         }
         Output::Type => {
             let mut e = Enigo::new(&EnigoSettings::default()).map_err(|e| e.to_string())?;
             release_modifiers(&mut e);
             std::thread::sleep(Duration::from_millis(40));
             e.text(text).map_err(|e| e.to_string())?;
-            Ok(Delivered::Typed)
+            Ok((Delivered::Typed, None))
         }
         Output::Paste => {
-            let previous = if restore { cb.save() } else { Saved::Nothing };
+            let previous = if restore {
+                cb.before_paste()
+            } else {
+                cb.forget_waiting();
+                Saved::Nothing
+            };
             cb.set(text)?;
             let pasted = (|| -> Result<(), String> {
                 let mut e = Enigo::new(&EnigoSettings::default()).map_err(|e| e.to_string())?;
@@ -219,20 +293,15 @@ pub fn deliver(
             if let Err(err) = pasted {
                 // The text is still in the clipboard, so the user can paste it.
                 eprintln!("paste failed, text left in clipboard: {err}");
-                return Ok(Delivered::Copied);
+                return Ok((Delivered::Copied, None));
             }
-            if !matches!(previous, Saved::Nothing) {
-                // Give the app time to read the clipboard before we put the old content back.
-                // A busy app on a slow computer can take most of a second to get to the
-                // paste, and then it would paste the old content instead.
-                std::thread::sleep(Duration::from_millis(1000));
-                if !still_ours(cb.text_now(), text) {
-                    eprintln!("h-voice: something new was copied; the clipboard is left as it is");
-                } else if let Err(e) = cb.put_back(previous) {
-                    eprintln!("h-voice: could not put the clipboard back: {e}");
-                }
-            }
-            Ok(Delivered::Pasted)
+            // The old content goes back later, from `put_back_after_paste`, so
+            // the app is ready for the next dictation as soon as it pasted.
+            let ticket = match previous {
+                Saved::Nothing => None,
+                saved => Some(cb.hold(saved, text)),
+            };
+            Ok((Delivered::Pasted, ticket))
         }
     }
 }
@@ -273,6 +342,22 @@ mod tests {
             Saved::pick(None, None, Some(String::new()), None),
             Saved::Nothing
         ));
+    }
+
+    #[test]
+    fn a_second_paste_during_the_wait_keeps_what_the_user_had_copied() {
+        // The first dictation still waits to put "user's" back, and the
+        // clipboard holds its text: the second paste takes "user's" over.
+        let waiting = Some((Saved::Text("user's".into()), "first".to_string()));
+        match take_over(waiting, || Ok("first".into())) {
+            Some(Saved::Text(t)) => assert_eq!(t, "user's"),
+            other => panic!("expected the user's text, got {other:?}"),
+        }
+        // The user copied something new meanwhile: that is read afresh.
+        let waiting = Some((Saved::Text("user's".into()), "first".to_string()));
+        assert!(take_over(waiting, || Ok("new copy".into())).is_none());
+        // Nothing was waiting.
+        assert!(take_over(None, || Ok("x".into())).is_none());
     }
 
     #[test]

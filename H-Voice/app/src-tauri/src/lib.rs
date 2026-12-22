@@ -496,6 +496,11 @@ fn transcribe_and_deliver(app: &AppHandle, rec: Option<recorder::Recording>) {
         hide_overlay_later(app, 2000);
         return;
     };
+    if hvoice_core::audio::is_blocked_mic(&rec.samples, rec.channels as usize, rec.rate) {
+        overlay(app, "error", "mic:blocked");
+        hide_overlay_later(app, 5000);
+        return;
+    }
     let Some(samples) =
         hvoice_core::audio::prepare_for_whisper(&rec.samples, rec.channels as usize, rec.rate)
     else {
@@ -529,7 +534,16 @@ fn transcribe_and_deliver(app: &AppHandle, rec: Option<recorder::Recording>) {
         return;
     }
     match output::deliver(&t.text, output_mode, restore, &st.clipboard) {
-        Ok(how) => {
+        Ok((how, put_back)) => {
+            if let Some(ticket) = put_back {
+                let app3 = app.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(output::PUT_BACK_AFTER);
+                    app3.state::<AppState>()
+                        .clipboard
+                        .put_back_after_paste(ticket);
+                });
+            }
             let label = match how {
                 output::Delivered::Pasted => "pasted",
                 output::Delivered::Copied => "copied",

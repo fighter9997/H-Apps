@@ -39,6 +39,7 @@ Hold a key, speak, and your words are typed into any app. Arabic and English. Fr
 - **Windows:** إذا طلعت رسالة SmartScreen الزرگة، اضغط «مزيد من المعلومات» بعدين «تشغيل على أي حال». تطلع لأن التطبيق جديد وما موقّع بشهادة مدفوعة.
 - **Mac:** التطبيق ما موقّع من Apple (التوقيع يحتاج اشتراك 99$ بالسنة). اسحبه لـ Applications، بعدين افتح Terminal واكتب: `xattr -cr "/Applications/H! Voice.app"`، وبعدها افتحه. راح يطلب إذن المايك، وإذن «تسهيلات الاستخدام» (Accessibility) حتى يگدر يلصق. وافق عليهن.
 - **Mac، بعد ما تحدّث لنسخة جديدة:** إذا الكلام ما صار يوصل للمكان اللي تكتب بيه، روح لـ System Settings ← Privacy & Security ← Accessibility، شيل H! Voice بزر الناقص (−)، وبعدين ضيفه مرة ثانية. لأن التطبيق ما موقّع من Apple، الماك يعتبر كل نسخة جديدة تطبيق ثاني.
+- **إذا الشريط گال «اسمح بالمايك من الإعدادات»:** الجهاز مانع المايك عن H! Voice. على Mac: System Settings ← Privacy & Security ← Microphone، وشغّل H! Voice. على Windows: Settings ← Privacy & security ← Microphone، وشغّل «Let desktop apps access your microphone». وتأكد المايك مو مسكّت بزر.
 - **Linux:** الاختصار واللصق يشتغلن على X11. على Wayland، اربط اختصار من إعدادات النظام على الأمر `h-voice --toggle`.
 
 بعدها: نزّل نموذج الكلام من داخل التطبيق (مرة وحدة)، وخلص.

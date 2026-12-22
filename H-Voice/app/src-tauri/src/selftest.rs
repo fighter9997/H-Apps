@@ -128,7 +128,11 @@ fn paste(args: &[String]) -> Result<Value, String> {
     let cb = ClipboardKeeper::new();
     // --restore puts the old clipboard text back afterwards, as the app does by default.
     let restore = args.iter().any(|a| a == "--restore");
-    let r = output::deliver(&text, how, restore, &cb)?;
+    let (r, put_back) = output::deliver(&text, how, restore, &cb)?;
+    if let Some(ticket) = put_back {
+        std::thread::sleep(output::PUT_BACK_AFTER);
+        cb.put_back_after_paste(ticket);
+    }
     // Keep owning the clipboard a moment so the receiving app can read it.
     std::thread::sleep(Duration::from_millis(1500));
     Ok(json!({"delivered": r, "clipboard": cb.get()}))

@@ -104,6 +104,15 @@ pub fn rms(samples: &[f32]) -> f32 {
     (samples.iter().map(|s| s * s).sum::<f32>() / samples.len() as f32).sqrt()
 }
 
+/// True when a recording of at least half a second is exact zeros. A real
+/// microphone always picks up a little noise, so this means the system gave
+/// the app no sound at all: on a Mac or Windows the microphone permission
+/// was refused, or the microphone is switched off.
+pub fn is_blocked_mic(samples: &[f32], channels: usize, rate: u32) -> bool {
+    let half_second = (rate as usize * channels.max(1)) / 2;
+    samples.len() >= half_second.max(1) && samples.iter().all(|s| *s == 0.0)
+}
+
 /// Loudest absolute sample.
 pub fn peak(samples: &[f32]) -> f32 {
     samples.iter().fold(0.0f32, |m, s| m.max(s.abs()))
@@ -393,6 +402,21 @@ pub fn prepare_for_whisper(interleaved: &[f32], channels: usize, rate: u32) -> O
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_blocked_microphone_is_told_apart_from_a_quiet_room() {
+        // Refused permission: the system hands over exact zeros.
+        assert!(is_blocked_mic(&[0.0; 16_000], 1, 16_000));
+        assert!(is_blocked_mic(&[0.0; 48_000], 2, 48_000));
+        // A quiet room still has a little noise.
+        let room: Vec<f32> = (0..16_000)
+            .map(|i| 0.0004 * ((i * 7919 % 13) as f32 - 6.0))
+            .collect();
+        assert!(!is_blocked_mic(&room, 1, 16_000));
+        // A tap of the key too short to tell.
+        assert!(!is_blocked_mic(&[0.0; 1_000], 1, 16_000));
+        assert!(!is_blocked_mic(&[], 1, 16_000));
+    }
+
     use super::*;
 
     fn sine(freq: f32, rate: u32, secs: f32, amp: f32) -> Vec<f32> {
