@@ -192,11 +192,21 @@ jobs:
           chmod +x "$exe"
           Xvfb :98 -screen 0 1366x768x24 >/dev/null 2>&1 & sleep 2
           # Double-click equivalent: no arguments, on a fresh Ubuntu, nothing extra installed.
+          # Judged by what is on the screen after 20 s, not by an exit code: the AppImage's own
+          # process can keep running after the app inside it has closed.
+          mkdir -p out
+          dc="$GITHUB_WORKSPACE/out/screen-$APP-Linux-double-click.mkv"
+          DISPLAY=:98 bash release-gate/firstrun/record.sh start "$dc"
           set +e
-          DISPLAY=:98 HOME="$UHOME" timeout 25 "$exe" > "$RUNNER_TEMP/appimage-plain.log" 2>&1; code=$?
+          DISPLAY=:98 HOME="$UHOME" "$exe" > "$RUNNER_TEMP/appimage-plain.log" 2>&1 &
+          sleep 20
+          colours=$(import -display :98 -window root png:- | convert png:- -scale 120x68! -depth 5 -format %k info:)
+          pkill -f "$(basename "$exe")"; pkill -f "$UHOME/تطبيقات" ; sleep 2
           set -e
-          echo "exit code $code (124 = still running after 25 s, which is good)"; tail -5 "$RUNNER_TEMP/appimage-plain.log"
-          if [ $code = 124 ]; then echo "APPIMAGE_PLAIN=starts" >> "$GITHUB_ENV"; else echo "APPIMAGE_PLAIN=fails (exit $code): $(grep -m1 -iE 'fuse|sandbox|error' "$RUNNER_TEMP/appimage-plain.log" | cut -c1-160)" >> "$GITHUB_ENV"; fi
+          DISPLAY=:98 bash release-gate/firstrun/record.sh stop "$dc" "$APP double-click on a fresh Ubuntu 24.04, nothing extra installed" || true
+          echo "colours on screen after 20 s: $colours"; tail -5 "$RUNNER_TEMP/appimage-plain.log"
+          if [ "${colours:-0}" -ge 8 ] && ! grep -qE 'FATAL|Goodbye' "$RUNNER_TEMP/appimage-plain.log"; then echo "APPIMAGE_PLAIN=opens, window drawn" >> "$GITHUB_ENV"
+          else echo "APPIMAGE_PLAIN=does not open (screen has $colours colours): $(grep -m1 -iE 'fatal|fuse|sandbox|goodbye' "$RUNNER_TEMP/appimage-plain.log" | cut -c1-200)" >> "$GITHUB_ENV"; fi
           # What the README must tell users if it failed; then go on so the rest can be tested.
           if grep -qi fuse "$RUNNER_TEMP/appimage-plain.log"; then sudo apt-get install -y -qq libfuse2t64 >/dev/null; fi
           var="H_$(echo "${APP#H-}" | tr 'a-z' 'A-Z')_EXECUTABLE"
@@ -279,7 +289,7 @@ jobs:
           for f in out/screen-*.mp4; do
             [ -f "$f" ] || continue
             echo "REC-BEGIN $(basename "$f") $(wc -c < "$f")"
-            base64 < "$f" | tr -d '\n' | fold -w 76 | sed 's/^/REC:/'
+            { base64 < "$f" | tr -d '\n' | fold -w 76; echo; } | sed 's/^/REC:/'
             echo "REC-END"
           done
       - name: Report
@@ -404,7 +414,7 @@ jobs:
           for f in out/screen-*.mp4; do
             [ -f "$f" ] || continue
             echo "REC-BEGIN $(basename "$f") $(wc -c < "$f")"
-            base64 < "$f" | tr -d '\n' | fold -w 76 | sed 's/^/REC:/'
+            { base64 < "$f" | tr -d '\n' | fold -w 76; echo; } | sed 's/^/REC:/'
             echo "REC-END"
           done
       - name: Report
@@ -504,7 +514,7 @@ jobs:
           for f in out/screen-*.mp4; do
             [ -f "$f" ] || continue
             echo "REC-BEGIN $(basename "$f") $(wc -c < "$f")"
-            base64 < "$f" | tr -d '\n' | fold -w 76 | sed 's/^/REC:/'
+            { base64 < "$f" | tr -d '\n' | fold -w 76; echo; } | sed 's/^/REC:/'
             echo "REC-END"
           done
       - uses: actions/upload-artifact@v4
