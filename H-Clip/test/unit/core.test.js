@@ -298,6 +298,10 @@ test('Windows: engines get plain-letter paths when the user name is Arabic', () 
   const other = 'D:\\نماذج\\m.bin';
   assert.equal(engineFiles([model, other], { platform: 'win32', short: () => 'D:\\9C1F~1\\m.bin' }).arg(other), 'D:\\9C1F~1\\m.bin');
   assert.throws(() => engineFiles([model, other], { platform: 'win32', short: () => null }).arg(other), /can't be read/);
+  // With 8.3 names turned off (common on new Windows) cmd prints the long name, and
+  // letters outside the console's code page come out as question marks. That is not
+  // a usable path: say clearly what is wrong instead of running the engine on it.
+  assert.throws(() => engineFiles([model, other], { platform: 'win32', short: () => 'D:\\????\\m.bin' }).arg(other), /can't be read/);
 });
 
 test('words keep how sure the model was (lowest text token), and edits keep it', () => {

@@ -1,13 +1,14 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme, Menu, net } = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { probe } = require('../core/ffmpeg');
 const { planClips, planClipPreview, SHAPES } = require('../core/clips');
-const { runAll, runJob } = require('../core/runner');
+const { runAll, runJob, exportOutcome } = require('../core/runner');
+const { menuTemplate } = require('./menu');
 const { STYLE_IDS, STYLES } = require('../core/captions');
 const { snapToSentences, findHighlights } = require('../core/highlights');
 const { analyze, LENGTHS } = require('../core/pipeline');
@@ -300,7 +301,8 @@ ipcMain.handle('export:start', async (_e, o) => {
       onUpdate: (u) => send('export:update', { index: u.index, total: u.total, clipId: u.job.clipId, kind: u.job.kind, progress: u.progress, status: u.status, error: u.error, output: u.job.output }),
     });
     for (const r of results) if (r.ok) allowedOpen.add(path.resolve(r.output));
-    return { outDir, results };
+    // state: done, cancelled (Cancel was pressed; made = clips saved before it) or failed.
+    return { outDir, results, ...exportOutcome(jobs, results, signal.aborted) };
   } finally {
     task = null;
   }
@@ -319,6 +321,11 @@ ipcMain.handle('open:item', (_e, p) => {
 });
 
 app.whenReady().then(() => {
+  const tpl = menuTemplate();
+  Menu.setApplicationMenu(tpl ? Menu.buildFromTemplate(tpl) : null);
+  // Model downloads go through Chromium's network stack: the system's certificates
+  // and proxy settings (see models.js).
+  models.setFetch((url, init) => net.fetch(url, { ...init, cache: 'no-store' })); // no copy of a 3 GB model in Chromium's cache
   store = createStore(app.getPath('userData'));
   createWindow();
 });

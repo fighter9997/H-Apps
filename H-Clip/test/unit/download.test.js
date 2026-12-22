@@ -145,4 +145,55 @@ test('download: plain http is refused except to this computer', async () => {
   await assert.rejects(models.download(dir, 'whisper-base', { retries: 0 }), /non-https/);
 });
 
+// The app downloads through Electron's network stack (net.fetch), which trusts the
+// certificates the computer trusts and uses its proxy settings. Node's own https
+// has its own certificate list, so antivirus or a company proxy that checks
+// HTTPS made every download fail. The download takes any fetch function.
+function spyFetch() {
+  const calls = [];
+  const fn = (url, init) => {
+    calls.push({ url, range: init && init.headers && init.headers.Range });
+    return fetch(url, init);
+  };
+  return { fn, calls };
+}
+
+test('download: goes through the fetch it is given, and resumes with a Range', async () => {
+  const s = await serve({ drop: 1024 * 1024 });
+  const base = setup(s.url);
+  try {
+    const f = spyFetch();
+    const p = await models.download(base, 'whisper-base', { fetch: f.fn, backoffMs: 10 });
+    assert.ok(fs.readFileSync(p).equals(DATA));
+    assert.equal(f.calls.length, 2);
+    assert.equal(f.calls[0].range, undefined);
+    assert.match(f.calls[1].range, /^bytes=\d+-$/);
+  } finally {
+    s.server.close();
+  }
+});
+
+test('download: setFetch sets the fetch every later download uses', async () => {
+  const s = await serve();
+  const base = setup(s.url);
+  const f = spyFetch();
+  try {
+    models.setFetch(f.fn);
+    await models.download(base, 'whisper-base', {});
+    assert.equal(f.calls.length, 1);
+  } finally {
+    models.setFetch(null);
+    s.server.close();
+  }
+});
+
+test('download: a redirect that lands on plain http is refused', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'h-clip-dl-'));
+  const specs = path.join(dir, 'specs.json');
+  fs.writeFileSync(specs, JSON.stringify({ 'whisper-base': { url: 'https://example.org/m.bin', sha256: SHA, size: DATA.length } }));
+  process.env.H_CLIP_TEST_MODELS = specs;
+  const fake = async () => ({ url: 'http://example.com/m.bin', status: 200, headers: new Headers(), body: null });
+  await assert.rejects(models.download(dir, 'whisper-base', { fetch: fake, retries: 0 }), /non-https/);
+});
+
 test.after(() => delete process.env.H_CLIP_TEST_MODELS);

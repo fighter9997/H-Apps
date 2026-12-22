@@ -1097,14 +1097,15 @@
     });
     try {
       const r = await api.exportClips({ project: S.project.id, clips, words: S.project.words, shape: S.setup.shape, captions: S.style.on ? S.style : { on: false }, outDir });
-      const ok = r.results.filter((x) => x.ok).length;
+      // Cancel and an export where every clip failed are not "your clips are ready".
+      const head = r.state === 'cancelled' ? T.exportCancelled(r.made) : r.state === 'failed' ? T.failed : `${T.exported} (${r.made})`;
       const sheet = layer.querySelector('.sheet');
-      sheet.querySelector('h2').textContent = T.exported;
-      sheet.querySelector('.actions').innerHTML = `<button class="btn" id="exClose" type="button">${esc(T.close)}</button><button class="btn primary" id="exOpen" type="button">${esc(T.openFolder)}</button>`;
+      sheet.querySelector('h2').textContent = r.state === 'done' ? T.exported : head;
+      sheet.querySelector('.actions').innerHTML = `<button class="btn" id="exClose" type="button">${esc(T.close)}</button>${r.made ? `<button class="btn primary" id="exOpen" type="button">${esc(T.openFolder)}</button>` : ''}`;
       $('#exClose').addEventListener('click', closeLayer);
-      $('#exOpen').addEventListener('click', () => api.openFolder(r.outDir));
-      say(`${T.exported} (${ok})`);
-      $('#exOpen').focus();
+      if (r.made) $('#exOpen').addEventListener('click', () => api.openFolder(r.outDir));
+      say(head);
+      (r.made ? $('#exOpen') : $('#exClose')).focus();
     } catch (e) {
       const m = errText(e);
       closeLayer();

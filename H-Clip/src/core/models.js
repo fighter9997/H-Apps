@@ -9,8 +9,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const http = require('node:http');
-const https = require('node:https');
+const { Readable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 
 const HF = 'https://huggingface.co';
@@ -107,23 +106,33 @@ function isLoopback(u) {
   return u.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname);
 }
 
-function get(url, headers, signal, redirects = 0) {
-  return new Promise((resolve, reject) => {
-    const u = new URL(url);
-    if (u.protocol !== 'https:' && !isLoopback(u)) return reject(new Error('Refused a non-https download'));
-    const mod = u.protocol === 'https:' ? https : http;
-    const req = mod.get(u, { headers: { 'User-Agent': 'H-Clip', ...headers }, signal }, (res) => {
-      if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
-        res.resume();
-        if (redirects > 8) return reject(new Error('Too many redirects'));
-        const next = new URL(res.headers.location, url);
-        if (next.protocol !== 'https:' && !isLoopback(next)) return reject(new Error('Refused a non-https redirect'));
-        return resolve(get(next.href, headers, signal, redirects + 1));
-      }
-      resolve(res);
-    });
-    req.on('error', reject);
-  });
+function allowed(url) {
+  const u = new URL(url);
+  return u.protocol === 'https:' || isLoopback(u);
+}
+
+// The fetch every download uses. In the app it is Electron's net.fetch (set by
+// main.js), which goes through Chromium's network stack: it trusts the certificates
+// the computer trusts (antivirus and company proxies that check HTTPS add their own)
+// and follows the system's proxy settings. Node's https has its own certificate list
+// and no proxy, so those downloads failed. Outside Electron (tests) it is Node's fetch.
+let defaultFetch = null;
+function setFetch(fn) {
+  defaultFetch = typeof fn === 'function' ? fn : null;
+}
+
+// Returns { status, headers: { get(name) }, body: Node stream }. Redirects are
+// followed by the fetch itself; where it lands must still be https.
+async function get(fetchFn, url, headers, signal) {
+  if (!allowed(url)) throw new Error('Refused a non-https download');
+  const res = await fetchFn(url, { headers: { 'User-Agent': 'H-Clip', ...headers }, signal, redirect: 'follow' });
+  if (res.url && !allowed(res.url)) {
+    try {
+      if (res.body) await res.body.cancel();
+    } catch {}
+    throw new Error('Refused a non-https redirect');
+  }
+  return { status: res.status, headers: res.headers, body: res.body ? Readable.fromWeb(res.body) : Readable.from([]) };
 }
 
 const cancelled = () => Object.assign(new Error('Cancelled'), { cancelled: true });
@@ -147,7 +156,7 @@ function wait(ms, signal) {
 // One attempt: fetch from `have` to the end into `part`. Resolves with the new
 // size of `part`; rejects when the connection fails, closes early, or sends
 // nothing for `stallMs` (some connections go quiet without ever closing).
-async function fetchOnce(m, part, have, { signal, stallMs, onBytes }) {
+async function fetchOnce(m, part, have, { fetchFn, signal, stallMs, onBytes }) {
   const ctrl = new AbortController();
   const abort = () => ctrl.abort();
   if (signal) signal.addEventListener('abort', abort, { once: true });
@@ -160,29 +169,32 @@ async function fetchOnce(m, part, have, { signal, stallMs, onBytes }) {
       ctrl.abort();
     }, stallMs);
   };
+  let res = null;
   try {
     arm();
-    const res = await get(m.url, have ? { Range: `bytes=${have}-` } : {}, ctrl.signal);
-    if (res.statusCode === 200 && have) have = 0; // the server ignored the range: start over
-    else if (res.statusCode === 416 && have) {
-      res.resume();
+    res = await get(fetchFn, m.url, have ? { Range: `bytes=${have}-` } : {}, ctrl.signal);
+    if (res.status === 200 && have) have = 0; // the server ignored the range: start over
+    else if (res.status === 416 && have) {
+      res.body.resume();
       return have; // nothing left to send
-    } else if (res.statusCode !== 200 && res.statusCode !== 206) {
-      res.resume();
-      throw Object.assign(new Error(`HTTP ${res.statusCode}`), { status: res.statusCode });
+    } else if (res.status !== 200 && res.status !== 206) {
+      res.body.resume();
+      throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
     }
     const out = fs.createWriteStream(part, { flags: have ? 'a' : 'w' });
     let got = have;
-    res.on('data', (d) => {
+    res.body.on('data', (d) => {
       got += d.length;
       arm();
       onBytes(got);
     });
-    await pipeline(res, out);
+    await pipeline(res.body, out);
     // Some servers close the connection early without an error.
-    if (res.headers['content-length'] && got - have < Number(res.headers['content-length'])) throw new Error('The connection closed early');
+    const length = res.headers.get('content-length');
+    if (length && got - have < Number(length)) throw new Error('The connection closed early');
     return got;
   } catch (e) {
+    if (res && res.body) res.body.destroy();
     if (signal && signal.aborted) throw cancelled();
     if (stalled) throw new Error('No data for a while');
     throw e;
@@ -199,7 +211,7 @@ async function fetchOnce(m, part, have, { signal, stallMs, onBytes }) {
 // onProgress({ received, total, speed, retry, retries }) runs at most every
 // `every` ms, plus once at the end: a progress event per network packet
 // (tens of thousands per model) floods the window.
-async function download(base, id, { onProgress, signal, retries = 6, stallMs = Number(process.env.H_CLIP_STALL_MS) || 30000, backoffMs = 1000, every = 200 } = {}) {
+async function download(base, id, { onProgress, signal, fetch: fetchFn = defaultFetch || globalThis.fetch, retries = 6, stallMs = Number(process.env.H_CLIP_STALL_MS) || 30000, backoffMs = 1000, every = 200 } = {}) {
   const m = spec(id);
   const dest = modelPath(base, id);
   if (isReady(base, id)) return dest;
@@ -235,6 +247,7 @@ async function download(base, id, { onProgress, signal, retries = 6, stallMs = N
     if (total && have >= total) break;
     try {
       have = await fetchOnce(m, part, have, {
+        fetchFn,
         signal,
         stallMs,
         onBytes: (b) => {
@@ -286,4 +299,4 @@ function remove(base, id) {
   fs.rmSync(p + '.part', { force: true });
 }
 
-module.exports = { MODELS, spec, modelsDir, modelPath, isReady, download, remove, sha256File };
+module.exports = { MODELS, spec, modelsDir, modelPath, isReady, download, remove, sha256File, setFetch };

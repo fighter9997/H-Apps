@@ -62,4 +62,23 @@ async function runAll(jobs, { onUpdate, signal } = {}) {
   return results;
 }
 
-module.exports = { runJob, runAll, makeWorkDir };
+// How an export ended, for the screen. jobs and results line up one to one
+// (runAll stops early on Cancel, so results can be shorter). A clip counts as
+// made when its video was written; its cover and subtitle files do not count.
+// state: 'cancelled' when Cancel was pressed, 'failed' when no clip was made,
+// otherwise 'done'.
+function exportOutcome(jobs, results, aborted) {
+  const ids = [...new Set(jobs.map((j) => j.clipId))];
+  const made = new Set();
+  jobs.forEach((j, i) => {
+    const r = results[i];
+    if (!r || !r.ok) return;
+    const hasVideo = jobs.some((x) => x.clipId === j.clipId && x.kind === 'video');
+    if (j.kind === 'video' || !hasVideo) made.add(j.clipId);
+  });
+  const cancelled = Boolean(aborted) || results.some((r) => r && r.cancelled);
+  const state = cancelled ? 'cancelled' : made.size ? 'done' : 'failed';
+  return { state, made: made.size, total: ids.length };
+}
+
+module.exports = { runJob, runAll, makeWorkDir, exportOutcome };

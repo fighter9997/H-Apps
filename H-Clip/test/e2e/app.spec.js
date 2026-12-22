@@ -170,7 +170,7 @@ test('English interface, light theme, settings and cancel', async () => {
   makeVideo(video, 90);
   const { app, page } = await launch(work);
   try {
-    await page.evaluate(() => window.hclip.setSettings({ uiLang: 'en', theme: 'light' }));
+    await page.evaluate((outDir) => window.hclip.setSettings({ uiLang: 'en', theme: 'light', outDir }), path.join(work, 'out'));
     await page.reload();
     await page.waitForSelector('body[data-ready="1"]');
     await expect(page.locator('html')).toHaveAttribute('dir', 'ltr');
@@ -187,6 +187,19 @@ test('English interface, light theme, settings and cancel', async () => {
     await expect(page.locator('.clip').first()).toBeVisible({ timeout: 120000 });
     await expect(page.locator('#phone')).toBeVisible();
     await shot(page, 'en-3-studio');
+    // No English File/Edit/View menu over the window on Windows and Linux; macOS keeps
+    // its app menu and Edit menu (Cmd+C / Cmd+V need it).
+    const menu = await app.evaluate(({ Menu }) => { const m = Menu.getApplicationMenu(); return m ? m.items.length : null; });
+    if (process.platform === 'darwin') expect(menu).toBe(2);
+    else expect(menu).toBeNull();
+    // Cancel an export part-way: the sheet says it was cancelled, never "ready".
+    await page.click('#exportBtn');
+    await page.waitForFunction(() => [...document.querySelectorAll('#exRows .bar-line i')].some((i) => i.style.width));
+    await page.click('#exCancel');
+    await expect(page.locator('#exT')).toHaveText(/^Export cancelled/, { timeout: 60000 });
+    await expect(page.locator('#exT')).not.toHaveText(/ready/);
+    await shot(page, 'en-3b-export-cancelled');
+    await page.click('#exClose');
     // Language switch keeps the work.
     await page.click('#langBtn');
     await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');

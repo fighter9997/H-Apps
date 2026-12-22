@@ -6,6 +6,7 @@
 // On Windows they are started in a working folder that holds every file they need, and
 // get paths relative to it: those hold only names the app made, which are plain ASCII.
 
+const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
@@ -20,13 +21,23 @@ function commonDir(files, P) {
 }
 
 // The old 8.3 name of an existing file (C:\Users\9C1F~1\...), where the disk keeps them.
+// With 8.3 names turned off (the default for new drives on recent Windows) cmd prints
+// the long name instead, and letters outside the console's code page come out as "?".
+// Only an answer that names the same, existing file is used.
 function shortName(file) {
   try {
     const out = execFileSync('cmd.exe', ['/d', '/c', `for %A in ("${file}") do @echo %~sA`], { windowsHide: true, encoding: 'utf8' });
-    return out.trim().split(/\r?\n/).pop();
+    const s = out.trim().split(/\r?\n/).pop();
+    return s && usable(s) && fs.existsSync(s) ? s : null;
   } catch {
     return null;
   }
+}
+
+// "?" and "*" can never be part of a Windows file name: a path holding them is a
+// name the console could not print, not a short name.
+function usable(p) {
+  return ASCII.test(p) && !/[?*"<>|]/.test(p);
 }
 
 // files: every path the engine gets. Returns { cwd, arg(file) } for spawning it.
@@ -39,7 +50,7 @@ function engineFiles(files, { platform = process.platform, short = shortName } =
     const rel = cwd ? P.relative(cwd, f) : f;
     if (ASCII.test(rel) && !P.isAbsolute(rel)) return rel;
     const s = short(f);
-    if (s && ASCII.test(s)) return s;
+    if (s && usable(s)) return s;
     throw Object.assign(new Error(`This folder name can't be read by the speech engine: ${f}`), { code: 'NON_ASCII_PATH' });
   };
   return { cwd: cwd || undefined, arg };
