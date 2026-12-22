@@ -171,6 +171,16 @@ impl Engine {
                     (l, raw, out)
                 }
             };
+            if std::env::var_os("H_VOICE_DEBUG_PIECES").is_some() {
+                eprintln!(
+                    "piece {} at {:.1} s, {:.1} s long, {l}: {raw}",
+                    raws.len() + 1,
+                    (piece.as_ptr() as usize - samples16k.as_ptr() as usize) as f32
+                        / 4.0
+                        / audio::WHISPER_RATE as f32,
+                    piece.len() as f32 / audio::WHISPER_RATE as f32
+                );
+            }
             lang = Some(l);
             raws.push(raw);
             if !out.is_empty() {
