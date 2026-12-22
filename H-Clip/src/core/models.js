@@ -179,8 +179,14 @@ function startOf(res, have, total) {
     if (total && length !== total && (have || length)) throw new Error(`The answer had the wrong size (${length} of ${total} bytes)`);
     return 0;
   }
-  // 206
-  const r = /bytes (\d+)-(\d+)\/(\d+|\*)/.exec(res.headers.get('content-range') || '');
+  // 206. A few servers and proxies leave out Content-Range; then the length must be
+  // exactly what was missing.
+  const range = res.headers.get('content-range');
+  if (!range) {
+    if (total && length === total - have) return have;
+    throw new Error('The server sent a part of the file without saying which');
+  }
+  const r = /bytes (\d+)-(\d+)\/(\d+|\*)/.exec(range);
   if (!r || Number(r[1]) !== have || (total && r[3] !== '*' && Number(r[3]) !== total)) throw new Error('The server sent the wrong part of the file');
   return have;
 }

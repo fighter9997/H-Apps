@@ -72,6 +72,21 @@ test('a 206 that starts from the wrong byte is not glued onto the file', async (
   assert.ok(fs.readFileSync(p).equals(DATA));
 });
 
+test('a 206 without Content-Range is taken when its length is exactly what was missing', async () => {
+  const base = setup();
+  fs.mkdirSync(path.dirname(partOf(base)), { recursive: true });
+  fs.writeFileSync(partOf(base), DATA.subarray(0, 1024 * 1024));
+  let n = 0;
+  const fetch = async (url, init) => {
+    const from = Number(/bytes=(\d+)-/.exec(init.headers.Range)[1]);
+    // First a 206 of the whole file with no range header (wrong), then the right rest.
+    return n++ === 0 ? reply(206, DATA) : reply(206, DATA.subarray(from));
+  };
+  const p = await within(models.download(base, 'whisper-base', { fetch, backoffMs: 1 }), 5000);
+  assert.ok(fs.readFileSync(p).equals(DATA));
+  assert.equal(n, 2);
+});
+
 test('a portal that answers forever stops with a clear error and keeps the .part', async () => {
   const base = setup();
   fs.mkdirSync(path.dirname(partOf(base)), { recursive: true });

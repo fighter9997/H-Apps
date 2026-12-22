@@ -217,6 +217,8 @@ test('macOS: a video in iCloud Drive that is not downloaded is refused with a pl
   fs.statSync = (p, ...rest) => {
     const st = realStat(p, ...rest);
     if (p === cloud) return Object.assign(Object.create(Object.getPrototypeOf(st)), st, { size: 734003200, blocks: 0 });
+    // Windows reports no block count; a file there with data stands in for one on a Mac.
+    if (st.size > 0 && !st.blocks) return Object.assign(Object.create(Object.getPrototypeOf(st)), st, { blocks: Math.ceil(st.size / 512) });
     return st;
   };
   Object.defineProperty(process, 'platform', { value: 'darwin' });

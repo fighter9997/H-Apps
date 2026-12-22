@@ -198,16 +198,24 @@ test('English interface, light theme, settings and cancel', async () => {
       expect(roles).toEqual(expect.arrayContaining(['minimize', 'close']));
     }
     // Ctrl/Cmd + Plus / Minus / 0 zoom the page, with no menu bar.
-    const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
+    // Sent through the window's own input path (as a real key press is), so the
+    // before-input-event handler sees it; Playwright's keyboard skips that handler.
+    const mod = process.platform === 'darwin' ? 'meta' : 'control';
     const zoom = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getZoomLevel());
-    await page.keyboard.press(`${mod}+Equal`);
+    const press = (k) =>
+      app.evaluate(({ BrowserWindow }, [k, mod]) => {
+        const wc = BrowserWindow.getAllWindows()[0].webContents;
+        wc.sendInputEvent({ type: 'keyDown', keyCode: k, modifiers: [mod] });
+        wc.sendInputEvent({ type: 'keyUp', keyCode: k, modifiers: [mod] });
+      }, [k, mod]);
+    await press('=');
     await expect.poll(zoom).toBe(0.5);
-    await page.keyboard.press(`${mod}+Minus`);
+    await press('-');
     await expect.poll(zoom).toBe(0);
-    await page.keyboard.press(`${mod}+Equal`);
-    await page.keyboard.press(`${mod}+Equal`);
+    await press('=');
+    await press('=');
     await expect.poll(zoom).toBe(1);
-    await page.keyboard.press(`${mod}+Digit0`);
+    await press('0');
     await expect.poll(zoom).toBe(0);
     // Cancel an export part-way: the sheet says it was cancelled, never "ready".
     await page.click('#exportBtn');
