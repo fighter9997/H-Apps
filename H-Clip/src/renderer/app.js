@@ -181,7 +181,7 @@
       }
       go('setup');
     } catch (e) {
-      toast(`${T.openFail}: ${errText(e)}`, true);
+      toast(/NOT_DOWNLOADED/.test(errText(e)) ? T.notDownloaded : `${T.openFail}: ${errText(e)}`, true);
     }
   }
 
@@ -392,7 +392,14 @@
       const m = errText(e);
       if (/Cancelled/.test(m)) toast(T.cancelled);
       else if (/DOWNLOAD_STOPPED/.test(m)) toast(T.dlStopped, true);
-      else toast(/speech engine is missing/i.test(m) ? T.noEngine : `${T.failed}: ${m}`, true);
+      else if (/DISK_FULL/.test(m)) toast(T.dlDiskFull, true);
+      else if (/CANT_WRITE/.test(m)) toast(T.dlCantWrite, true);
+      else if (/MODEL_LOCKED/.test(m)) toast(T.dlLocked, true);
+      else if (/speech engine is missing/i.test(m)) toast(T.noEngine, true);
+      else if (/can't be read by the speech engine/.test(m)) toast(T.pathUnreadable, true);
+      else if (/NOT_DOWNLOADED/.test(m)) toast(T.notDownloaded, true);
+      else if (/Speech engine failed/.test(m)) toast(T.engineFailed, true);
+      else toast(`${T.failed}: ${m}`, true);
       go('setup');
     } finally {
       off();
@@ -1094,18 +1101,19 @@
     });
     try {
       const r = await api.exportClips({ project: S.project.id, clips, words: S.project.words, shape: S.setup.shape, captions: S.style.on ? S.style : { on: false }, outDir });
-      const ok = r.results.filter((x) => x.ok).length;
+      // Cancel and an export where every clip failed are not "your clips are ready".
+      const head = r.state === 'cancelled' ? T.exportCancelled(r.made) : r.state === 'failed' ? T.failed : `${T.exported} (${r.made})`;
       const sheet = layer.querySelector('.sheet');
-      sheet.querySelector('h2').textContent = T.exported;
-      sheet.querySelector('.actions').innerHTML = `<button class="btn" id="exClose" type="button">${esc(T.close)}</button><button class="btn primary" id="exOpen" type="button">${esc(T.openFolder)}</button>`;
+      sheet.querySelector('h2').textContent = r.state === 'done' ? T.exported : head;
+      sheet.querySelector('.actions').innerHTML = `<button class="btn" id="exClose" type="button">${esc(T.close)}</button>${r.made ? `<button class="btn primary" id="exOpen" type="button">${esc(T.openFolder)}</button>` : ''}`;
       $('#exClose').addEventListener('click', closeLayer);
-      $('#exOpen').addEventListener('click', () => api.openFolder(r.outDir));
-      say(`${T.exported} (${ok})`);
-      $('#exOpen').focus();
+      if (r.made) $('#exOpen').addEventListener('click', () => api.openFolder(r.outDir));
+      say(head);
+      (r.made ? $('#exOpen') : $('#exClose')).focus();
     } catch (e) {
       const m = errText(e);
       closeLayer();
-      toast(/Cancelled/.test(m) ? T.cancelled : `${T.failed}: ${m}`, !/Cancelled/.test(m));
+      toast(/Cancelled/.test(m) ? T.cancelled : /NOT_DOWNLOADED/.test(m) ? T.notDownloaded : `${T.failed}: ${m}`, !/Cancelled/.test(m));
     } finally {
       off();
     }
@@ -1170,7 +1178,8 @@
           await api.downloadModel(id);
           openSettings();
         } catch (e) {
-          toast(/DOWNLOAD_STOPPED/.test(errText(e)) ? T.dlStopped : `${T.failed}: ${errText(e)}`, true);
+          const m = errText(e);
+          toast(/DOWNLOAD_STOPPED/.test(m) ? T.dlStopped : /DISK_FULL/.test(m) ? T.dlDiskFull : /CANT_WRITE/.test(m) ? T.dlCantWrite : /MODEL_LOCKED/.test(m) ? T.dlLocked : `${T.failed}: ${m}`, true);
           b.disabled = false;
         } finally {
           off();

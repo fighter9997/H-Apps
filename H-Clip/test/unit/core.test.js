@@ -257,6 +257,79 @@ test('long audio: one engine run per batch, each piece placed at its own time', 
   }
 });
 
+test('long audio: progress moves after every piece, even when the engine prints none', async () => {
+  // The engine prints no progress line for a piece under 30 s, so a whole batch of pieces
+  // used to sit at one number until the last piece was done (seen on a slow Intel Mac).
+  const { transcribeLong, writeWav } = require('../../src/core/whisper');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'h-clip-quiet-'));
+  const wav = path.join(dir, 'a.wav');
+  writeWav(wav, Buffer.alloc(16000 * 2 * 130), 16000);
+  const before = process.env.H_CLIP_WHISPER;
+  process.env.H_CLIP_WHISPER = path.join(__dirname, '..', 'fixtures', 'fake-whisper.js');
+  process.env.H_FAKE_WHISPER_SILENT = '900';
+  try {
+    const seen = [];
+    await transcribeLong(wav, { model: 'm', language: 'en', onProgress: (p) => seen.push(p) });
+    const steps = new Set(seen.map((p) => p.toFixed(3)));
+    assert.ok(steps.size >= 4, `progress values: ${[...steps].join(' ')}`);
+    assert.ok(seen.every((p, k) => k === 0 || p >= seen[k - 1] - 1e-9) && seen[seen.length - 1] > 0.99);
+  } finally {
+    delete process.env.H_FAKE_WHISPER_SILENT;
+    if (before === undefined) delete process.env.H_CLIP_WHISPER;
+    else process.env.H_CLIP_WHISPER = before;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Windows: engines get plain-letter paths when the user name is Arabic', () => {
+  // whisper-cli read C:\Users\حسين... as question marks and printed its usage (seen on a
+  // Windows runner with an Arabic profile: "Speech engine failed (code 2)").
+  const { engineFiles } = require('../../src/core/winpath');
+  const model = 'C:\\Users\\حسين تجربة\\AppData\\Roaming\\H Clip\\models\\ggml-turbo.bin';
+  const wav = 'C:\\Users\\حسين تجربة\\AppData\\Local\\Temp\\h-clip-pieces-1\\p00000.wav';
+  const f = engineFiles([model, wav], { platform: 'win32', short: () => null });
+  assert.equal(f.cwd, 'C:\\Users\\حسين تجربة\\AppData');
+  assert.equal(f.arg(model), 'Roaming\\H Clip\\models\\ggml-turbo.bin');
+  assert.equal(f.arg(wav), 'Local\\Temp\\h-clip-pieces-1\\p00000.wav');
+  // Plain paths, and other systems, are left alone.
+  assert.equal(engineFiles(['C:\\Users\\sam\\m.bin'], { platform: 'win32' }).cwd, undefined);
+  assert.equal(engineFiles(['/home/حسين/m.bin'], { platform: 'linux' }).arg('/home/حسين/m.bin'), '/home/حسين/m.bin');
+  // Another drive: the short 8.3 name, or a clear message when the disk has none.
+  const other = 'D:\\نماذج\\m.bin';
+  assert.equal(engineFiles([model, other], { platform: 'win32', short: () => 'D:\\9C1F~1\\m.bin' }).arg(other), 'D:\\9C1F~1\\m.bin');
+  assert.throws(() => engineFiles([model, other], { platform: 'win32', short: () => null }).arg(other), /can't be read/);
+  // With 8.3 names turned off (common on new Windows) cmd prints the long name, and
+  // letters outside the console's code page come out as question marks. That is not
+  // a usable path: say clearly what is wrong instead of running the engine on it.
+  assert.throws(() => engineFiles([model, other], { platform: 'win32', short: () => 'D:\\????\\m.bin' }).arg(other), /can't be read/);
+});
+
+test('Windows: the short-name lookup reaches cmd with its quotes intact', () => {
+  // Node quotes each argument for programs that read \" as a quote; cmd.exe does not,
+  // so `for %A in ("D:\...")` arrived as `(\"D:\...\")` and never found the file.
+  // The command goes to cmd as written (verbatim, with /s) instead.
+  const { shortName } = require('../../src/core/winpath');
+  const file = 'D:\\نماذج قديمة (2)\\m.bin';
+  const calls = [];
+  const exec = (cmd, args, opts) => {
+    calls.push({ cmd, args, opts });
+    return 'D:\\9C1F~1\\m.bin\r\n';
+  };
+  assert.equal(shortName(file, { exec, exists: (p) => p === 'D:\\9C1F~1\\m.bin' }), 'D:\\9C1F~1\\m.bin');
+  const { cmd, args, opts } = calls[0];
+  assert.equal(cmd, 'cmd.exe');
+  assert.equal(opts.windowsVerbatimArguments, true);
+  // What cmd runs: the command line after /c, with /s taking off the first and last quote.
+  const line = args.join(' ');
+  assert.match(line, /^\/d \/s \/c "/);
+  const run = line.replace(/^\/d \/s \/c /, '').replace(/^"/, '').replace(/"$/, '');
+  assert.equal(run, `for %A in ("${file}") do @echo %~sA`);
+  // An answer that is not an existing file, or holds "?", is not used.
+  assert.equal(shortName(file, { exec, exists: () => false }), null);
+  assert.equal(shortName(file, { exec: () => 'D:\\????\\m.bin', exists: () => true }), null);
+  assert.equal(shortName(file, { exec: () => { throw new Error('no cmd'); }, exists: () => true }), null);
+});
+
 test('words keep how sure the model was (lowest text token), and edits keep it', () => {
   const { parseWhisperJson, cleanWords } = require('../../src/core/transcript');
   const r = parseWhisperJson({

@@ -105,6 +105,39 @@ xattr -cr "/Applications/H! Clip.app"
 
 **لينكس:** `chmod +x H-Clip-1.0.0-linux-x86_64.AppImage` وشغله. بعض نسخ Ubuntu تحتاج `libfuse2`.
 
+**إذا شلت التطبيق:** النماذج اللي نزّلها (لحد 4.3 گيگا تقريباً) تبقى على جهازك. إذا تريد تمسحها، امسح مجلد `models` بإيدك: ويندوز `%APPDATA%\H! Clip\models`، ماك `~/Library/Application Support/H! Clip/models`، لينكس `~/.config/H! Clip/models`.
+
+### First open (English)
+
+The app is free and not signed with a paid certificate, so Windows and macOS ask the first time. This is normal.
+
+**Windows:** if a blue screen says "Windows protected your PC", click **More info**, then **Run anyway**.
+
+**macOS:**
+1. Open the `.dmg` and drag H! Clip to **Applications**.
+2. Open the app. macOS says it cannot check it: click **Done** or **OK**.
+3. Go to **System Settings** > **Privacy & Security**, scroll down, click **Open Anyway** next to H! Clip, and confirm.
+
+If macOS says the app is "damaged", open Terminal, type this line and press Enter:
+
+```
+xattr -cr "/Applications/H! Clip.app"
+```
+
+**Linux:** make the file runnable and start it:
+
+```
+chmod +x H-Clip-1.0.0-linux-x86_64.AppImage
+./H-Clip-1.0.0-linux-x86_64.AppImage
+```
+
+If it does not start, install FUSE 2 first, then try again:
+
+- Ubuntu 22.04: `sudo apt install libfuse2`
+- Ubuntu 24.04: `sudo apt install libfuse2t64`
+
+**If you uninstall:** the models it downloaded (up to about 4.3 GB) stay on your computer. To free the space, delete the `models` folder by hand: Windows `%APPDATA%\H! Clip\models`, macOS `~/Library/Application Support/H! Clip/models`, Linux `~/.config/H! Clip/models`.
+
 ## الخصوصية
 
 كل الشغل يصير على حاسبتك: السماع، اختيار اللحظات، العناوين الذكية، والتصدير. ما يرفع فيديوهاتك لأي مكان، ما يجمع بيانات، ما بيه إعلانات ولا علامة مائية. النت يحتاجه بس أول مرة حتى يحمّل النماذج. الكود كله هنا.

@@ -101,7 +101,11 @@
       "category": "AudioVideo",
       "icon": "resources/icon.png"
     },
-    "publish": null
+    "publish": null,
+    "toolsets": {
+      "appimage": "1.0.3"
+    },
+    "afterPack": "scripts/linux-launcher.js"
   },
   "desktopName": "h-clip.desktop"
 }

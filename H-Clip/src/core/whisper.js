@@ -9,6 +9,7 @@ const { spawn } = require('node:child_process');
 const { runFfmpeg } = require('./ffmpeg');
 const { whisperPath } = require('./engines');
 const { parseWhisperJson } = require('./transcript');
+const { engineFiles } = require('./winpath');
 
 function threads() {
   const n = typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length;
@@ -50,15 +51,42 @@ function runEngine(wavs, { model, language, prompt, greedy, offsets = [], onProg
   if (!exe) return Promise.reject(new Error('The speech engine is missing from this install.'));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'h-clip-asr-'));
   const outs = wavs.map((_, i) => path.join(dir, `out${i}`));
-  const args = buildArgs({ model, wav: wavs, outBase: outs, language, prompt, greedy });
+  let files;
+  try {
+    files = engineFiles([model, ...wavs, ...outs]);
+  } catch (e) {
+    fs.rmSync(dir, { recursive: true, force: true });
+    return Promise.reject(e);
+  }
+  const args = buildArgs({ model: files.arg(model), wav: wavs.map(files.arg), outBase: outs.map(files.arg), language, prompt, greedy });
   return new Promise((resolve, reject) => {
     // Tests point H_CLIP_WHISPER at a stand-in script; run it with the app's own Node.
     const child = exe.endsWith('.js')
-      ? spawn(process.execPath, [exe, ...args], { windowsHide: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } })
-      : spawn(exe, args, { windowsHide: true });
+      ? spawn(process.execPath, [exe, ...args], { windowsHide: true, cwd: files.cwd, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } })
+      : spawn(exe, args, { windowsHide: true, cwd: files.cwd });
     let log = '';
-    let file = 0;
-    let last = 0;
+    // Progress = finished files + how far into the current one. A piece under 30 s is
+    // heard in one window, and the engine prints no progress line for it at all, so
+    // finished files are counted from the JSON it writes when each one is done.
+    let done = 0;
+    let within = 0;
+    let shown = -1;
+    const report = () => {
+      const p = Math.min(1, (done + within) / wavs.length);
+      if (p > shown) {
+        shown = p;
+        if (onProgress) onProgress(p);
+      }
+    };
+    const poll = setInterval(() => {
+      let n = done;
+      while (n < outs.length && fs.existsSync(outs[n] + '.json')) n++;
+      if (n > done) {
+        done = n;
+        within = 0;
+        report();
+      }
+    }, 500);
     const abort = () => child.kill('SIGKILL');
     if (signal) {
       if (signal.aborted) abort();
@@ -70,27 +98,30 @@ function runEngine(wavs, { model, language, prompt, greedy, offsets = [], onProg
       const re = /progress\s*=\s*(\d+)%/g;
       let m;
       while ((m = re.exec(s))) {
-        const p = Number(m[1]) / 100;
-        // Progress starts again from 0 for each file.
-        if (p < last) file++;
-        last = p;
-        if (onProgress) onProgress(Math.min(1, (file + p) / wavs.length));
+        within = Math.min(0.99, Number(m[1]) / 100);
+        report();
       }
     };
     child.stdout.on('data', onData);
     child.stderr.on('data', onData);
     child.on('error', (e) => {
+      clearInterval(poll);
       fs.rmSync(dir, { recursive: true, force: true });
       reject(e);
     });
     child.on('close', (code) => {
+      clearInterval(poll);
       if (signal) signal.removeEventListener('abort', abort);
       try {
         if (signal && signal.aborted) return reject(Object.assign(new Error('Cancelled'), { cancelled: true }));
         if (code !== 0) {
-          const tail = log.trim().split('\n').slice(-6).join('\n');
-          return reject(new Error(`Speech engine failed (code ${code}):\n${tail}`));
+          // The screen says it in plain words; the engine's own last lines go to the log.
+          console.error(`whisper-cli exit ${code}:\n${log.trim().split('\n').slice(-12).join('\n')}`);
+          return reject(new Error(`Speech engine failed (code ${code})`));
         }
+        done = wavs.length;
+        within = 0;
+        report();
         resolve(outs.map((o, i) => {
           const parsed = parseWhisperJson(JSON.parse(fs.readFileSync(o + '.json', 'utf8')));
           const off = offsets[i] || 0;

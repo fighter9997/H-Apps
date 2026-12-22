@@ -111,8 +111,9 @@ function captionsToAss(words, width, height, opts = {}) {
   const borderStyle = st.box ? 4 : 1;
   const outlineCol = st.box ? assColor('#000000', 0xff) : assColor(st.outline);
   const backCol = st.box ? assColor('#0d0d16', 0x40) : assColor('#000000', 0x7f);
-  // Encoding -1 lets libass pick the base direction from the text, so a
-  // mostly-Arabic line reads right to left even with English words inside.
+  // Encoding -1 lets libass pick each line's base direction from its first
+  // strong letter. Lines with Arabic carry a right-to-left mark (rtlText) so a
+  // page that starts with an English word still reads right to left.
   const style = `Style: Cap,${FONTS[st.font]},${fs},${assColor(st.color)},${assColor(st.accent)},${outlineCol},${backCol},0,0,0,0,100,100,0,0,${borderStyle},${outline},${shadow},${L.alignment},${L.marginH},${L.marginH},${L.marginV},-1`;
   const head = [
     '[Script Info]',
@@ -164,7 +165,32 @@ function captionsToAss(words, width, height, opts = {}) {
 }
 
 function dlg(s, e, text) {
-  return `Dialogue: 0,${assTime(s)},${assTime(e)},Cap,,0,0,0,,${text}`;
+  return `Dialogue: 0,${assTime(s)},${assTime(e)},Cap,,0,0,0,,${rtlText(text)}`;
+}
+
+const RLM = '\u200F';
+
+// libass decides each line's direction from its first strong letter, so
+// "Clip اليوم،" would be drawn left to right with the words swapped and the
+// comma on the wrong side. Every line (between \N or \n breaks, outside
+// {tags}) that holds Arabic starts with a right-to-left mark; English-only
+// lines are left alone.
+function rtlText(text) {
+  const lines = [''];
+  let depth = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '{') depth++;
+    else if (ch === '}') depth = Math.max(0, depth - 1);
+    else if (!depth && ch === '\\' && (text[i + 1] === 'N' || text[i + 1] === 'n')) {
+      lines[lines.length - 1] += ch + text[i + 1];
+      lines.push('');
+      i++;
+      continue;
+    }
+    lines[lines.length - 1] += ch;
+  }
+  return lines.map((l) => (isArabic(l.replace(/\{[^}]*\}/g, '')) ? RLM + l : l)).join('');
 }
 
 // A title for the cover image, near the top.
@@ -178,7 +204,7 @@ function titleToAss(title, width, height) {
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
     style, '', '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
-    `Dialogue: 0,0:00:00.00,9:59:59.00,Title,,0,0,0,,${esc(title)}`,
+    `Dialogue: 0,0:00:00.00,9:59:59.00,Title,,0,0,0,,${rtlText(esc(title))}`,
   ].join('\n') + '\n';
 }
 
@@ -194,4 +220,4 @@ function wordsToSrt(words, opts = {}) {
     .join('\n');
 }
 
-module.exports = { STYLES, STYLE_IDS, FONTS, pages, captionsToAss, titleToAss, wordsToSrt, assColor, assTime, layout };
+module.exports = { STYLES, STYLE_IDS, FONTS, pages, captionsToAss, titleToAss, wordsToSrt, assColor, assTime, layout, rtlText };

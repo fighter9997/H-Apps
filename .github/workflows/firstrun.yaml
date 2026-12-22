@@ -1,0 +1,750 @@
+name: H! first run
+
+# A new user's first run on a weak computer, for the H! desktop apps.
+# It installs the app from its REAL installer (the published release, or one
+# built from this branch) on fresh Windows, macOS (Apple silicon and Intel) and
+# Linux machines, then runs the app's test/e2e/firstrun.spec.js against the
+# installed app with: no GPU (software drawing), 2 CPU cores, 2 GB of memory
+# (Linux), a 1366x768 screen, an Arabic user name, Arabic file names, big real
+# files, and (Linux) a slow line that is cut in the middle of a download.
+# The whole screen is recorded. See docs/RELEASE-CHECKLIST.md.
+# Nothing is published from here.
+
+on:
+  # While the gate itself is being built, a push to its branch tests the apps built from it.
+  push:
+    branches: [firstrun-gate]
+    paths: [".github/workflows/firstrun.yaml", "release-gate/firstrun/**", "H-*/test/e2e/firstrun.spec.js", "H-*/src/**", "H-Voice/app/**", "H-Voice/crates/**", "H-*/scripts/**", "H-*/package.json"]
+  workflow_dispatch:
+    inputs:
+      app:
+        description: "App"
+        type: choice
+        options: [all, H-Reframe, H-Twins, H-Clip, H-Voice]
+        default: all
+      source:
+        description: "release = the published installers; build = build them from this branch"
+        type: choice
+        options: [release, build]
+        default: release
+  workflow_call:
+    inputs:
+      app: { type: string, required: true }
+      source: { type: string, default: build }
+
+permissions:
+  contents: read
+
+jobs:
+  # Picks which app and system jobs run, so jobs nobody asked for (an Apple silicon Mac
+  # above all, which is often busy) never take a machine at all.
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      electron: ${{ steps.p.outputs.electron }}
+      voice: ${{ steps.p.outputs.voice }}
+    steps:
+      - id: p
+        env:
+          MSG: ${{ github.event.head_commit.message }}
+          WANT: ${{ inputs.app || 'all' }}
+        run: |
+          python3 - >> "$GITHUB_OUTPUT" <<'PY'
+          import json, os, re
+          msg, want = os.environ.get("MSG", ""), os.environ["WANT"]
+          m = re.search(r"\[only ([^\]]*)\]", msg)
+          only = m.group(1).split() if m else None
+          systems = [
+              ("Windows", "Windows", "windows-latest"),
+              ("macOS Apple silicon", "macOS", "macos-15"),  # macos-latest (macOS 26) often has no free Apple silicon machine
+              ("macOS Intel", "macOS", "macos-15-intel"),
+              ("Linux", "Linux", "ubuntu-24.04"),
+          ]
+          def wanted(app, name, osname):
+              if want not in ("all", app): return False
+              if "[linux only]" in msg and osname != "Linux": return False
+              if only is not None:
+                  if app not in only: return False
+                  if osname not in only and name.replace(" ", "-") not in only: return False
+              return True
+          electron = {"Windows": ("*win-x64.exe", "dist:win"), "macOS Apple silicon": ("*mac-arm64.dmg", "dist:mac"),
+                      "macOS Intel": ("*mac-x64.dmg", "dist:mac"), "Linux": ("*.AppImage", "dist:linux")}
+          e = [{"app": a, "name": n, "os": o, "asset": electron[n][0], "dist": electron[n][1]}
+               for a in ("H-Reframe", "H-Twins", "H-Clip") for n, osn, o in systems if wanted(a, n, osn)]
+          voice = {"Windows": "*x64-setup.exe", "macOS Apple silicon": "*aarch64.dmg"}
+          v = [{"name": n, "os": o, "asset": voice[n]} for n, osn, o in systems if n in voice and wanted("H-Voice", n, osn)]
+          print("electron=" + json.dumps(e))
+          print("voice=" + json.dumps(v))
+          PY
+          cat "$GITHUB_OUTPUT"
+
+  electron:
+    name: ${{ matrix.app }} · ${{ matrix.name }}
+    needs: plan
+    if: needs.plan.outputs.electron != '[]'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.electron) }}
+    env:
+      APP: ${{ matrix.app }}
+      GH_TOKEN: ${{ github.token }}
+      H_FIRSTRUN: "1"
+      SCREEN_SIZE: 1366x768
+      # H! Clip's engine versions: the same as in clip.yaml (checked below).
+      WHISPER_TAG: v1.9.6
+      LLAMA_TAG: b13558
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Skip apps not asked for
+        id: want
+        env:
+          MSG: ${{ github.event.head_commit.message }}
+        run: |
+          want="${{ inputs.app || 'all' }}"
+          if [ "$want" = all ] || [ "$want" = "$APP" ]; then go=1; else go=0; fi
+          # While the gate is built: a push whose message says [linux only] runs just the Linux jobs,
+          # and one that says for example [only H-Clip Windows] runs just that app on that system.
+          case "$MSG" in *"[linux only]"*) [ "$RUNNER_OS" = Linux ] || go=0 ;; esac
+          only=$(printf '%s' "$MSG" | sed -n 's/.*\[only \([^]]*\)\].*/\1/p' | head -1)
+          # The system is named as the runner calls it (macOS) or as this job is named, dashes for spaces (macOS-Intel).
+          sys="${{ matrix.name }}"; sys="${sys// /-}"
+          if [ -n "$only" ]; then case " $only " in *" $APP "*) case " $only " in *" $RUNNER_OS "*|*" $sys "*) ;; *) go=0 ;; esac ;; *) go=0 ;; esac; fi
+          echo go=$go >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        if: steps.want.outputs.go == '1'
+      - uses: actions/setup-node@v4
+        if: steps.want.outputs.go == '1'
+        with: { node-version: "22" }
+      - name: Test tools (Playwright, ffmpeg for test files)
+        if: steps.want.outputs.go == '1'
+        working-directory: ${{ matrix.app }}
+        run: npm ci
+      - name: Screen recorder
+        if: steps.want.outputs.go == '1'
+        run: |
+          case "$RUNNER_OS" in
+            Linux) sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg xvfb x11-utils imagemagick >/dev/null; echo "FFMPEG=ffmpeg" >> "$GITHUB_ENV" ;;
+            *) d="$RUNNER_TEMP/ff"; [ "$RUNNER_OS" = Windows ] && d=$(cygpath -m "$RUNNER_TEMP/ff")
+               npm i --no-save --prefix "$d" ffmpeg-static@5.3.0 >/dev/null
+               f=$(node -p "require(process.argv[1])" "$d/node_modules/ffmpeg-static"); echo "FFMPEG=$f" >> "$GITHUB_ENV"; "$f" -hide_banner -version | head -1
+               # The label on the video, where this ffmpeg has no drawtext.
+               if [ "$RUNNER_OS" = macOS ]; then python3 -m pip install -q --user --break-system-packages pillow || python3 -m pip install -q --user pillow || true; fi ;;
+          esac
+
+      # ---------- the installer ----------
+      - name: Get the published installer
+        if: steps.want.outputs.go == '1' && (inputs.source || 'build') != 'build'
+        run: |
+          prefix=$(echo "${APP#H-}" | tr 'A-Z' 'a-z')
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=50" --jq "[.[] | select(.draft|not) | select(.tag_name|test(\"^${prefix}-v\"))][0].tag_name")
+          test -n "$tag" || { echo "No published release for $APP"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/inst"
+          gh release download "$tag" -R "$GITHUB_REPOSITORY" -p '${{ matrix.asset }}' -D "$RUNNER_TEMP/inst"
+          ls -l "$RUNNER_TEMP/inst"
+          echo "WHAT=$APP $tag (published installer)" >> "$GITHUB_ENV"
+      # H! Clip carries two offline engines that clip.yaml builds before the installer.
+      - name: H! Clip engines (which build)
+        id: engines
+        if: steps.want.outputs.go == '1' && (inputs.source || 'build') == 'build' && matrix.app == 'H-Clip'
+        run: |
+          grep -q "WHISPER_TAG: $WHISPER_TAG" .github/workflows/clip.yaml && grep -q "LLAMA_TAG: $LLAMA_TAG" .github/workflows/clip.yaml \
+            || { echo "::error::Engine versions differ from clip.yaml: update WHISPER_TAG and LLAMA_TAG here"; exit 1; }
+          echo "key=$(node -p 'process.platform + "-" + process.arch')" >> "$GITHUB_OUTPUT"
+      - name: H! Clip engines (reuse clip.yaml's build)
+        id: enginecache
+        if: steps.engines.outputs.key
+        uses: actions/cache@v4
+        with:
+          path: H-Clip/engines/${{ steps.engines.outputs.key }}
+          key: engines-${{ steps.engines.outputs.key }}-${{ env.WHISPER_TAG }}-${{ env.LLAMA_TAG }}-${{ hashFiles('H-Clip/tools/build-engines.sh') }}
+      - name: H! Clip engines (build them when there is no saved build)
+        if: steps.engines.outputs.key && steps.enginecache.outputs.cache-hit != 'true'
+        working-directory: H-Clip
+        run: WORK="$RUNNER_TEMP/eng" tools/build-engines.sh "$WHISPER_TAG" "$LLAMA_TAG" "engines/${{ steps.engines.outputs.key }}"
+      - name: H! Clip engines (runnable)
+        if: steps.engines.outputs.key
+        working-directory: H-Clip
+        run: chmod +x engines/*/*/whisper-cli* engines/*/*/llama-server* || true; ls -R engines | head -20
+      - name: Build the installer from this branch
+        if: steps.want.outputs.go == '1' && (inputs.source || 'build') == 'build'
+        working-directory: ${{ matrix.app }}
+        run: |
+          npm run ${{ matrix.dist }}
+          mkdir -p "$RUNNER_TEMP/inst"
+          cp dist/${{ matrix.asset }} "$RUNNER_TEMP/inst/"
+          echo "WHAT=$APP built from ${GITHUB_REF_NAME} $(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
+
+      # ---------- an Arabic user name ----------
+      - name: Arabic user profile (Windows)
+        if: steps.want.outputs.go == '1' && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $u = 'C:\Users\حسين تجربة'
+          foreach ($d in 'AppData\Roaming','AppData\Local','AppData\Local\Temp','Desktop') { New-Item -ItemType Directory -Force -Path (Join-Path $u $d) | Out-Null }
+          # Where Windows (and Electron) look for AppData: the user's shell folders.
+          $k = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders'
+          Set-ItemProperty $k -Name AppData -Value "$u\AppData\Roaming"
+          Set-ItemProperty $k -Name 'Local AppData' -Value "$u\AppData\Local"
+          [IO.File]::AppendAllText($env:GITHUB_ENV, "TEMP=$u\AppData\Local\Temp`nTMP=$u\AppData\Local\Temp`nH_EXPECT_PROFILE=حسين تجربة`n", [Text.UTF8Encoding]::new($false))
+      - name: Arabic user profile (Linux)
+        if: steps.want.outputs.go == '1' && runner.os == 'Linux'
+        run: |
+          h="/home/runner/حسين تجربة"
+          mkdir -p "$h"
+          { echo "UHOME=$h"; echo "H_EXPECT_PROFILE=حسين تجربة"; } >> "$GITHUB_ENV"
+          # The runner sets XDG_CONFIG_HOME and friends to /home/runner; a real user's desktop does not.
+          env | grep ^XDG_ || true
+
+      # ---------- install, like a person ----------
+      - name: Install (Windows, silent, into a folder with Arabic letters)
+        if: steps.want.outputs.go == '1' && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $inst = Get-ChildItem "$env:RUNNER_TEMP\inst\*.exe" | Select-Object -First 1
+          $dir = 'C:\برامج تجربة\' + $env:APP
+          $p = Start-Process -FilePath $inst.FullName -ArgumentList '/S', "/D=$dir" -Wait -PassThru
+          "installer exit code: $($p.ExitCode)"
+          Start-Sleep 3
+          Get-Process | Where-Object { $_.Path -like "$dir*" } | Stop-Process -Force -ErrorAction SilentlyContinue
+          $exe = Get-ChildItem $dir -Filter 'H! *.exe' | Where-Object { $_.Name -notlike 'Uninstall*' } | Select-Object -First 1
+          if (-not $exe) { Get-ChildItem $dir; throw "the app's .exe is not in $dir" }
+          "installed: $($exe.FullName)"
+          $var = 'H_' + $env:APP.Substring(2).ToUpper() + '_EXECUTABLE'
+          [IO.File]::AppendAllText($env:GITHUB_ENV, "$var=$($exe.FullName)`nAPP_EXE=$($exe.FullName)`n", [Text.UTF8Encoding]::new($false))
+      - name: Install (macOS, from the .dmg to Applications)
+        if: steps.want.outputs.go == '1' && runner.os == 'macOS'
+        run: |
+          dmg=$(ls "$RUNNER_TEMP"/inst/*.dmg | head -1)
+          hdiutil attach -nobrowse -readonly -mountpoint /Volumes/hinst "$dmg"
+          a=$(ls -d /Volumes/hinst/*.app | head -1)
+          cp -R "$a" /Applications/
+          hdiutil detach /Volumes/hinst
+          name=$(basename "$a" .app)
+          exe="/Applications/$name.app/Contents/MacOS/$name"
+          test -x "$exe"
+          var="H_$(echo "${APP#H-}" | tr 'a-z' 'A-Z')_EXECUTABLE"
+          { echo "$var=$exe"; echo "APP_EXE=$exe"; } >> "$GITHUB_ENV"
+      - name: Install (Linux AppImage) and start it the way a person would
+        if: steps.want.outputs.go == '1' && runner.os == 'Linux'
+        run: |
+          mkdir -p "$UHOME/تطبيقات"
+          img=$(ls "$RUNNER_TEMP"/inst/*.AppImage | head -1)
+          cp "$img" "$UHOME/تطبيقات/"
+          exe="$UHOME/تطبيقات/$(basename "$img")"
+          chmod +x "$exe"
+          Xvfb :98 -screen 0 1366x768x24 >/dev/null 2>&1 & sleep 2
+          # Double-click equivalent: no arguments, on a fresh Ubuntu, nothing extra installed.
+          # Judged by what is on the screen after 20 s, not by an exit code: the AppImage's own
+          # process can keep running after the app inside it has closed.
+          mkdir -p out
+          dc="$GITHUB_WORKSPACE/out/screen-$APP-Linux-double-click.mkv"
+          DISPLAY=:98 bash release-gate/firstrun/record.sh start "$dc"
+          set +e
+          DISPLAY=:98 HOME="$UHOME" "$exe" > "$RUNNER_TEMP/appimage-plain.log" 2>&1 &
+          sleep 20
+          colours=$(import -display :98 -window root png:- | convert png:- -scale 120x68! -depth 5 -format %k info:)
+          pkill -f "$(basename "$exe")"; pkill -f "$UHOME/تطبيقات" ; sleep 2
+          set -e
+          DISPLAY=:98 bash release-gate/firstrun/record.sh stop "$dc" "$APP double-click on a fresh Ubuntu 24.04, nothing extra installed" || true
+          echo "colours on screen after 20 s: $colours"; tail -5 "$RUNNER_TEMP/appimage-plain.log"
+          if [ "${colours:-0}" -ge 8 ] && ! grep -qE 'FATAL|Goodbye' "$RUNNER_TEMP/appimage-plain.log"; then echo "APPIMAGE_PLAIN=opens, window drawn" >> "$GITHUB_ENV"
+          else echo "APPIMAGE_PLAIN=does not open (screen has $colours colours): $(grep -m1 -iE 'fatal|fuse|sandbox|goodbye' "$RUNNER_TEMP/appimage-plain.log" | cut -c1-200)" >> "$GITHUB_ENV"; fi
+          # What the README must tell users if it failed; then go on so the rest can be tested.
+          if grep -qi fuse "$RUNNER_TEMP/appimage-plain.log"; then sudo apt-get install -y -qq libfuse2t64 >/dev/null; fi
+          var="H_$(echo "${APP#H-}" | tr 'a-z' 'A-Z')_EXECUTABLE"
+          { echo "$var=$exe"; echo "APP_EXE=$exe"; } >> "$GITHUB_ENV"
+          if grep -qiE 'sandbox' "$RUNNER_TEMP/appimage-plain.log"; then echo "H_E2E_ARGS=--no-sandbox" >> "$GITHUB_ENV"; fi
+
+      - name: H! Clip speech engine with Arabic folder names (Windows)
+        # A user folder like C:\Users\حسين is common. The engine gets the model and audio paths
+        # from there; this runs it straight, with Arabic paths and with plain ones.
+        if: steps.want.outputs.go == '1' && matrix.app == 'H-Clip' && runner.os == 'Windows'
+        run: |
+          set +e
+          w=$(find "/c/برامج تجربة/H-Clip" -name 'whisper-cli.exe' | head -1); echo "engine: $w"
+          ar="/c/Users/حسين تجربة/AppData/Local/Temp/نموذج تجربة"; en="$RUNNER_TEMP/plain"; mkdir -p "$ar" "$en"
+          curl -sSfL --retry 5 -o "$en/tiny.bin" https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin
+          curl -sSfL --retry 5 -o "$en/jfk.wav" "https://raw.githubusercontent.com/ggml-org/whisper.cpp/$WHISPER_TAG/samples/jfk.wav"
+          cp "$en/tiny.bin" "$en/jfk.wav" "$ar/"
+          for d in "$en" "$ar"; do
+            echo "=== model and audio in: $d"
+            "$w" -m "$(cygpath -w "$d/tiny.bin")" -f "$(cygpath -w "$d/jfk.wav")" -l en -np 2>&1 | tail -12; echo "exit code: ${PIPESTATUS[0]}"
+          done
+          exit 0
+
+      # ---------- test files ----------
+      - name: Real Arabic speech for H! Clip (FLEURS)
+        if: steps.want.outputs.go == '1' && matrix.app == 'H-Clip'
+        run: |
+          python3 H-Voice/tools/ci/fleurs.py ar_eg "$RUNNER_TEMP/speech" 10
+          ls "$RUNNER_TEMP"/speech/*.wav | head -10 | while read -r f; do echo "file '$f'"; done > "$RUNNER_TEMP/speech/list.txt"
+          "$FFMPEG" -hide_banner -loglevel error -y -f concat -safe 0 -i "$RUNNER_TEMP/speech/list.txt" -ar 16000 -ac 1 "$RUNNER_TEMP/speech/all.wav"
+          echo "H_CLIP_SPEECH=$RUNNER_TEMP/speech/all.wav" >> "$GITHUB_ENV"
+
+      # ---------- run ----------
+      - name: First run on a weak computer (recorded)
+        if: steps.want.outputs.go == '1'
+        id: run
+        working-directory: ${{ matrix.app }}
+        env:
+          H_FIRSTRUN_REPORT: ${{ github.workspace }}/out/firstrun.json
+        run: |
+          mkdir -p ../out
+          base="${H_E2E_ARGS:-} --disable-gpu --disable-gpu-compositing"
+          export H_E2E_ARGS="$base"
+          rec="${{ github.workspace }}/out/screen-$APP-${{ matrix.name }}.mkv"; rec="${rec// /-}"
+          echo "REC=$rec" >> "$GITHUB_ENV"
+          set +e
+          case "$RUNNER_OS" in
+            Linux)
+              export DISPLAY=:99 REC="$rec"
+              # Slow line in both directions (downloads too), then measured, not assumed.
+              net=../release-gate/firstrun/net.sh
+              # The app, the test and its screen run in their own network namespace with the weak line.
+              if sudo bash $net on 8mbit; then speed=$(sudo bash $net measure); line="line measured at $speed Mbit/s down, cut for 4 min in the middle"; NS="ip netns exec h"; else line="could not slow the line: not tested"; NS=; fi
+              echo "NET=$line" >> "$GITHUB_ENV"
+              echo "COND=Ubuntu 24.04, 2 cores, 2 GB memory, no GPU, 1366x768, Arabic HOME, $line" >> "$GITHUB_ENV"
+              export H_NET_CUT="sudo bash $PWD/$net cut"
+              export H_NET_RESTORE="sudo bash $PWD/$net back"
+              export H_NET_CUT_S=240
+              # 2 cores and 2 GB for everything on the screen, as on an old laptop: the screen itself
+              # (Xvfb) and the recorder run inside the same limits as the app, so the video shows the app.
+              sudo --preserve-env systemd-run --scope -q -p MemoryMax=2G -p MemorySwapMax=0 -p AllowedCPUs=0,1 \
+                $NS runuser -u runner --preserve-environment -- env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_CACHE_HOME -u XDG_STATE_HOME HOME="$UHOME" PATH="$PATH" bash -c '
+                  Xvfb :99 -screen 0 1366x768x24 -nolisten tcp >/dev/null 2>&1 & sleep 2
+                  # Does the app draw here at all, started plainly, with and without the no-GPU flags?
+                  for f in "" "--disable-gpu --disable-gpu-compositing"; do
+                    setsid "$APP_EXE" $f > /tmp/h-plain.log 2>&1 & pid=$!; sleep 20
+                    echo "started plainly inside the limits, flags [$f]: $(import -display $DISPLAY -window root png:- | convert png:- -scale 120x68! -depth 5 -format %k info:) colours; $(grep -m1 -iE "fatal|error" /tmp/h-plain.log | cut -c1-160)"
+                    kill -- -$pid 2>/dev/null; sleep 4
+                  done
+                  bash "$0/release-gate/firstrun/record.sh" start "$REC"
+                  ( sleep 40; echo "--- windows on $DISPLAY:"; xwininfo -root -children | tail -8
+                    echo "colours on the whole screen: $(import -display $DISPLAY -window root png:- | convert png:- -scale 120x68! -depth 5 -format %k info:)"
+                    w=$(xwininfo -root -children | grep -m1 "H! " | awk "{print \$1}")
+                    [ -n "$w" ] && echo "colours in the app window: $(import -display $DISPLAY -window $w png:- | convert png:- -scale 120x68! -depth 5 -format %k info:)" ) &
+                  npx playwright test --config test/e2e/playwright.config.js firstrun.spec.js; code=$?
+                  p=$(cat "$REC.pid"); kill -INT "$p"; for i in $(seq 1 20); do kill -0 "$p" 2>/dev/null || break; sleep 1; done
+                  exit $code' "${{ github.workspace }}"
+              code=$?
+              sudo bash $net off
+              ;;
+            Windows)
+              bash ../release-gate/firstrun/record.sh start "$rec"
+              echo "COND=Windows Server (runner), 2 cores, no GPU, Arabic AppData and Temp, installed into C:\\برامج تجربة, full-speed internet, the app's internet blocked for 4 min in the middle" >> "$GITHUB_ENV"
+              # A cut on Windows: the firewall blocks the app itself, both ways.
+              export H_NET_CUT="New-NetFirewallRule -DisplayName h-cut-out -Direction Outbound -Action Block -Program '$APP_EXE' | Out-Null; New-NetFirewallRule -DisplayName h-cut-in -Direction Inbound -Action Block -Program '$APP_EXE' | Out-Null"
+              export H_NET_RESTORE="Remove-NetFirewallRule -DisplayName h-cut-out,h-cut-in"
+              # 2 CPU cores for the test and everything it starts.
+              pwsh -NoProfile -Command '$p = Start-Process -FilePath cmd.exe -ArgumentList "/c","npx playwright test --config test/e2e/playwright.config.js firstrun.spec.js" -NoNewWindow -PassThru; $p.ProcessorAffinity = 3; $p.WaitForExit(); exit $p.ExitCode'
+              code=$?
+              ;;
+            macOS)
+              bash ../release-gate/firstrun/record.sh start "$rec"
+              # A slow line to the model hosts (pf + dummynet), measured, and cut in the middle.
+              net=../release-gate/firstrun/net-mac.sh
+              if sudo bash $net on 8; then line="line to the model hosts measured at $(sudo bash $net measure) Mbit/s, cut for 4 min in the middle"
+                export H_NET_CUT="sudo bash $PWD/$net cut" H_NET_RESTORE="sudo bash $PWD/$net back" H_NET_CUT_S=240
+              else line="could not slow the line: full-speed internet"; fi
+              echo "COND=$(sw_vers -productName) $(sw_vers -productVersion) $(uname -m), $(sysctl -n hw.ncpu) cores, no GPU flag, installed from the .dmg, $line" >> "$GITHUB_ENV"
+              npx playwright test --config test/e2e/playwright.config.js firstrun.spec.js
+              code=$?
+              sudo bash $net off
+              ;;
+          esac
+          exit $code
+      - name: Stop recording
+        if: always() && steps.want.outputs.go == '1'
+        run: bash release-gate/firstrun/record.sh stop "$REC" "$WHAT | ${{ matrix.name }} | $COND" || true
+      - name: Print the screen video into the log
+        # Where the artifact store can't be reached, the video can still be read from here.
+        if: always()
+        shell: bash
+        run: |
+          for f in out/screen-*.mp4; do
+            [ -f "$f" ] || continue
+            echo "REC-BEGIN $(basename "$f") $(wc -c < "$f")"
+            { base64 < "$f" | tr -d '\n' | fold -w 76; echo; } | sed 's/^/REC:/'
+            echo "REC-END"
+          done
+      - name: Report
+        if: always() && steps.want.outputs.go == '1'
+        run: |
+          set +e
+          {
+            echo "### $WHAT on ${{ matrix.name }}: ${{ steps.run.outcome }}"
+            echo "- Conditions: ${COND:-}"
+            [ -n "${APPIMAGE_PLAIN:-}" ] && echo "- AppImage started with a double-click equivalent: $APPIMAGE_PLAIN"
+            [ -n "${NET:-}" ] && echo "- Network: $NET"
+            for f in out/*.txt; do [ -f "$f" ] && echo "- $(cat "$f")"; done
+            if [ -f out/firstrun.json ]; then
+              node -e "for (const r of require('./out/firstrun.json')) console.log('- ' + r.case + ': longest window pause ' + r.rendererMaxGapMs + ' ms, main ' + r.mainMaxRoundTripMs + ' ms' + (r.readyMs ? ', ready after ' + r.readyMs + ' ms' : '') + (r.problems.length ? ' — ' + r.problems.join('; ') : ''))"
+            fi
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          exit 0
+      - name: Keep the videos and results
+        if: always() && steps.want.outputs.go == '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: firstrun-${{ matrix.app }}-${{ matrix.name }}
+          path: |
+            out
+            ${{ matrix.app }}/e2e-results
+          if-no-files-found: ignore
+          retention-days: 30
+
+  voice-linux:
+    name: H-Voice · Linux
+    if: ((inputs.app || 'all') == 'all' || inputs.app == 'H-Voice') && (!contains(github.event.head_commit.message, '[only ') || contains(github.event.head_commit.message, 'H-Voice Linux'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SCREEN_SIZE: 1366x768
+      FFMPEG: ffmpeg
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - name: Desktop, recorder and WebDriver for the app's window
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb ffmpeg imagemagick webkit2gtk-driver libwebkit2gtk-4.1-0 libayatana-appindicator3-1 libxdo3 dbus-x11 >/dev/null
+          cargo install tauri-driver --locked --quiet
+      - name: Get the published installers
+        if: (inputs.source || 'build') != 'build'
+        run: |
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=50" --jq '[.[] | select(.draft|not) | select(.tag_name|test("^voice-v"))][0].tag_name')
+          mkdir -p "$RUNNER_TEMP/inst"
+          gh release download "$tag" -R "$GITHUB_REPOSITORY" -p '*.deb' -p '*.AppImage' -D "$RUNNER_TEMP/inst"
+          echo "WHAT=H-Voice $tag (published installer)" >> "$GITHUB_ENV"
+      - name: Build the installers from this branch
+        if: (inputs.source || 'build') == 'build'
+        run: |
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev libxdo-dev patchelf >/dev/null
+          cd H-Voice/app && npm ci && GGML_NATIVE=OFF npx tauri build
+          mkdir -p "$RUNNER_TEMP/inst"
+          find ../target/release/bundle -name '*.deb' -o -name '*.AppImage' | xargs -I{} cp {} "$RUNNER_TEMP/inst/"
+          echo "WHAT=H-Voice built from ${GITHUB_REF_NAME} $(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
+      - name: The AppImage started like a double-click
+        run: |
+          img=$(ls "$RUNNER_TEMP"/inst/*.AppImage | head -1); chmod +x "$img"
+          Xvfb :98 -screen 0 1366x768x24 >/dev/null 2>&1 & sleep 2
+          set +e; DISPLAY=:98 timeout 20 dbus-run-session -- "$img" > "$RUNNER_TEMP/appimage.log" 2>&1; code=$?; set -e
+          tail -3 "$RUNNER_TEMP/appimage.log"
+          if [ $code = 124 ]; then echo "APPIMAGE_PLAIN=starts" >> "$GITHUB_ENV"; else echo "APPIMAGE_PLAIN=fails (exit $code): $(grep -m1 -iE 'fuse|error' "$RUNNER_TEMP/appimage.log" | cut -c1-160)" >> "$GITHUB_ENV"; fi
+      - name: Install the .deb
+        run: sudo apt-get install -y -qq "$(ls "$RUNNER_TEMP"/inst/*.deb | head -1)" >/dev/null && ls -l /usr/bin/h-voice
+      - name: First run, model download on a slow line cut in the middle (recorded)
+        id: run
+        run: |
+          mkdir -p out
+          h="/home/runner/حسين تجربة"; mkdir -p "$h"
+          export DISPLAY=:99 REC="$PWD/out/screen-H-Voice-Linux.mkv"
+          net=release-gate/firstrun/net.sh
+          if sudo bash $net on 2mbit; then speed=$(sudo bash $net measure); line="line measured at $speed Mbit/s down, cut for 4 min at 20%"; NS="ip netns exec h"; else line="could not slow the line: not tested"; NS=; fi
+          echo "COND=Ubuntu 24.04, 2 cores, 2 GB memory, no GPU, 1366x768, Arabic HOME, $line" >> "$GITHUB_ENV"
+          export H_NET_CUT="sudo bash $PWD/$net cut"
+          export H_NET_RESTORE="sudo bash $PWD/$net back"
+          export H_NET_CUT_S=240 H_VOICE_APP=/usr/bin/h-voice
+          export H_SCREEN_COLOURS="import -display :99 -window root png:- | convert png:- -scale 120x68! -depth 5 -format %k info:"
+          set +e
+          sudo --preserve-env systemd-run --scope -q -p MemoryMax=2G -p MemorySwapMax=0 -p AllowedCPUs=0,1 \
+            $NS runuser -u runner --preserve-environment -- env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_CACHE_HOME -u XDG_STATE_HOME HOME="$h" PATH="$PATH:$HOME/.cargo/bin" \
+            dbus-run-session -- bash -c '
+              Xvfb :99 -screen 0 1366x768x24 -nolisten tcp >/dev/null 2>&1 & sleep 2
+              bash release-gate/firstrun/record.sh start "$REC"
+              tauri-driver > "$0/tauri-driver.log" 2>&1 & sleep 2
+              node release-gate/firstrun/voice-firstrun.mjs "$0/voice-firstrun.json"; code=$?
+              p=$(cat "$REC.pid"); kill -INT "$p"; for i in $(seq 1 20); do kill -0 "$p" 2>/dev/null || break; sleep 1; done
+              exit $code' "$PWD/out"
+          code=$?
+          sudo bash $net off
+          ls -l "$h/.local/share/app.h-apps.voice/models" 2>/dev/null || true
+          exit $code
+      - name: This branch's downloader on the same bad line (the code the next version uses)
+        if: always()
+        id: branch
+        run: |
+          cargo build --release -p hvoice-cli --manifest-path H-Voice/Cargo.toml -q
+          net=release-gate/firstrun/net.sh
+          sudo bash $net on 2mbit
+          echo "line measured at $(sudo bash $net measure) Mbit/s down"
+          dir="$RUNNER_TEMP/نماذج"
+          ( sleep 90; echo "cut"; sudo bash $net cut; sleep 240; echo "back"; sudo bash $net back ) &
+          set +e
+          mkdir -p "$dir"
+          timeout 1500 sudo ip netns exec h runuser -u runner -- H-Voice/target/release/hvoice-cli download base --dir "$dir" 2>&1 | tee out/branch-download.log
+          code=${PIPESTATUS[0]}
+          sudo bash $net off
+          ls -l "$dir"
+          exit $code
+      - name: Stop recording
+        if: always()
+        run: bash release-gate/firstrun/record.sh stop "$PWD/out/screen-H-Voice-Linux.mkv" "$WHAT | Linux | $COND" || true
+      - name: Print the screen video into the log
+        # Where the artifact store can't be reached, the video can still be read from here.
+        if: always()
+        shell: bash
+        run: |
+          for f in out/screen-*.mp4; do
+            [ -f "$f" ] || continue
+            echo "REC-BEGIN $(basename "$f") $(wc -c < "$f")"
+            { base64 < "$f" | tr -d '\n' | fold -w 76; echo; } | sed 's/^/REC:/'
+            echo "REC-END"
+          done
+      - name: Report
+        if: always()
+        run: |
+          set +e
+          {
+            echo "### $WHAT on Linux: ${{ steps.run.outcome }}"
+            echo "- Conditions: ${COND:-}"
+            echo "- AppImage started with a double-click equivalent: ${APPIMAGE_PLAIN:-}"
+            for f in out/*.txt; do [ -f "$f" ] && echo "- $(cat "$f")"; done
+            echo "- This branch's downloader, same line, cut 4 min: ${{ steps.branch.outcome }} ($(tail -1 out/branch-download.log 2>/dev/null))"
+            [ -f out/voice-firstrun.json ] && node -e "const r=require('./out/voice-firstrun.json'); console.log('- tries: ' + r.tries + ', messages: ' + JSON.stringify(r.messages) + (r.problems.length ? ' — ' + r.problems.join('; ') : ''))"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: firstrun-H-Voice-Linux, path: out, retention-days: 30 }
+
+  voice-desktop:
+    name: H-Voice · ${{ matrix.name }}
+    needs: plan
+    if: needs.plan.outputs.voice != '[]'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.voice) }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GGML_NATIVE: "OFF"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Skip when not asked for
+        id: want
+        env:
+          MSG: ${{ github.event.head_commit.message }}
+        run: |
+          go=1
+          case "$MSG" in *"[linux only]"*) go=0 ;; esac
+          only=$(printf '%s' "$MSG" | sed -n 's/.*\[only \([^]]*\)\].*/\1/p' | head -1)
+          sys="${{ matrix.name }}"; sys="${sys// /-}"
+          if [ -n "$only" ]; then case " $only " in *" H-Voice "*) case " $only " in *" $RUNNER_OS "*|*" $sys "*) ;; *) go=0 ;; esac ;; *) go=0 ;; esac; fi
+          echo go=$go >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        if: steps.want.outputs.go == '1'
+      - uses: actions/setup-node@v4
+        if: steps.want.outputs.go == '1'
+        with: { node-version: "22" }
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.want.outputs.go == '1' && (inputs.source || 'build') == 'build'
+      - uses: Swatinem/rust-cache@v2
+        if: steps.want.outputs.go == '1' && (inputs.source || 'build') == 'build'
+        with: { workspaces: "H-Voice -> target", key: "firstrun-${{ matrix.name }}" }
+      - name: Screen recorder
+        if: steps.want.outputs.go == '1'
+        run: |
+          d="$RUNNER_TEMP/ff"; [ "$RUNNER_OS" = Windows ] && d=$(cygpath -m "$RUNNER_TEMP/ff")
+          npm i --no-save --prefix "$d" ffmpeg-static@5.3.0 >/dev/null
+          echo "FFMPEG=$(node -p "require(process.argv[1])" "$d/node_modules/ffmpeg-static")" >> "$GITHUB_ENV"
+          if [ "$RUNNER_OS" = macOS ]; then python3 -m pip install -q --user --break-system-packages pillow || python3 -m pip install -q --user pillow || true; fi
+          mkdir -p "$RUNNER_TEMP/inst"
+      - name: Get the published installer
+        if: steps.want.outputs.go == '1' && (inputs.source || 'build') != 'build'
+        run: |
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=50" --jq '[.[] | select(.draft|not) | select(.tag_name|test("^voice-v"))][0].tag_name')
+          gh release download "$tag" -R "$GITHUB_REPOSITORY" -p '${{ matrix.asset }}' -D "$RUNNER_TEMP/inst"
+          echo "WHAT=H-Voice $tag (published installer)" >> "$GITHUB_ENV"
+      - name: Windows compiler flags
+        if: steps.want.outputs.go == '1' && (inputs.source || 'build') == 'build' && runner.os == 'Windows'
+        run: |
+          echo "CMAKE_C_FLAGS_RELEASE=-MD -O2 -Ob2 -DNDEBUG" >> $GITHUB_ENV
+          echo "CMAKE_CXX_FLAGS_RELEASE=-MD -O2 -Ob2 -DNDEBUG -utf-8" >> $GITHUB_ENV
+      - name: Build the installer from this branch
+        if: steps.want.outputs.go == '1' && (inputs.source || 'build') == 'build'
+        run: |
+          extra=
+          if [ "$RUNNER_OS" != macOS ]; then
+            # Same as voice.yaml: the engine for processors without AVX2 ships next to the app.
+            GGML_AVX=OFF GGML_AVX2=OFF GGML_FMA=OFF GGML_F16C=OFF GGML_BMI2=OFF GGML_SSE42=OFF GGML_AVX512=OFF GGML_AVX_VNNI=OFF \
+              cargo build --release -p hvoice-cli --manifest-path H-Voice/Cargo.toml --target-dir H-Voice/target/compat
+            triple=$(rustc -vV | sed -n 's/^host: //p'); ext=; [ "$RUNNER_OS" = Windows ] && ext=.exe
+            mkdir -p H-Voice/app/src-tauri/binaries
+            cp "H-Voice/target/compat/release/hvoice-cli$ext" "H-Voice/app/src-tauri/binaries/hvoice-engine-$triple$ext"
+            extra='{"bundle":{"externalBin":["binaries/hvoice-engine"]}}'
+          fi
+          (cd H-Voice/app && (npm ci || npm install) && if [ -n "$extra" ]; then npx tauri build --config "$extra"; else npx tauri build; fi)
+          find H-Voice/target/release/bundle -type f -name '${{ matrix.asset }}' -exec cp {} "$RUNNER_TEMP/inst/" \;
+          ls -l "$RUNNER_TEMP/inst"
+          echo "WHAT=H-Voice built from ${GITHUB_REF_NAME} $(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
+      - name: Install (Windows, silent, Arabic folder and profile)
+        if: steps.want.outputs.go == '1' && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $u = 'C:\Users\حسين تجربة'
+          foreach ($d in 'AppData\Roaming','AppData\Local','AppData\Local\Temp') { New-Item -ItemType Directory -Force -Path (Join-Path $u $d) | Out-Null }
+          $k = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders'
+          Set-ItemProperty $k -Name AppData -Value "$u\AppData\Roaming"
+          Set-ItemProperty $k -Name 'Local AppData' -Value "$u\AppData\Local"
+          $inst = Get-ChildItem "$env:RUNNER_TEMP\inst\*.exe" | Select-Object -First 1
+          $dir = 'C:\برامج تجربة\H-Voice'
+          Start-Process -FilePath $inst.FullName -ArgumentList '/S', "/D=$dir" -Wait
+          Start-Sleep 3
+          Get-Process | Where-Object { $_.Path -like "$dir*" } | Stop-Process -Force -ErrorAction SilentlyContinue
+          $exe = Get-Item (Join-Path $dir 'h-voice.exe')
+          "installed: $($exe.FullName)"
+          Get-ChildItem $dir | ForEach-Object { "  $($_.Name)" }
+          [IO.File]::AppendAllText($env:GITHUB_ENV, "APP_EXE=$($exe.FullName)`n", [Text.UTF8Encoding]::new($false))
+      - name: Install (macOS, from the .dmg)
+        if: steps.want.outputs.go == '1' && runner.os == 'macOS'
+        run: |
+          dmg=$(ls "$RUNNER_TEMP"/inst/*.dmg | head -1)
+          hdiutil attach -nobrowse -readonly -mountpoint /Volumes/hinst "$dmg"
+          a=$(ls -d /Volumes/hinst/*.app | head -1); cp -R "$a" /Applications/; hdiutil detach /Volumes/hinst
+          name=$(basename "$a" .app); echo "APP_BUNDLE=/Applications/$name.app" >> "$GITHUB_ENV"
+          echo "APP_EXE=/Applications/$name.app/Contents/MacOS/$(ls "/Applications/$name.app/Contents/MacOS" | head -1)" >> "$GITHUB_ENV"
+      - name: First run, model download, the line cut for 4 minutes in the middle (recorded)
+        id: run
+        if: steps.want.outputs.go == '1'
+        run: |
+          mkdir -p out
+          bash release-gate/firstrun/record.sh start "$PWD/out/screen-H-Voice-${RUNNER_OS}.mkv"
+          set +e
+          if [ "$RUNNER_OS" = Windows ]; then
+            # Windows can't slow one program's internet, so the app goes through a local
+            # proxy that passes 2 Mbit/s and, for the cut, lets nothing through (silence, no error).
+            cutf="$RUNNER_TEMP/line-dead"; rm -f "$cutf"
+            python release-gate/firstrun/slowproxy.py 8899 250000 "$cutf" > out/slowproxy.log 2>&1 &
+            sleep 2
+            mbit=$(curl -sL -p -x http://127.0.0.1:8899 -o /dev/null -r 0-3999999 -w '%{speed_download}' "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin" | awk '{printf "%.1f", $1*8/1e6}')
+            cond="Windows Server (runner), no GPU, Arabic AppData, installed into C:\\برامج تجربة, the app's line through a local proxy measured at $mbit Mbit/s, dead (no answer at all) for 4 min at 20%"
+            echo "COND=$cond" >> "$GITHUB_ENV"
+            export HTTPS_PROXY=http://127.0.0.1:8899 https_proxy=http://127.0.0.1:8899
+            export H_NET_CUT="New-Item -ItemType File -Force -Path '$(cygpath -w "$cutf")' | Out-Null"
+            export H_NET_RESTORE="Remove-Item -Force -Path '$(cygpath -w "$cutf")'"
+            export H_NET_CUT_S=240
+            pwsh -NoProfile -File release-gate/firstrun/voice-firstrun-win.ps1 -App "$APP_EXE" -Report out/voice-firstrun.txt; code=$?
+          else
+            net=release-gate/firstrun/net-mac.sh
+            if sudo bash $net on 2; then line="line to the model host measured at $(sudo bash $net measure) Mbit/s, cut for 4 min at 20%"
+              export H_NET_CUT="sudo bash $PWD/$net cut" H_NET_RESTORE="sudo bash $PWD/$net back" H_NET_CUT_S=240
+            else line="could not slow the line: full-speed internet"; fi
+            echo "COND=$(sw_vers -productName) $(sw_vers -productVersion) $(uname -m), $(sysctl -n hw.ncpu) cores, installed from the .dmg, $line" >> "$GITHUB_ENV"
+            bash release-gate/firstrun/voice-firstrun-mac.sh "$APP_BUNDLE" out/voice-firstrun.txt; code=$?
+            sudo bash $net off
+          fi
+          exit $code
+      - name: Stop recording and report
+        if: always() && steps.want.outputs.go == '1'
+        run: |
+          set +e
+          bash release-gate/firstrun/record.sh stop "$PWD/out/screen-H-Voice-${RUNNER_OS}.mkv" "$WHAT | ${{ matrix.name }} | $COND"
+          echo "### $WHAT on ${{ matrix.name }}: model download ${{ steps.run.outcome }}" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "- Conditions: ${COND:-}" | tee -a "$GITHUB_STEP_SUMMARY"
+          cat out/voice-firstrun.json out/voice-firstrun.txt 2>/dev/null | tail -40
+          exit 0
+      - name: Print the screen video into the log
+        # Where the artifact store can't be reached, the video can still be read from here.
+        if: always() && steps.want.outputs.go == '1'
+        run: |
+          for f in out/screen-*.mp4; do
+            [ -f "$f" ] || continue
+            echo "REC-BEGIN $(basename "$f") $(wc -c < "$f")"
+            { base64 < "$f" | tr -d '\n' | fold -w 76; echo; } | sed 's/^/REC:/'
+            echo "REC-END"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.want.outputs.go == '1'
+        with: { name: "firstrun-H-Voice-${{ matrix.name }}", path: out, retention-days: 30 }
+
+  # Cheap laptops often have a processor without AVX (Celeron and Pentium N, Atom) or
+  # without AVX2 (Core i3/i5 before 2013). Each app's engine runs here on such a processor,
+  # emulated with QEMU: Westmere is like a Celeron N4020 (SSE4.2, no AVX), Sandy Bridge has
+  # AVX but not AVX2, Penryn is an old Core 2 (no SSE4.2).
+  old-cpus:
+    name: Old processors (no AVX)
+    if: (inputs.app || 'all') == 'all' && (!contains(github.event.head_commit.message, '[only ') || contains(github.event.head_commit.message, 'old-cpus'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      WHISPER_TAG: v1.9.6
+      LLAMA_TAG: b13558
+      GGML_NATIVE: "OFF"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: "H-Voice -> target", key: oldcpu }
+      - name: QEMU and test sound
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq qemu-user >/dev/null
+          mkdir -p "$RUNNER_TEMP/m"
+          curl -sSfL --retry 5 -o "$RUNNER_TEMP/m/tiny.bin" https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin
+          curl -sSfL --retry 5 -o "$RUNNER_TEMP/m/jfk.wav" "https://raw.githubusercontent.com/ggml-org/whisper.cpp/$WHISPER_TAG/samples/jfk.wav"
+      - name: H! Clip engines (reuse clip.yaml's build)
+        id: enginecache
+        uses: actions/cache@v4
+        with:
+          path: H-Clip/engines/linux-x64
+          key: engines-linux-x64-${{ env.WHISPER_TAG }}-${{ env.LLAMA_TAG }}-${{ hashFiles('H-Clip/tools/build-engines.sh') }}
+      - name: H! Clip engines (build them when there is no saved build)
+        if: steps.enginecache.outputs.cache-hit != 'true'
+        working-directory: H-Clip
+        run: WORK="$RUNNER_TEMP/eng" tools/build-engines.sh "$WHISPER_TAG" "$LLAMA_TAG" engines/linux-x64
+      - name: Linux libraries for the H! Voice app
+        run: sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev libxdo-dev >/dev/null
+      - name: H! Voice (the app, and its engine for any processor) and the other apps' parts
+        run: |
+          cargo build --release -q -p h-voice -p hvoice-cli --manifest-path H-Voice/Cargo.toml
+          # The same flags voice.yaml uses for the engine it ships for processors without AVX2.
+          GGML_AVX=OFF GGML_AVX2=OFF GGML_FMA=OFF GGML_F16C=OFF GGML_BMI2=OFF GGML_SSE42=OFF GGML_AVX512=OFF GGML_AVX_VNNI=OFF \
+            cargo build --release -q -p hvoice-cli --manifest-path H-Voice/Cargo.toml --target-dir H-Voice/target/compat
+          cp H-Voice/target/compat/release/hvoice-cli H-Voice/target/release/hvoice-engine
+          (cd H-Twins && npm ci --ignore-scripts=false --no-audit --no-fund >/dev/null)
+          (cd H-Reframe && npm ci --no-audit --no-fund >/dev/null)
+      - name: Run each engine on each old processor
+        run: |
+          set +e
+          w=$(find H-Clip/engines/linux-x64 -name whisper-cli | head -1); chmod +x "$w" H-Clip/engines/linux-x64/*/llama-server* 2>/dev/null
+          ff=$(node -p "require('./H-Reframe/node_modules/ffmpeg-static')")
+          app=H-Voice/target/release/h-voice
+          compat=H-Voice/target/release/hvoice-engine
+          m="$RUNNER_TEMP/m"
+          res="$RUNNER_TEMP/rows.txt"; : > "$res"; ALSO=
+          row() { # name cmd... : passes if the output says the words
+            local name="$1"; shift
+            local t0=$(date +%s); out=$(timeout 1200 "$@" 2>&1); code=$?
+            local s=$(( $(date +%s) - t0 ))
+            if [ $code = 0 ] && echo "$out" | grep -qiE "$EXPECT" && { [ -z "$ALSO" ] || echo "$out" | grep -qiE "$ALSO"; }; then r="works"
+            elif echo "$out" | grep -q "QEMU internal"; then r="no result (the CPU emulator itself crashed)"
+            else r="FAILS (exit $code)"; echo "$out" | tail -4 | sed 's/^/    /' >&2; fi
+            echo "| $cpu | $name | $r | ${s}s |" | tee -a "$res"
+          }
+          echo "| processor | part | result | time |" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "|---|---|---|---|" | tee -a "$GITHUB_STEP_SUMMARY"
+          # Denverton is the Goldmont core of Celeron N4000 / Pentium Silver laptops: no AVX at all.
+          for cpu in Westmere SandyBridge Denverton Penryn; do
+            q="qemu-x86_64 -cpu $cpu"
+            EXPECT='ask not'; row "H! Clip speech engine" $q "$w" -m "$m/tiny.bin" -f "$m/jfk.wav" -l en -np
+            EXPECT='version'; row "H! Clip language engine (start)" $q "$(find H-Clip/engines/linux-x64 -name llama-server | head -1)" --version
+            EXPECT='ask not'; row "H! Voice engine for any processor" $q "$compat" transcribe --model "$m/tiny.bin" --cpu --lang en "$m/jfk.wav"
+            EXPECT='ask not' ALSO='"engine": "any processor'; row "H! Voice app picks that engine by itself" $q "$app" --self-test transcribe --model "$m/tiny.bin" --wav "$m/jfk.wav" --lang en
+            ALSO=; EXPECT='.'; row "ffmpeg (H! Reframe, H! Clip)" $q "$ff" -hide_banner -loglevel error -y -f lavfi -i testsrc2=s=640x360:r=30 -t 2 -c:v libx264 -pix_fmt yuv420p "$RUNNER_TEMP/o.mp4" -progress -
+            EXPECT='width'; row "photo reading (H! Twins)" $q "$(which node)" -e "require('./H-Twins/node_modules/sharp')({create:{width:64,height:64,channels:3,background:'#f00'}}).png().toBuffer().then(b=>require('./H-Twins/node_modules/sharp')(b).metadata()).then(m=>console.log('width',m.width))"
+          done
+          cat "$res" >> "$GITHUB_STEP_SUMMARY"
+          ! grep -q "FAILS" "$res"

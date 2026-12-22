@@ -9,6 +9,7 @@ const http = require('node:http');
 const { spawn } = require('node:child_process');
 const { llamaPath } = require('./engines');
 const { threads } = require('./whisper');
+const { engineFiles } = require('./winpath');
 
 // Same instructions as the evaluation that measured this (H-Clip/eval/highlights.py, llm-score).
 const SYSTEM =
@@ -54,8 +55,9 @@ async function start(modelFile, { signal, ctx = 8192 } = {}) {
   const exe = llamaPath();
   if (!exe) throw new Error('The language engine is missing from this install.');
   const port = await freePort();
-  const args = ['-m', modelFile, '--host', '127.0.0.1', '--port', String(port), '-c', String(ctx), '-t', String(threads()), '--jinja', '--reasoning-budget', '0', '-np', '1', '--no-webui'];
-  const child = spawn(exe, args, { windowsHide: true });
+  const files = engineFiles([modelFile]);
+  const args = ['-m', files.arg(modelFile), '--host', '127.0.0.1', '--port', String(port), '-c', String(ctx), '-t', String(threads()), '--jinja', '--reasoning-budget', '0', '-np', '1', '--no-webui'];
+  const child = spawn(exe, args, { windowsHide: true, cwd: files.cwd });
   let log = '';
   child.stdout.on('data', (d) => (log = (log + d).slice(-8000)));
   child.stderr.on('data', (d) => (log = (log + d).slice(-8000)));

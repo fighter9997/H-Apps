@@ -170,7 +170,7 @@ test('English interface, light theme, settings and cancel', async () => {
   makeVideo(video, 90);
   const { app, page } = await launch(work);
   try {
-    await page.evaluate(() => window.hclip.setSettings({ uiLang: 'en', theme: 'light' }));
+    await page.evaluate((outDir) => window.hclip.setSettings({ uiLang: 'en', theme: 'light', outDir }), path.join(work, 'out'));
     await page.reload();
     await page.waitForSelector('body[data-ready="1"]');
     await expect(page.locator('html')).toHaveAttribute('dir', 'ltr');
@@ -187,6 +187,54 @@ test('English interface, light theme, settings and cancel', async () => {
     await expect(page.locator('.clip').first()).toBeVisible({ timeout: 120000 });
     await expect(page.locator('#phone')).toBeVisible();
     await shot(page, 'en-3-studio');
+    // No English File/Edit/View menu over the window on Windows and Linux; macOS keeps
+    // its app menu, Edit menu (Cmd+C / Cmd+V need it) and Window menu (Cmd+M).
+    const menu = await app.evaluate(({ Menu }) => { const m = Menu.getApplicationMenu(); return m ? m.items.length : null; });
+    if (process.platform === 'darwin') expect(menu).toBe(3);
+    else expect(menu).toBeNull();
+    // macOS: Cmd+M and Cmd+W are in the Window menu (Electron's own has no Close).
+    if (process.platform === 'darwin') {
+      const roles = await app.evaluate(({ Menu }) => Menu.getApplicationMenu().items[2].submenu.items.map((i) => i.role));
+      expect(roles).toEqual(expect.arrayContaining(['minimize', 'close']));
+    }
+    // Ctrl/Cmd + Plus / Minus / 0 zoom the page, with no menu bar.
+    // Sent through the window's own input path (as a real key press is), so the
+    // before-input-event handler sees it; Playwright's keyboard skips that handler.
+    const mod = process.platform === 'darwin' ? 'meta' : 'control';
+    const zoom = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getZoomLevel());
+    const press = (k) =>
+      app.evaluate(({ BrowserWindow }, [k, mod]) => {
+        const wc = BrowserWindow.getAllWindows()[0].webContents;
+        wc.sendInputEvent({ type: 'keyDown', keyCode: k, modifiers: [mod] });
+        wc.sendInputEvent({ type: 'keyUp', keyCode: k, modifiers: [mod] });
+      }, [k, mod]);
+    await press('=');
+    await expect.poll(zoom).toBe(0.5);
+    await press('-');
+    await expect.poll(zoom).toBe(0);
+    await press('=');
+    await press('=');
+    await expect.poll(zoom).toBe(1);
+    await press('0');
+    await expect.poll(zoom).toBe(0);
+    // Cancel an export part-way: the sheet says it was cancelled, never "ready".
+    await page.click('#exportBtn');
+    await page.waitForFunction(() => [...document.querySelectorAll('#exRows .bar-line i')].some((i) => i.style.width));
+    // Closing the window mid-export asks first; "Keep working" (the default) keeps it open.
+    await app.evaluate(({ dialog, BrowserWindow }) => {
+      globalThis.__asked = [];
+      dialog.showMessageBox = async (_w, o) => (globalThis.__asked.push({ defaultId: o.defaultId, buttons: o.buttons }), { response: 0 });
+      BrowserWindow.getAllWindows()[0].close();
+    });
+    await expect.poll(() => app.evaluate(() => globalThis.__asked.length)).toBe(1);
+    const q = await app.evaluate(() => globalThis.__asked[0]);
+    expect(q).toEqual({ defaultId: 0, buttons: ['Keep working', 'Stop and close'] });
+    expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(1);
+    await page.click('#exCancel');
+    await expect(page.locator('#exT')).toHaveText(/^Export cancelled/, { timeout: 60000 });
+    await expect(page.locator('#exT')).not.toHaveText(/ready/);
+    await shot(page, 'en-3b-export-cancelled');
+    await page.click('#exClose');
     // Language switch keeps the work.
     await page.click('#langBtn');
     await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');

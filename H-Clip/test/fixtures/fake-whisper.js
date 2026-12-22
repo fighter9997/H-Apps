@@ -82,6 +82,8 @@ for (const { wav, out } of pairs) {
       { text: ` ${w}`, p: (said * 31 + k) % 9 === 4 ? 0.31 : 0.93 },
     ],
   }));
-  for (const p of [10, 35, 60, 85, 100]) process.stderr.write(`whisper_print_progress_callback: progress = ${p}%\n`);
+  // Like the real engine on a piece under 30 s: no progress line, just time.
+  if (process.env.H_FAKE_WHISPER_SILENT) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.H_FAKE_WHISPER_SILENT));
+  else for (const p of [10, 35, 60, 85, 100]) process.stderr.write(`whisper_print_progress_callback: progress = ${p}%\n`);
   fs.writeFileSync(`${out}.json`, JSON.stringify({ result: { language: lang === 'auto' ? 'ar' : lang }, transcription }));
 }

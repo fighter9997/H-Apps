@@ -23,13 +23,36 @@ function shapeOf(id) {
   return SHAPES[id] || SHAPES['9:16'];
 }
 
+const GRAPHEMES = new Intl.Segmenter('und', { granularity: 'grapheme' });
+// Windows refuses these as a file name, with or without an extension.
+const RESERVED = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$)$/i;
+const MAX_CHARS = 70;
+// Leaves room for " (99) - cover.jpg" inside the 255-byte / 255-unit name limit.
+const MAX_BYTES = 200;
+
+const tidy = (s) => s.replace(/\s+/g, ' ').trim().replace(/[. ]+$/, '');
+
+// A clip title as a file name on Windows, macOS and Linux: no forbidden
+// characters, cut between whole characters (an emoji or a letter with its
+// marks is never split), no trailing dot or space, no reserved device name.
 function safeName(name) {
-  const cleaned = String(name || 'clip')
-    .replace(/[<>:"/\\|?*\u0000-\u001F]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .replace(/[. ]+$/, '');
-  return (cleaned || 'clip').slice(0, 70);
+  const cleaned = tidy(
+    String(name || '')
+      .replace(/\p{Cs}/gu, '') // half of a broken emoji
+      .replace(/[<>:"/\\|?*\u0000-\u001F\u007F]/g, ' ')
+  );
+  let out = '';
+  let n = 0;
+  for (const { segment } of GRAPHEMES.segment(cleaned)) {
+    if (n >= MAX_CHARS || Buffer.byteLength(out + segment) > MAX_BYTES) break;
+    out += segment;
+    n++;
+  }
+  out = tidy(out) || 'clip';
+  // Windows reads the part before the first dot, so "nul.txt" is reserved too.
+  const head = out.split('.')[0].trimEnd();
+  if (RESERVED.test(head)) out = `${head}_${out.slice(head.length)}`;
+  return out;
 }
 
 function uniquePath(dir, base, ext, taken) {
@@ -66,7 +89,7 @@ function planClip(clip, opts, taken = new Set()) {
   const jobs = [];
   const words = opts.words ? wordsBetween(opts.words, start, end) : [];
   const files = {};
-  let filter = videoFilter({ ...shape, framing: clip.framing || 'blur', focusX: clip.focusX, focusY: clip.focusY, fps: info.fps > 60.5 ? 60 : undefined });
+  let filter = videoFilter({ ...shape, framing: clip.framing || 'blur', focusX: clip.focusX, focusY: clip.focusY, fps: info.fps > 60.5 ? 60 : undefined, hdr: info.toSdr });
   if (opts.captions && opts.captions.on !== false && words.length) {
     files['captions.ass'] = captionsToAss(words, shape.width, shape.height, opts.captions);
     filter = withSubs(filter, 'captions.ass');
@@ -85,7 +108,7 @@ function planClip(clip, opts, taken = new Set()) {
   }
   if (opts.cover) {
     const t = Math.min(end - 0.05, start + Math.min(1.5, len / 3));
-    let cf = videoFilter({ ...shape, framing: clip.framing || 'blur', focusX: clip.focusX, focusY: clip.focusY });
+    let cf = videoFilter({ ...shape, framing: clip.framing || 'blur', focusX: clip.focusX, focusY: clip.focusY, hdr: info.toSdr });
     const cfiles = {};
     if (clip.title && String(clip.title).trim()) {
       cfiles['title.ass'] = titleToAss(String(clip.title).trim(), shape.width, shape.height);
@@ -113,7 +136,7 @@ function planClipPreview(clip, opts, t, output) {
   const shape = shapeOf(opts.shape);
   const half = { width: 2 * Math.round(shape.width / 4), height: 2 * Math.round(shape.height / 4) };
   const at = Math.min(Math.max(Number(clip.start) || 0, Number(t) || 0), Math.max(0, (opts.info.duration || 0) - 0.05));
-  let filter = videoFilter({ ...half, framing: clip.framing || 'blur', focusX: clip.focusX, focusY: clip.focusY });
+  let filter = videoFilter({ ...half, framing: clip.framing || 'blur', focusX: clip.focusX, focusY: clip.focusY, hdr: opts.info.toSdr });
   const files = {};
   if (opts.captions && opts.captions.on !== false && opts.words) {
     const words = wordsBetween(opts.words, at, at + 4);
