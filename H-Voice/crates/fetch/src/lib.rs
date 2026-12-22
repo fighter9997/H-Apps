@@ -48,7 +48,9 @@ impl Default for Options {
     fn default() -> Self {
         Options {
             stall: Duration::from_secs(45),
-            attempts: 8,
+            // About ten minutes of trying (the waits grow to 30 s): power and internet
+            // cuts in Iraq often last that long, and the user may have walked away.
+            attempts: 20,
             backoff: Duration::from_secs(3),
             connect_timeout: Duration::from_secs(20),
         }

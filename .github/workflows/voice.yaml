@@ -320,7 +320,7 @@ jobs:
       - name: Default model
         run: mkdir -p models && ([ -f models/ggml-large-v3-turbo-q5_0.bin ] || curl -sSfL -o models/ggml-large-v3-turbo-q5_0.bin "$MODEL_BASE/ggml-large-v3-turbo-q5_0.bin")
       - name: Desktop test tools
-        run: sudo apt-get update && sudo apt-get install -y xvfb xdotool pulseaudio pulseaudio-utils python3-tk imagemagick libwebkit2gtk-4.1-0 libayatana-appindicator3-1 libxdo3
+        run: sudo apt-get update && sudo apt-get install -y xvfb xdotool pulseaudio pulseaudio-utils python3-tk imagemagick libwebkit2gtk-4.1-0 libayatana-appindicator3-1 libxdo3 x11-xkb-utils
       - name: Install the .deb and run the end-to-end test
         run: |
           sudo dpkg -i out/*.deb

@@ -17,6 +17,7 @@
       modelHint: "ينزل مرة وحدة بس، وبعدها كلشي يشتغل بدون إنترنت. صوتك ما يطلع من حاسبتك أبداً.",
       download: "تنزيل",
       cancel: "إلغاء",
+      oneAtATime: "دا ينزّل نموذج ثاني هسه. انتظره يخلص أو ألغيه.",
       remove: "حذف",
       installed: "منزّل",
       checking: "دا أتأكد من الملف…",
@@ -83,6 +84,7 @@
       modelHint: "Downloaded once; after that everything works offline. Your voice never leaves this computer.",
       download: "Download",
       cancel: "Cancel",
+      oneAtATime: "Another model is downloading. Wait for it or cancel it.",
       remove: "Remove",
       installed: "Installed",
       checking: "Checking the file…",
@@ -216,10 +218,20 @@
           await invoke("delete_model", { id: m.id });
           await refresh();
         };
+      } else if (downloading === m.id) {
+        btn.textContent = t("cancel");
+        btn.className = "ghost";
+        btn.onclick = () => startDownload(m.id);
       } else {
         btn.textContent = t("download");
         btn.className = "primary";
-        btn.onclick = () => startDownload(m.id, btn);
+        // One download at a time. Pressing another model's Download used to stop
+        // the one running, with no word why, and start nothing.
+        if (downloading) {
+          btn.disabled = true;
+          btn.title = t("oneAtATime");
+        }
+        btn.onclick = () => startDownload(m.id);
       }
       const prog = document.createElement("div");
       prog.className = "progress";
@@ -229,7 +241,12 @@
       msg.className = "hint";
       msg.id = "msg-" + m.id;
       msg.style.gridColumn = "1 / -1";
-      if (dlErrors[m.id]) {
+      if (downloading === m.id) {
+        // Drawn again mid-download (for example after picking another model): keep showing it.
+        prog.style.display = "block";
+        prog.firstChild.style.width = (dlLast[m.id]?.pct || 0) + "%";
+        msg.textContent = dlLast[m.id]?.msg || "";
+      } else if (dlErrors[m.id]) {
         const e = dlErrors[m.id];
         msg.textContent = /sending request|dns|connect|timed out|no data|no answer|line closed|error decoding|connection/i.test(e) ? t("noNet") : t("dlError") + e;
       }
@@ -240,16 +257,17 @@
 
   let downloading = null;
   const dlErrors = {}; // model id -> last download error, kept across redraws
-  async function startDownload(id, btn) {
-    if (downloading) {
+  const dlLast = {}; // model id -> { pct, msg } of the download running, kept across redraws
+  async function startDownload(id) {
+    if (downloading === id) {
       await invoke("cancel_download");
       return;
     }
+    if (downloading) return; // another one is running; its button cancels it
     downloading = id;
-    btn.textContent = t("cancel");
-    btn.className = "ghost";
-    $("prog-" + id).style.display = "block";
     delete dlErrors[id];
+    delete dlLast[id];
+    renderModels();
     try {
       await invoke("download_model", { id });
       if (!state.model_ready || !state.models.find((m) => m.id === state.settings.model)?.installed) {
@@ -408,12 +426,15 @@
       const p = e.payload;
       const bar = document.querySelector(`#prog-${p.id} div`);
       const msg = $("msg-" + p.id);
-      if (bar && p.total) bar.style.width = Math.round((p.done / p.total) * 100) + "%";
-      if (msg && p.state === "downloading" && p.total) {
-        msg.textContent = `${(p.done / 1048576).toFixed(0)} / ${(p.total / 1048576).toFixed(0)} MB`;
+      const last = (dlLast[p.id] ||= { pct: 0, msg: "" });
+      if (p.total) last.pct = Math.round((p.done / p.total) * 100);
+      if (p.state === "downloading" && p.total) {
+        last.msg = `${(p.done / 1048576).toFixed(0)} / ${(p.total / 1048576).toFixed(0)} MB`;
       }
-      if (msg && p.state === "checking") msg.textContent = t("checking");
-      if (msg && p.state === "retrying") msg.textContent = t("retrying", p.attempt, p.attempts);
+      if (p.state === "checking") last.msg = t("checking");
+      if (p.state === "retrying") last.msg = t("retrying", p.attempt, p.attempts);
+      if (bar && p.total) bar.style.width = last.pct + "%";
+      if (msg && p.id === downloading) msg.textContent = last.msg;
     });
     listen("level", (e) => {
       $("meterBar").style.width = Math.min(100, Math.round((e.payload || 0) * 1200)) + "%";

@@ -91,6 +91,29 @@ xdotool keyup space; xdotool keyup shift ctrl
 sleep 8
 [ "$(size)" -eq "$b" ] && echo "silence ok" || { echo "FAIL: text typed from silence: $(cat "$OUT/box.txt")"; fail=1; }
 
+echo "== 6. the Arabic keyboard is on (as most people in Iraq have it)"
+# The paste keys must still paste there; a stray letter instead would lose the text.
+if setxkbmap -layout ara 2>/dev/null; then
+  focus_box; b=$(size)
+  xdotool keydown ctrl+shift+space
+  sleep 2.5
+  paplay "$WAV"
+  sleep 0.6
+  xdotool keyup space; xdotool keyup shift ctrl
+  if wait_text "$b"; then
+    sleep 1
+    python3 - "$OUT/box.txt" "$b" "$EXPECT" <<'PY' || fail=1
+import sys
+new = open(sys.argv[1], "rb").read()[int(sys.argv[2]):].decode("utf-8", "replace").lower()
+words = [w.strip().lower() for w in sys.argv[3].split(",") if w.strip()]
+hit = [w for w in words if w in new]
+print(f"typed with the Arabic keyboard on: [{new.strip()}], expected words: {len(hit)}/{len(words)}")
+sys.exit(0 if hit else 1)
+PY
+  else echo "FAIL: nothing arrived with the Arabic keyboard on"; fail=1; applog; fi
+  setxkbmap -layout us
+else echo "FAIL: could not switch to the Arabic keyboard"; fail=1; fi
+
 python3 - "$OUT/box.txt" "$EXPECT" <<'PY' || fail=1
 import sys, re
 box = open(sys.argv[1], encoding="utf-8").read().lower()
