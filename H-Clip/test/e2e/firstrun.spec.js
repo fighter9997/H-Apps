@@ -56,8 +56,8 @@ async function launch() {
   return { app, page, w, tWindow, tReady, toasts };
 }
 
-async function openVideo(app, page) {
-  await app.evaluate(({ dialog }, p) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [p] }); }, video);
+async function openVideo(app, page, file = video) {
+  await app.evaluate(({ dialog }, p) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [p] }); }, file);
   await page.click('#drop');
   await expect(page.locator('#go')).toBeVisible({ timeout: 60000 });
   await page.locator('input[name=language][value=ar]').check({ force: true });
@@ -158,7 +158,10 @@ test('first real job: model download on a weak line, cut in the middle, then rea
 test('stop in the middle of listening', async () => {
   test.setTimeout(20 * 60000);
   const { app, page, w, toasts } = await launch();
-  await openVideo(app, page);
+  // Another video: the app does not listen again to one it has already heard.
+  const second = path.join(work, 'لقاء ثاني.mp4');
+  fs.copyFileSync(video, second);
+  await openVideo(app, page, second);
   await page.click('#go');
   await expect.poll(async () => (await readWork(page)).pct, { timeout: 10 * 60000 }).toBeGreaterThan(2);
   const tStop = Date.now();
