@@ -71,7 +71,7 @@ jobs:
                       "macOS Intel": ("*mac-x64.dmg", "dist:mac"), "Linux": ("*.AppImage", "dist:linux")}
           e = [{"app": a, "name": n, "os": o, "asset": electron[n][0], "dist": electron[n][1]}
                for a in ("H-Reframe", "H-Twins", "H-Clip") for n, osn, o in systems if wanted(a, n, osn)]
-          voice = {"Windows": "*x64-setup.exe", "macOS Apple silicon": "*aarch64.dmg"}
+          voice = {"Windows": "*x64-setup.exe", "macOS Apple silicon": "*aarch64.dmg", "macOS Intel": "*x64.dmg"}
           v = [{"name": n, "os": o, "asset": voice[n]} for n, osn, o in systems if n in voice and wanted("H-Voice", n, osn)]
           print("electron=" + json.dumps(e))
           print("voice=" + json.dumps(v))
@@ -597,8 +597,9 @@ jobs:
         if: steps.want.outputs.go == '1' && (inputs.source || 'build') == 'build'
         run: |
           extra=
-          if [ "$RUNNER_OS" != macOS ]; then
-            # Same as voice.yaml: the engine for processors without AVX2 ships next to the app.
+          if [ "$RUNNER_OS" != macOS ] || [ "$(uname -m)" = x86_64 ]; then
+            # Same as voice.yaml: the engine for processors without AVX2 ships next to the app
+            # (also on Intel Macs: a 2013 Mac Pro and some others have no AVX2).
             GGML_AVX=OFF GGML_AVX2=OFF GGML_FMA=OFF GGML_F16C=OFF GGML_BMI2=OFF GGML_SSE42=OFF GGML_AVX512=OFF GGML_AVX_VNNI=OFF \
               cargo build --release -p hvoice-cli --manifest-path H-Voice/Cargo.toml --target-dir H-Voice/target/compat
             triple=$(rustc -vV | sed -n 's/^host: //p'); ext=; [ "$RUNNER_OS" = Windows ] && ext=.exe

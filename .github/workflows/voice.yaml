@@ -143,9 +143,9 @@ jobs:
         env:
           MSG: ${{ github.event.head_commit.message }}
         run: |
-          all='[{"os":"windows-latest","name":"windows"},{"os":"macos-latest","name":"macos-arm64"},{"os":"ubuntu-22.04","name":"linux"}]'
+          all='[{"os":"windows-latest","name":"windows"},{"os":"macos-latest","name":"macos-arm64"},{"os":"macos-15-intel","name":"macos-x64"},{"os":"ubuntu-22.04","name":"linux"}]'
           if [ "$GITHUB_REF" != refs/heads/main ] && printf '%s' "$MSG" | grep -qi '\[skip apple silicon\]'; then
-            all='[{"os":"windows-latest","name":"windows"},{"os":"ubuntu-22.04","name":"linux"}]'
+            all='[{"os":"windows-latest","name":"windows"},{"os":"macos-15-intel","name":"macos-x64"},{"os":"ubuntu-22.04","name":"linux"}]'
           fi
           echo "matrix={\"include\":$all}" >> "$GITHUB_OUTPUT"
 
@@ -179,12 +179,12 @@ jobs:
           echo "CMAKE_CXX_FLAGS_RELEASE=-MT -O2 -Ob2 -DNDEBUG -utf-8" >> $GITHUB_ENV
           echo "CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded" >> $GITHUB_ENV
           echo "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS=-C target-feature=+crt-static" >> $GITHUB_ENV
-      - name: Engine for processors without AVX2 (Windows, Linux)
+      - name: Engine for processors without AVX2 (Windows, Linux, Intel Mac)
         # The app's own engine needs AVX2. Cheap laptops (Celeron, Pentium
         # Silver, older Core) don't have it, so the installer also carries
         # the engine built for any 64-bit processor; the app runs it as a
         # child process only on those computers (hvoice_core::serve).
-        if: runner.os != 'macOS'
+        if: runner.os != 'macOS' || runner.arch == 'X64'
         shell: bash
         env: { GGML_AVX: "OFF", GGML_AVX2: "OFF", GGML_FMA: "OFF", GGML_F16C: "OFF", GGML_BMI2: "OFF", GGML_SSE42: "OFF", GGML_AVX512: "OFF", GGML_AVX_VNNI: "OFF" }
         run: |
@@ -392,7 +392,7 @@ jobs:
           find "$ART" -type f \( -name '*-setup.exe' -o -name '*.dmg' -o -name '*.deb' -o -name '*.AppImage' \) \
             | while read -r f; do b=$(basename "$f"); cp "$f" "out/${b//H! Voice/H-Voice}"; done
           ls -l out
-          for pat in '*x64-setup.exe' '*aarch64.dmg' '*.deb' '*.AppImage'; do
+          for pat in '*x64-setup.exe' '*aarch64.dmg' '*x64.dmg' '*.deb' '*.AppImage'; do
             ls out/$pat >/dev/null 2>&1 || { echo "Missing installer: $pat"; exit 1; }
           done
           title="H! Voice $version"
@@ -409,6 +409,7 @@ jobs:
 
           - **ويندوز:** ملف `x64-setup.exe`. إذا طلع تحذير SmartScreen اضغط More info ثم Run anyway.
           - **ماك (M1 وما بعدها):** ملف `aarch64.dmg`. أول مرة: System Settings ثم Privacy & Security ثم Open Anyway، وبعدين اسمحله بالمايك وبـ Accessibility حتى يگدر يكتب.
+          - **ماك Intel (قبل 2020):** ملف `x64.dmg`، ونفس الخطوات.
           - **لينكس:** ملف `.deb` أو `.AppImage` (سوّيله `chmod +x`).
 
           أول تشغيل ينزل نموذج الكلام مرة وحدة، وبعدها يشتغل بدون إنترنت.
