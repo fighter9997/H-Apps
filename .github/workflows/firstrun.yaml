@@ -74,7 +74,9 @@ jobs:
           # and one that says for example [only H-Clip Windows] runs just that app on that system.
           case "$MSG" in *"[linux only]"*) [ "$RUNNER_OS" = Linux ] || go=0 ;; esac
           only=$(printf '%s' "$MSG" | sed -n 's/.*\[only \([^]]*\)\].*/\1/p' | head -1)
-          if [ -n "$only" ]; then case " $only " in *" $APP "*) case " $only " in *" $RUNNER_OS "*) ;; *) go=0 ;; esac ;; *) go=0 ;; esac; fi
+          # The system is named as the runner calls it (macOS) or as this job is named, dashes for spaces (macOS-Intel).
+          sys="${{ matrix.name }}"; sys="${sys// /-}"
+          if [ -n "$only" ]; then case " $only " in *" $APP "*) case " $only " in *" $RUNNER_OS "*|*" $sys "*) ;; *) go=0 ;; esac ;; *) go=0 ;; esac; fi
           echo go=$go >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         if: steps.want.outputs.go == '1'
