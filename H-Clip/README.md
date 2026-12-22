@@ -105,7 +105,7 @@ xattr -cr "/Applications/H! Clip.app"
 
 **لينكس:** `chmod +x H-Clip-1.0.0-linux-x86_64.AppImage` وشغله. بعض نسخ Ubuntu تحتاج `libfuse2`.
 
-**إذا شلت التطبيق:** النماذج اللي نزّلها (لحد 4.3 گيگا تقريباً) تبقى على جهازك. إذا تريد تمسحها، امسح مجلد `models` بإيدك: ويندوز `%APPDATA%\H! Clip\models`، ماك `~/Library/Application Support/H! Clip/models`، لينكس `~/.config/H! Clip/models`.
+**إذا شلت التطبيق:** على ويندوز، برنامج الحذف يسألك إذا تريد تمسح النماذج اللي نزّلها (لحد 4.3 گيگا تقريباً)، والجواب العادي يخليها حتى ما تنزلها مرة ثانية. على ماك ولينكس تبقى على جهازك، وإذا تريد تمسحها امسح مجلد `models` بإيدك: ويندوز `%APPDATA%\H! Clip\models`، ماك `~/Library/Application Support/H! Clip/models`، لينكس `~/.config/H! Clip/models`.
 
 ### First open (English)
 
@@ -136,7 +136,7 @@ If it does not start, install FUSE 2 first, then try again:
 - Ubuntu 22.04: `sudo apt install libfuse2`
 - Ubuntu 24.04: `sudo apt install libfuse2t64`
 
-**If you uninstall:** the models it downloaded (up to about 4.3 GB) stay on your computer. To free the space, delete the `models` folder by hand: Windows `%APPDATA%\H! Clip\models`, macOS `~/Library/Application Support/H! Clip/models`, Linux `~/.config/H! Clip/models`.
+**If you uninstall:** on Windows the uninstaller asks whether to delete the models it downloaded (up to about 4.3 GB); the default keeps them, so a new install needs no download. On macOS and Linux they stay on your computer; to free the space, delete the `models` folder by hand: Windows `%APPDATA%\H! Clip\models`, macOS `~/Library/Application Support/H! Clip/models`, Linux `~/.config/H! Clip/models`.
 
 ## الخصوصية
 
