@@ -56,7 +56,7 @@ jobs:
           only = m.group(1).split() if m else None
           systems = [
               ("Windows", "Windows", "windows-latest"),
-              ("macOS Apple silicon", "macOS", "macos-15"),  # macos-latest (macOS 26) often has no free Apple silicon machine
+              ("macOS Apple silicon", "macOS", "macos-15"),  # macos-latest (macOS 26) often has no free Apple silicon machine; macos-14 is retired
               ("macOS Intel", "macOS", "macos-15-intel"),
               ("Linux", "Linux", "ubuntu-24.04"),
           ]
@@ -358,6 +358,23 @@ jobs:
               ;;
           esac
           exit $code
+      - name: Uninstall (Windows, H! Clip) keeps the downloaded models unless asked
+        if: steps.want.outputs.go == '1' && runner.os == 'Windows' && matrix.app == 'H-Clip'
+        shell: pwsh
+        run: |
+          $models = Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'H! Clip\models'
+          New-Item -ItemType Directory -Force $models | Out-Null
+          Set-Content (Join-Path $models 'keep-me.bin') 'x'
+          $dir = 'C:\برامج تجربة\' + $env:APP
+          Get-Process | Where-Object { $_.Path -like "$dir*" } | Stop-Process -Force -ErrorAction SilentlyContinue
+          $un = Get-ChildItem $dir -Filter 'Uninstall*.exe' | Select-Object -First 1
+          if (-not $un) { throw "no uninstaller in $dir" }
+          $p = Start-Process -FilePath $un.FullName -ArgumentList '/S' -Wait -PassThru
+          "uninstaller exit code: $($p.ExitCode)"
+          for ($i = 0; $i -lt 30 -and (Get-ChildItem $dir -Filter 'H! *.exe' -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
+          if (Get-ChildItem $dir -Filter 'H! *.exe' -ErrorAction SilentlyContinue) { throw "the app is still in $dir after uninstalling" }
+          if (-not (Test-Path (Join-Path $models 'keep-me.bin'))) { throw "a silent uninstall deleted the models" }
+          "uninstall: app removed, models kept (silent default)" | Tee-Object -FilePath out/uninstall.txt
       - name: Stop recording
         if: always() && steps.want.outputs.go == '1'
         run: bash release-gate/firstrun/record.sh stop "$REC" "$WHAT | ${{ matrix.name }} | $COND" || true

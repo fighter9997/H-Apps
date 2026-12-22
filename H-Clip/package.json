@@ -87,7 +87,8 @@
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
-      "shortcutName": "H! Clip"
+      "shortcutName": "H! Clip",
+      "include": "resources/uninstaller.nsh"
     },
     "linux": {
       "target": [

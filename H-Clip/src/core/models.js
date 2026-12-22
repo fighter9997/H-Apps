@@ -13,14 +13,18 @@ const { Readable, Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 
 const HF = 'https://huggingface.co';
+// Each link names one fixed commit of its Hugging Face repo, not "main", so an
+// upload to the repo can't change what the app downloads. The "Model checksums"
+// job in .github/workflows/clip.yaml fetches every link below and fails when the
+// size or SHA-256 there differs from this file.
+const WHISPER_REV = '5359861c739e955e79d9a303bcbc70fb988958b1';
+const QWEN_REV = '8d43d974efc48399cb58957ad49c8b26bf5a109c';
 
-// sha256 and size come from the Hugging Face file pages (x-linked-etag /
-// x-linked-size), read by CI: the "Model checksums" job in .github/workflows/clip.yaml.
 const MODELS = {
   'whisper-turbo': {
     kind: 'speech',
     file: 'ggml-large-v3-turbo-q5_0.bin',
-    url: `${HF}/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin`,
+    url: `${HF}/ggerganov/whisper.cpp/resolve/${WHISPER_REV}/ggml-large-v3-turbo-q5_0.bin`,
     sha256: '394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2',
     size: 574041195,
     license: 'MIT',
@@ -44,7 +48,7 @@ const MODELS = {
   'whisper-base': {
     kind: 'speech',
     file: 'ggml-base.bin',
-    url: `${HF}/ggerganov/whisper.cpp/resolve/main/ggml-base.bin`,
+    url: `${HF}/ggerganov/whisper.cpp/resolve/${WHISPER_REV}/ggml-base.bin`,
     sha256: '60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe',
     size: 147951465,
     license: 'MIT',
@@ -53,7 +57,7 @@ const MODELS = {
   'llm': {
     kind: 'llm',
     file: 'Qwen3.5-4B-Q4_K_M.gguf',
-    url: `${HF}/ggml-org/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf`,
+    url: `${HF}/ggml-org/Qwen3.5-4B-GGUF/resolve/${QWEN_REV}/Qwen3.5-4B-Q4_K_M.gguf`,
     sha256: '217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14',
     size: 3032091584,
     license: 'Apache-2.0',

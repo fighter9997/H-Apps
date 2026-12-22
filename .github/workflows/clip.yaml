@@ -34,21 +34,28 @@ env:
 
 jobs:
   models:
-    # Pins each model the app downloads: the size and SHA-256 that Hugging Face
-    # reports for the file, printed for H-Clip/src/core/models.js.
+    # Checks each model link the app downloads (H-Clip/src/core/models.js):
+    # Hugging Face must report the same size and SHA-256 as the file says.
     name: Model checksums
     runs-on: ubuntu-24.04
     steps:
-      - name: Read size and SHA-256
+      - uses: actions/checkout@v4
+      - name: Compare size and SHA-256 with models.js
         run: |
-          for f in "ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin" \
-                   "ggerganov/whisper.cpp/resolve/main/ggml-base.bin" \
-                   "ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin"; do
-            h=$(curl -sIL --retry 5 --retry-all-errors "$HF/$f" | tr -d '\r')
+          node -e 'const {MODELS}=require("./H-Clip/src/core/models.js"); for (const [id,m] of Object.entries(MODELS)) if (m.url.startsWith("https://huggingface.co/")) console.log(id, m.url, m.size, m.sha256)' > /tmp/models.txt
+          test -s /tmp/models.txt
+          bad=0
+          while read -r id url want_size want_sha; do
+            h=$(curl -sIL --retry 5 --retry-all-errors "$url" | tr -d '\r')
             sha=$(echo "$h" | grep -i '^x-linked-etag:' | tail -1 | sed 's/.*: *"\{0,1\}\([0-9a-f]*\)"\{0,1\}/\1/')
             size=$(echo "$h" | grep -i '^x-linked-size:' | tail -1 | awk '{print $2}')
-            echo "MODEL $f size=$size sha256=$sha" | tee -a "$GITHUB_STEP_SUMMARY"
-          done
+            commit=$(echo "$h" | grep -i '^x-repo-commit:' | tail -1 | awk '{print $2}')
+            echo "MODEL $id size=$size sha256=$sha commit=$commit" | tee -a "$GITHUB_STEP_SUMMARY"
+            if [ "$size" != "$want_size" ] || [ "$sha" != "$want_sha" ]; then
+              echo "::error::$id: Hugging Face reports size $size sha256 $sha, models.js says $want_size $want_sha"; bad=1
+            fi
+          done < /tmp/models.txt
+          exit $bad
 
   engines:
     name: Engines ${{ matrix.name }}
