@@ -8,7 +8,7 @@ param([string]$App, [string]$Report)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $A = [System.Windows.Automation.AutomationElement]
-$T = [System.Windows.Automation.TreeScope]
+$Scope = [System.Windows.Automation.TreeScope]  # PowerShell names ignore case: keep apart from $lines
 $CT = [System.Windows.Automation.ControlType]
 $cutS = if ($env:H_NET_CUT_S) { [int]$env:H_NET_CUT_S } else { 240 }
 $dir = Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'app.h-apps.voice\models'
@@ -17,7 +17,7 @@ $SIZE = 59707625   # ggml-base-q5_1.bin, bytes
 function Say($m) { $l = "$((Get-Date).ToUniversalTime().ToString('HH:mm:ss')) $m"; Write-Host $l; Add-Content -Path $Report -Value $l -Encoding utf8 }
 function MainWindow {
   $c = New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, 'H! Voice')
-  foreach ($w in $A::RootElement.FindAll($T::Children, $c)) {
+  foreach ($w in $A::RootElement.FindAll($Scope::Children, $c)) {
     # The small speaking overlay has the same title; the main window is the big one.
     if ($w.Current.BoundingRectangle.Height -gt 300) { return $w }
   }
@@ -25,14 +25,14 @@ function MainWindow {
 }
 function Texts($w) {
   $out = @()
-  foreach ($e in $w.FindAll($T::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
+  foreach ($e in $w.FindAll($Scope::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
     try { $n = $e.Current.Name; if ($n) { $out += "$($e.Current.ControlType.ProgrammaticName -replace 'ControlType.',''): $n" } } catch {}
   }
   return $out
 }
 function PressDownload($w) {
   $c = New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty, $CT::Button)
-  foreach ($b in $w.FindAll($T::Descendants, $c)) {
+  foreach ($b in $w.FindAll($Scope::Descendants, $c)) {
     if ($b.Current.Name -eq 'تنزيل' -or $b.Current.Name -eq 'Download') {
       $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); return 'pressed'
     }
@@ -46,10 +46,10 @@ $w = $null
 for ($i = 0; $i -lt 60 -and -not $w; $i++) { Start-Sleep 1; $w = MainWindow }
 if (-not $w) { Say 'FAIL: the H! Voice window never appeared'; exit 1 }
 Start-Sleep 5
-$t = Texts $w
-Say "window texts: $($t.Count) lines"
-if (($t -join "`n") -match 'not managed|must call|panicked') { Say "FAIL: the window shows an internal error: $($t[0..2] -join ' | ')"; exit 1 }
-if ($t.Count -lt 5) { Say "FAIL: the window looks empty: $($t -join ' | ')"; exit 1 }
+$lines = Texts $w
+Say "window texts: $($lines.Count) lines"
+if (($lines -join "`n") -match 'not managed|must call|panicked') { Say "FAIL: the window shows an internal error: $($lines[0..2] -join ' | ')"; exit 1 }
+if ($lines.Count -lt 5) { Say "FAIL: the window looks empty: $($lines -join ' | ')"; exit 1 }
 Say (PressDownload $w)
 $cut = $null; $restored = $false; $last = -1; $lastChange = Get-Date; $tries = 1; $start = Get-Date; $msgs = @()
 while ($true) {
@@ -61,11 +61,11 @@ while ($true) {
   if (-not $cut -and $env:H_NET_CUT -and $pct -ge 20) { Invoke-Expression $env:H_NET_CUT; $cut = $now; Say "network cut at $pct%" }
   if ($cut -and -not $restored -and ($now - $cut).TotalSeconds -ge $cutS) { Invoke-Expression $env:H_NET_RESTORE; $restored = $true; $lastChange = $now; Say 'network back' }
   $w = MainWindow
-  $t = if ($w) { Texts $w } else { @() }
-  $m = $t | Where-Object { $_ -match '^Text: .*(انقطع|توقف|ما گدرت|stopped|dropped|connection|internet|النت)' } | Select-Object -First 1
+  $lines = if ($w) { Texts $w } else { @() }
+  $m = $lines | Where-Object { $_ -match '^Text: .*(انقطع|توقف|ما گدرت|stopped|dropped|connection|internet|النت)' } | Select-Object -First 1
   if ($m -and $msgs -notcontains $m) { $msgs += $m; Say "message: $m"; $lastChange = $now }
   # Stopped with a message and the button says Download again: a person presses it again.
-  if ($m -and ($t -match '^Button: (تنزيل|Download)$')) {
+  if ($m -and ($lines -match '^Button: (تنزيل|Download)$')) {
     if ($tries -ge 3) { Say "FAIL: gave up after $tries tries"; exit 1 }
     if ($cut -and -not $restored) {
       $left = $cutS - ($now - $cut).TotalSeconds; if ($left -gt 0) { Start-Sleep -Seconds $left }
