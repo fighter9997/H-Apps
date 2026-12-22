@@ -50,7 +50,6 @@
     "active": true,
     "targets": [
       "nsis",
-      "msi",
       "dmg",
       "app",
       "deb",
@@ -68,6 +67,10 @@
     "category": "Productivity",
     "shortDescription": "Free offline voice typing",
     "longDescription": "Speak and H! Voice types for you in any app. Arabic and English, fully offline, free, no account.",
+    "windows": {
+      "webviewInstallMode": { "type": "embedBootstrapper", "silent": true },
+      "nsis": { "installMode": "currentUser" }
+    },
     "linux": {
       "deb": {
         "depends": [

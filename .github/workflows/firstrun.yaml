@@ -587,8 +587,12 @@ jobs:
       - name: Windows compiler flags
         if: steps.want.outputs.go == '1' && (inputs.source || 'build') == 'build' && runner.os == 'Windows'
         run: |
-          echo "CMAKE_C_FLAGS_RELEASE=-MD -O2 -Ob2 -DNDEBUG" >> $GITHUB_ENV
-          echo "CMAKE_CXX_FLAGS_RELEASE=-MD -O2 -Ob2 -DNDEBUG -utf-8" >> $GITHUB_ENV
+          # -MT and crt-static: the C/C++ runtime goes inside the program, so a new
+          # PC without the Visual C++ runtime installed can start it (see H-Voice/.cargo).
+          echo "CMAKE_C_FLAGS_RELEASE=-MT -O2 -Ob2 -DNDEBUG" >> $GITHUB_ENV
+          echo "CMAKE_CXX_FLAGS_RELEASE=-MT -O2 -Ob2 -DNDEBUG -utf-8" >> $GITHUB_ENV
+          echo "CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded" >> $GITHUB_ENV
+          echo "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS=-C target-feature=+crt-static" >> $GITHUB_ENV
       - name: Build the installer from this branch
         if: steps.want.outputs.go == '1' && (inputs.source || 'build') == 'build'
         run: |

@@ -1,0 +1,9 @@
+# A new Windows PC often has no Visual C++ runtime (vcruntime140.dll,
+# msvcp140.dll). Built with the runtime inside, H! Voice starts without it.
+# The C++ parts (whisper.cpp) are built the same way: CMAKE_MSVC_RUNTIME_LIBRARY
+# and -MT in .github/workflows/voice.yaml and firstrun.yaml.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
