@@ -3,8 +3,9 @@
 const { app, BrowserWindow, ipcMain, dialog, shell, Menu } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
+const { execFile } = require('node:child_process');
 const { findDuplicates } = require('../core/finder');
-const { moveToTrash, checkRequest } = require('../core/trash');
+const { moveToTrash, checkRequest, volumeHasTrash } = require('../core/trash');
 const { thumbnail } = require('../core/hash');
 const { heicToJpeg, canDecodeHeic } = require('../core/heic');
 const { loadCache, saveCache } = require('../core/cache');
@@ -189,6 +190,23 @@ ipcMain.handle('keepers', (_e, rule) => {
   return out;
 });
 
+// Windows only: what kind of drive a path is on (Fixed, Removable, Network...).
+// Asked only when the drive has no $RECYCLE.BIN folder yet. Anything but a
+// clear "Fixed" leaves the photo where it is.
+function driveTypeAsker() {
+  const seen = new Map();
+  return (root) => {
+    const letter = String(root).slice(0, 1).toUpperCase();
+    if (!/^[A-Z]$/.test(letter)) return Promise.resolve('Unknown');
+    if (!seen.has(letter)) {
+      seen.set(letter, new Promise((resolve) => {
+        execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `([System.IO.DriveInfo]'${letter}:').DriveType`], { timeout: 15000, windowsHide: true }, (err, out) => resolve(err ? 'Unknown' : String(out).trim()));
+      }));
+    }
+    return seen.get(letter);
+  };
+}
+
 ipcMain.handle('trash', async (_e, ids) => {
   if (!last) throw new Error('No scan');
   if (scanCtrl || busyTrash) throw new Error('Busy');
@@ -211,10 +229,11 @@ ipcMain.handle('trash', async (_e, ids) => {
       noLink: true,
     });
     if (answer.response !== 1) return { cancelled: true };
-    const res = await moveToTrash(list, last, (p) => shell.trashItem(p));
+    const driveType = driveTypeAsker();
+    const res = await moveToTrash(list, last, (p) => shell.trashItem(p), { canTrash: (p) => volumeHasTrash(p, { driveType }) });
     return {
       moved: res.moved.map((m) => ({ id: m.id, size: m.size })),
-      failed: res.failed.map((f) => ({ id: f.id, name: path.basename(f.path), reason: f.reason })),
+      failed: res.failed.map((f) => ({ id: f.id, name: path.basename(f.path), dir: path.dirname(f.path), reason: f.reason })),
     };
   } finally {
     busyTrash = false;

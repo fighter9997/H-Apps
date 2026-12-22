@@ -435,7 +435,8 @@
         const ul = el('ul');
         const reasons = t('reason');
         for (const f of r.failed) {
-          const li = el('li', '', `${f.name}: ${reasons[f.reason] || f.reason}`);
+          // The folder too: copies on a memory card often share a name like IMG_0001.jpg.
+          const li = el('li', '', `${f.dir ? `${f.dir}${f.dir.includes('\\') ? '\\' : '/'}` : ''}${f.name}: ${reasons[f.reason] || f.reason}`);
           li.dir = 'auto';
           ul.append(li);
         }

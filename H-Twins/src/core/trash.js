@@ -4,9 +4,12 @@
 // It never deletes a file for good. Before moving anything it checks again
 // that each file is one this scan found, inside a folder the user picked, not
 // a link, and unchanged since the scan, and that every group keeps at least
-// one photo. If moving to the Trash fails, the file is left where it is.
+// one photo that is really still on disk, unchanged, right now. A file on a
+// drive with no Trash is never handed over. If moving to the Trash fails, the
+// file is left where it is.
 
 const fs = require('node:fs');
+const path = require('node:path');
 const { isInside } = require('./scan');
 
 // ctx: { roots: [realpath], byId: Map(id -> file), groups: [{ id, members:[{id}] }] }
@@ -47,14 +50,50 @@ function checkFile(f, roots) {
   return null;
 }
 
+// On Windows, Electron's trashItem asks for the Recycle Bin silently. On a drive
+// with no Recycle Bin (USB stick, SD card, network drive) Windows then deletes
+// the file for good and reports success. So on Windows a file is handed over
+// only when its drive has a Recycle Bin: a $RECYCLE.BIN folder, or a fixed
+// (built-in or external hard) drive, which gets one the first time it is used.
+// macOS and Linux refuse with an error when a volume has no Trash, and the
+// file stays. driveType: async ('E:\\') => 'Fixed' | 'Removable' | 'Network' | ...
+async function volumeHasTrash(p, { platform = process.platform, exists = fs.existsSync, driveType = null } = {}) {
+  if (platform !== 'win32') return true;
+  const root = path.win32.parse(path.win32.resolve(p)).root;
+  if (!/^[A-Za-z]:\\$/.test(root)) return false; // \\server\share and other network paths
+  if (exists(path.win32.join(root, '$RECYCLE.BIN'))) return true;
+  if (!driveType) return false;
+  try {
+    return (await driveType(root)) === 'Fixed';
+  } catch {
+    return false;
+  }
+}
+
 // trashItem: async (path) => void, e.g. Electron's shell.trashItem.
-async function moveToTrash(ids, ctx, trashItem) {
+// opts.canTrash: async (path) => boolean, whether the file's drive has a Trash.
+async function moveToTrash(ids, ctx, trashItem, { canTrash = volumeHasTrash } = {}) {
   const list = checkRequest(ids, ctx);
+  const want = new Set(list);
+  // The photo the person keeps may have been deleted, moved or edited by
+  // another app after the scan. Then the marked copies may be the last ones,
+  // so nothing in that group moves.
+  const noKeeper = new Set();
+  for (const g of ctx.groups) {
+    const asked = g.members.filter((m) => want.has(m.id));
+    if (!asked.length) continue;
+    const keeperOk = g.members.some((m) => !want.has(m.id) && !m.gone && checkFile(ctx.byId.get(m.id) || m, ctx.roots) === null);
+    if (!keeperOk) for (const m of asked) noKeeper.add(m.id);
+  }
   const moved = [];
   const failed = [];
   for (const id of list) {
     const f = ctx.byId.get(id);
-    const why = checkFile(f, ctx.roots);
+    if (noKeeper.has(id)) {
+      failed.push({ id, path: f.path, reason: 'no-keeper' });
+      continue;
+    }
+    const why = checkFile(f, ctx.roots) || ((await canTrash(f.path)) ? null : 'no-trash');
     if (why) {
       failed.push({ id, path: f.path, reason: why });
       continue;
@@ -71,4 +110,4 @@ async function moveToTrash(ids, ctx, trashItem) {
   return { moved, failed };
 }
 
-module.exports = { moveToTrash, checkRequest, checkFile };
+module.exports = { moveToTrash, checkRequest, checkFile, volumeHasTrash };

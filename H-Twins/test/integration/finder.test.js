@@ -103,6 +103,8 @@ function ctxOf(r) {
   return { roots: r.roots, byId: new Map(r.files.map((f) => [f.id, f])), groups: r.groups };
 }
 
+// The fake Trash stands for a drive that has one, on every system.
+const onTrashDrive = { canTrash: async () => true };
 const fakeTrashItem = async (p) => {
   fs.renameSync(p, path.join(fakeTrash, `${Date.now()}-${path.basename(p)}`));
 };
@@ -114,7 +116,7 @@ test('moving to trash: refuses anything unsafe, moves only what is marked', asyn
   const [keep, d1, d2] = g.members;
 
   // Every photo of a group: refused, nothing moves.
-  await assert.rejects(moveToTrash(g.members.map((m) => m.id), ctx, fakeTrashItem), /keep at least one/);
+  await assert.rejects(moveToTrash(g.members.map((m) => m.id), ctx, fakeTrashItem, onTrashDrive), /keep at least one/);
   for (const m of g.members) assert.ok(fs.existsSync(m.path));
 
   // A photo changed after the scan is left alone.
@@ -126,7 +128,7 @@ test('moving to trash: refuses anything unsafe, moves only what is marked', asyn
   const st = fs.statSync(outsideFile);
   Object.assign(swapped, { path: outsideFile, size: st.size, mtimeMs: Math.round(st.mtimeMs) });
 
-  const res = await moveToTrash([d1.id, d2.id, swapped.id], ctx, fakeTrashItem);
+  const res = await moveToTrash([d1.id, d2.id, swapped.id], ctx, fakeTrashItem, onTrashDrive);
   assert.deepEqual(res.moved.map((m) => m.id), [d1.id]);
   assert.deepEqual(res.failed.map((f) => [f.id, f.reason]).sort(), [[d2.id, 'changed'], [swapped.id, 'outside']].sort());
   assert.equal(fs.existsSync(d1.path), false);
@@ -136,7 +138,7 @@ test('moving to trash: refuses anything unsafe, moves only what is marked', asyn
   assert.equal(fs.readdirSync(fakeTrash).length, 1);
 
   // After d1 went, d2 is the only other one; trashing d2 and keep together is refused.
-  await assert.rejects(moveToTrash([keep.id, d2.id], ctx, fakeTrashItem), /keep at least one/);
+  await assert.rejects(moveToTrash([keep.id, d2.id], ctx, fakeTrashItem, onTrashDrive), /keep at least one/);
 });
 
 test('if the trash fails, the photo stays and is never deleted for good', async () => {
@@ -144,7 +146,7 @@ test('if the trash fails, the photo stays and is never deleted for good', async 
   const ctx = ctxOf(r);
   const g = r.groups.find((x) => x.members[0].ext === 'dng');
   const victim = g.members[0];
-  const res = await moveToTrash([victim.id], ctx, async () => { throw new Error('no trash on this drive'); });
+  const res = await moveToTrash([victim.id], ctx, async () => { throw new Error('no trash on this drive'); }, onTrashDrive);
   assert.equal(res.moved.length, 0);
   assert.equal(res.failed[0].reason, 'trash-failed');
   assert.ok(fs.existsSync(victim.path));
@@ -158,7 +160,7 @@ test('a file replaced by a link after the scan is refused', { skip: process.plat
   const keepBytes = fs.readFileSync(victim.path);
   fs.rmSync(victim.path);
   fs.symlinkSync(path.join(other, 'a.jpg'), victim.path);
-  const res = await moveToTrash([victim.id], ctx, fakeTrashItem);
+  const res = await moveToTrash([victim.id], ctx, fakeTrashItem, onTrashDrive);
   assert.equal(res.moved.length, 0);
   assert.equal(res.failed[0].reason, 'not-a-file');
   assert.ok(fs.existsSync(path.join(other, 'a.jpg')));
