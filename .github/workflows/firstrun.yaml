@@ -579,16 +579,6 @@ jobs:
           a=$(ls -d /Volumes/hinst/*.app | head -1); cp -R "$a" /Applications/; hdiutil detach /Volumes/hinst
           name=$(basename "$a" .app); echo "APP_BUNDLE=/Applications/$name.app" >> "$GITHUB_ENV"
           echo "APP_EXE=/Applications/$name.app/Contents/MacOS/$(ls "/Applications/$name.app/Contents/MacOS" | head -1)" >> "$GITHUB_ENV"
-      - name: WebDriver for the app's window (Windows)
-        if: steps.want.outputs.go == '1' && runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          cargo install tauri-driver --locked --quiet
-          $v = (Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}').pv
-          "WebView2 $v"
-          Invoke-WebRequest "https://msedgedriver.microsoft.com/$v/edgedriver_win64.zip" -OutFile "$env:RUNNER_TEMP\ed.zip"
-          Expand-Archive "$env:RUNNER_TEMP\ed.zip" "$env:RUNNER_TEMP\ed" -Force
-          [IO.File]::AppendAllText($env:GITHUB_ENV, "EDGEDRIVER=$env:RUNNER_TEMP\ed\msedgedriver.exe`n", [Text.UTF8Encoding]::new($false))
       - name: First run, model download, the line cut for 4 minutes in the middle (recorded)
         id: run
         if: steps.want.outputs.go == '1'
@@ -601,22 +591,8 @@ jobs:
             echo "COND=$cond" >> "$GITHUB_ENV"
             export H_NET_CUT="New-NetFirewallRule -DisplayName h-cut-out -Direction Outbound -Action Block -Program '$APP_EXE' | Out-Null; New-NetFirewallRule -DisplayName h-cut-in -Direction Inbound -Action Block -Program '$APP_EXE' | Out-Null"
             export H_NET_RESTORE="Remove-NetFirewallRule -DisplayName h-cut-out,h-cut-in"
-            export H_NET_CUT_S=240 H_VOICE_APP="$APP_EXE"
-            tauri-driver --native-driver "$EDGEDRIVER" > out/tauri-driver.log 2>&1 &
-            sleep 3
-            node release-gate/firstrun/voice-firstrun.mjs out/voice-firstrun.json > out/try1.log 2>&1; code=$?; cat out/try1.log
-            if [ $code != 0 ] && grep -q "DevToolsActivePort" out/try1.log; then
-              # The test driver could not reach the window. With WebView2's own data in
-              # the Arabic profile, msedgedriver can't find the port file; the app itself
-              # drew fine (see the video). Keep only WebView2's data in a plain folder;
-              # settings and models stay in the Arabic profile.
-              taskkill //IM h-voice.exe //F >/dev/null 2>&1; taskkill //IM tauri-driver.exe //F >/dev/null 2>&1; sleep 2
-              export WEBVIEW2_USER_DATA_FOLDER='C:\h-webview2'
-              echo "COND=$cond; WebView2's own data in C:\\h-webview2 so the test driver can attach" >> "$GITHUB_ENV"
-              tauri-driver --native-driver "$EDGEDRIVER" > out/tauri-driver-2.log 2>&1 &
-              sleep 3
-              node release-gate/firstrun/voice-firstrun.mjs out/voice-firstrun.json; code=$?
-            fi
+            export H_NET_CUT_S=240
+            pwsh -NoProfile -File release-gate/firstrun/voice-firstrun-win.ps1 -App "$APP_EXE" -Report out/voice-firstrun.txt; code=$?
           else
             net=release-gate/firstrun/net-mac.sh
             if sudo bash $net on 2; then line="line to the model host measured at $(sudo bash $net measure) Mbit/s, cut for 4 min at 20%"
