@@ -43,11 +43,13 @@ jobs:
         run: |
           for f in "ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin" \
                    "ggerganov/whisper.cpp/resolve/main/ggml-base.bin" \
-                   "ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin"; do
+                   "ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin" \
+                   "ggml-org/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf"; do
             h=$(curl -sIL --retry 5 --retry-all-errors "$HF/$f" | tr -d '\r')
             sha=$(echo "$h" | grep -i '^x-linked-etag:' | tail -1 | sed 's/.*: *"\{0,1\}\([0-9a-f]*\)"\{0,1\}/\1/')
             size=$(echo "$h" | grep -i '^x-linked-size:' | tail -1 | awk '{print $2}')
-            echo "MODEL $f size=$size sha256=$sha" | tee -a "$GITHUB_STEP_SUMMARY"
+            commit=$(echo "$h" | grep -i '^x-repo-commit:' | tail -1 | awk '{print $2}')
+            echo "MODEL $f size=$size sha256=$sha commit=$commit" | tee -a "$GITHUB_STEP_SUMMARY"
           done
 
   engines:
