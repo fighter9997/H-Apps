@@ -48,6 +48,28 @@ Write-Host "box: [$got]"
 if ($got -notlike "*Hello H! Voice*") { Write-Host "PASTE NOT VERIFIED (the runner may not give a real desktop session)"; "unverified" | Out-File (Join-Path $Out "paste-unverified.txt") }
 Stop-Process -Id $target.Id -ErrorAction SilentlyContinue
 
+Write-Host "== paste into an app whose keyboard is Arabic"
+# Most people in Iraq type with the Arabic keyboard on. The paste keys must still
+# be Ctrl+V there, not a stray letter, or the text is lost when the clipboard goes back.
+$boxAr = Join-Path $Out "box-ar.txt"
+Set-Clipboard -Value "النص القديم بالحافظة"
+$target = Start-Process -FilePath "powershell" -ArgumentList "-NoProfile", "-STA", "-File", "$PSScriptRoot\paste_target.ps1", "-Out", $boxAr, "-Layout", "00000401" -PassThru
+Start-Sleep -Seconds 4
+$x = SelfTest "paste-ar-kbd" @("paste", "--text", "هلو شلونك Hello H! Voice", "--delay-ms", "500", "--restore")
+Start-Sleep -Seconds 2
+$gotAr = if (Test-Path $boxAr) { Get-Content $boxAr -Raw -Encoding UTF8 } else { "" }
+$lay = if (Test-Path "$boxAr.layout") { Get-Content "$boxAr.layout" -Raw } else { "?" }
+$clipAfter = Get-Clipboard -Raw
+Write-Host "keyboard: $lay  box: [$gotAr]  clipboard after: [$clipAfter]"
+Stop-Process -Id $target.Id -ErrorAction SilentlyContinue
+if ($got -like "*Hello H! Voice*") {
+  # The desktop takes pastes (the English-keyboard paste above worked), so this one must too.
+  if ($lay -notmatch '0401$') { Write-Host "FAIL: the test box did not get the Arabic keyboard ($lay)"; $fail = 1 }
+  elseif ($gotAr -notlike "*Hello H! Voice*") { Write-Host "FAIL: with the Arabic keyboard on, the paste did not arrive"; $fail = 1 }
+  elseif ($clipAfter -notlike "*النص القديم*") { Write-Host "FAIL: the clipboard did not get its old text back"; $fail = 1 }
+  else { Write-Host "paste with Arabic keyboard ok" }
+}
+
 Write-Host "== start the app and keep it running 15 s"
 $app = Start-Process -FilePath $exe.FullName -PassThru
 Start-Sleep -Seconds 15
