@@ -280,6 +280,12 @@ jobs:
               sudo --preserve-env systemd-run --scope -q -p MemoryMax=2G -p MemorySwapMax=0 -p AllowedCPUs=0,1 \
                 $NS runuser -u runner --preserve-environment -- env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_CACHE_HOME -u XDG_STATE_HOME HOME="$UHOME" PATH="$PATH" bash -c '
                   Xvfb :99 -screen 0 1366x768x24 -nolisten tcp >/dev/null 2>&1 & sleep 2
+                  # Does the app draw here at all, started plainly, with and without the no-GPU flags?
+                  for f in "" "--disable-gpu --disable-gpu-compositing"; do
+                    setsid "$APP_EXE" $f > /tmp/h-plain.log 2>&1 & pid=$!; sleep 20
+                    echo "started plainly inside the limits, flags [$f]: $(import -display $DISPLAY -window root png:- | convert png:- -scale 120x68! -depth 5 -format %k info:) colours; $(grep -m1 -iE "fatal|error" /tmp/h-plain.log | cut -c1-160)"
+                    kill -- -$pid 2>/dev/null; sleep 4
+                  done
                   bash "$0/release-gate/firstrun/record.sh" start "$REC"
                   ( sleep 40; echo "--- windows on $DISPLAY:"; xwininfo -root -children | tail -8
                     echo "colours on the whole screen: $(import -display $DISPLAY -window root png:- | convert png:- -scale 120x68! -depth 5 -format %k info:)"
