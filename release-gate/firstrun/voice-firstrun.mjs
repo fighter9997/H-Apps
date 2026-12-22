@@ -23,7 +23,8 @@ async function wd(method, path, body) {
   if (j.value && j.value.error) throw new Error(`${path}: ${j.value.error} ${j.value.message}`);
   return j.value;
 }
-const hook = (name) => { if (process.env[name]) execSync(process.env[name], { stdio: 'inherit', shell: '/bin/bash' }); };
+const SHELL = process.platform === 'win32' ? 'pwsh.exe' : '/bin/bash';
+const hook = (name) => { if (process.env[name]) execSync(process.env[name], { stdio: 'inherit', shell: SHELL }); };
 
 const report = { app: 'H! Voice', model: ID, steps: [], problems: [], messages: [] };
 let sid;
@@ -51,7 +52,7 @@ try {
   if (text < 20) report.problems.push('the window looks empty');
   // A real screenshot of the screen, counted for colours (blank = one or two).
   if (process.env.H_SCREEN_COLOURS) {
-    const n = Number(execSync(process.env.H_SCREEN_COLOURS, { shell: '/bin/bash' }).toString().trim());
+    const n = Number(execSync(process.env.H_SCREEN_COLOURS, { shell: SHELL }).toString().trim());
     report.screenColours = n;
     log(`colours on screen: ${n}`);
     if (!(n >= 4)) report.problems.push(`the screen looks blank (${n} colours)`);

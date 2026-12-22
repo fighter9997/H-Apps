@@ -309,9 +309,15 @@ jobs:
               ;;
             macOS)
               bash ../release-gate/firstrun/record.sh start "$rec"
-              echo "COND=$(sw_vers -productName) $(sw_vers -productVersion) $(uname -m), $(sysctl -n hw.ncpu) cores, no GPU flag, installed from the .dmg, full-speed internet" >> "$GITHUB_ENV"
+              # A slow line to the model hosts (pf + dummynet), measured, and cut in the middle.
+              net=../release-gate/firstrun/net-mac.sh
+              if sudo bash $net on 8; then line="line to the model hosts measured at $(sudo bash $net measure) Mbit/s, cut for 4 min in the middle"
+                export H_NET_CUT="sudo bash $PWD/$net cut" H_NET_RESTORE="sudo bash $PWD/$net back" H_NET_CUT_S=240
+              else line="could not slow the line: full-speed internet"; fi
+              echo "COND=$(sw_vers -productName) $(sw_vers -productVersion) $(uname -m), $(sysctl -n hw.ncpu) cores, no GPU flag, installed from the .dmg, $line" >> "$GITHUB_ENV"
               npx playwright test --config test/e2e/playwright.config.js firstrun.spec.js
               code=$?
+              sudo bash $net off
               ;;
           esac
           exit $code
@@ -357,7 +363,7 @@ jobs:
 
   voice-linux:
     name: H-Voice · Linux
-    if: (inputs.app || 'all') == 'all' || inputs.app == 'H-Voice'
+    if: ((inputs.app || 'all') == 'all' || inputs.app == 'H-Voice') && (!contains(github.event.head_commit.message, '[only ') || contains(github.event.head_commit.message, 'H-Voice Linux'))
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
@@ -472,11 +478,11 @@ jobs:
         if: always()
         with: { name: firstrun-H-Voice-Linux, path: out, retention-days: 30 }
 
-  voice-start:
-    name: H-Voice · ${{ matrix.name }} (start)
+  voice-desktop:
+    name: H-Voice · ${{ matrix.name }}
     if: (inputs.app || 'all') == 'all' || inputs.app == 'H-Voice'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
@@ -485,24 +491,60 @@ jobs:
           - { name: macOS Apple silicon, os: macos-latest, asset: "*aarch64.dmg" }
     env:
       GH_TOKEN: ${{ github.token }}
+      GGML_NATIVE: "OFF"
     defaults:
       run:
         shell: bash
     steps:
+      - name: Skip when not asked for
+        id: want
+        env:
+          MSG: ${{ github.event.head_commit.message }}
+        run: |
+          go=1
+          case "$MSG" in *"[linux only]"*) go=0 ;; esac
+          only=$(printf '%s' "$MSG" | sed -n 's/.*\[only \([^]]*\)\].*/\1/p' | head -1)
+          sys="${{ matrix.name }}"; sys="${sys// /-}"
+          if [ -n "$only" ]; then case " $only " in *" H-Voice "*) case " $only " in *" $RUNNER_OS "*|*" $sys "*) ;; *) go=0 ;; esac ;; *) go=0 ;; esac; fi
+          echo go=$go >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
+        if: steps.want.outputs.go == '1'
       - uses: actions/setup-node@v4
+        if: steps.want.outputs.go == '1'
         with: { node-version: "22" }
-      - name: Screen recorder and the published installer
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.want.outputs.go == '1' && (inputs.source || 'build') == 'build'
+      - uses: Swatinem/rust-cache@v2
+        if: steps.want.outputs.go == '1' && (inputs.source || 'build') == 'build'
+        with: { workspaces: "H-Voice -> target", key: "firstrun-${{ matrix.name }}" }
+      - name: Screen recorder
+        if: steps.want.outputs.go == '1'
         run: |
           d="$RUNNER_TEMP/ff"; [ "$RUNNER_OS" = Windows ] && d=$(cygpath -m "$RUNNER_TEMP/ff")
           npm i --no-save --prefix "$d" ffmpeg-static@5.3.0 >/dev/null
           echo "FFMPEG=$(node -p "require(process.argv[1])" "$d/node_modules/ffmpeg-static")" >> "$GITHUB_ENV"
           if [ "$RUNNER_OS" = macOS ]; then python3 -m pip install -q --user --break-system-packages pillow || python3 -m pip install -q --user pillow || true; fi
+          mkdir -p "$RUNNER_TEMP/inst"
+      - name: Get the published installer
+        if: steps.want.outputs.go == '1' && (inputs.source || 'build') != 'build'
+        run: |
           tag=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=50" --jq '[.[] | select(.draft|not) | select(.tag_name|test("^voice-v"))][0].tag_name')
-          mkdir -p "$RUNNER_TEMP/inst"; gh release download "$tag" -R "$GITHUB_REPOSITORY" -p '${{ matrix.asset }}' -D "$RUNNER_TEMP/inst"
+          gh release download "$tag" -R "$GITHUB_REPOSITORY" -p '${{ matrix.asset }}' -D "$RUNNER_TEMP/inst"
           echo "WHAT=H-Voice $tag (published installer)" >> "$GITHUB_ENV"
+      - name: Windows compiler flags
+        if: steps.want.outputs.go == '1' && (inputs.source || 'build') == 'build' && runner.os == 'Windows'
+        run: |
+          echo "CMAKE_C_FLAGS_RELEASE=-MD -O2 -Ob2 -DNDEBUG" >> $GITHUB_ENV
+          echo "CMAKE_CXX_FLAGS_RELEASE=-MD -O2 -Ob2 -DNDEBUG -utf-8" >> $GITHUB_ENV
+      - name: Build the installer from this branch
+        if: steps.want.outputs.go == '1' && (inputs.source || 'build') == 'build'
+        run: |
+          (cd H-Voice/app && (npm ci || npm install) && npx tauri build)
+          find H-Voice/target/release/bundle -type f -name '${{ matrix.asset }}' -exec cp {} "$RUNNER_TEMP/inst/" \;
+          ls -l "$RUNNER_TEMP/inst"
+          echo "WHAT=H-Voice built from ${GITHUB_REF_NAME} $(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
       - name: Install (Windows, silent, Arabic folder and profile)
-        if: runner.os == 'Windows'
+        if: steps.want.outputs.go == '1' && runner.os == 'Windows'
         shell: pwsh
         run: |
           $u = 'C:\Users\حسين تجربة'
@@ -519,35 +561,60 @@ jobs:
           "installed: $($exe.FullName)"
           [IO.File]::AppendAllText($env:GITHUB_ENV, "APP_EXE=$($exe.FullName)`n", [Text.UTF8Encoding]::new($false))
       - name: Install (macOS, from the .dmg)
-        if: runner.os == 'macOS'
+        if: steps.want.outputs.go == '1' && runner.os == 'macOS'
         run: |
           dmg=$(ls "$RUNNER_TEMP"/inst/*.dmg | head -1)
           hdiutil attach -nobrowse -readonly -mountpoint /Volumes/hinst "$dmg"
           a=$(ls -d /Volumes/hinst/*.app | head -1); cp -R "$a" /Applications/; hdiutil detach /Volumes/hinst
-          name=$(basename "$a" .app); echo "APP_EXE=/Applications/$name.app/Contents/MacOS/$(ls "/Applications/$name.app/Contents/MacOS" | head -1)" >> "$GITHUB_ENV"
-      - name: First start, no model yet (recorded)
+          name=$(basename "$a" .app); echo "APP_BUNDLE=/Applications/$name.app" >> "$GITHUB_ENV"
+          echo "APP_EXE=/Applications/$name.app/Contents/MacOS/$(ls "/Applications/$name.app/Contents/MacOS" | head -1)" >> "$GITHUB_ENV"
+      - name: WebDriver for the app's window (Windows)
+        if: steps.want.outputs.go == '1' && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cargo install tauri-driver --locked --quiet
+          $v = (Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}').pv
+          "WebView2 $v"
+          Invoke-WebRequest "https://msedgedriver.microsoft.com/$v/edgedriver_win64.zip" -OutFile "$env:RUNNER_TEMP\ed.zip"
+          Expand-Archive "$env:RUNNER_TEMP\ed.zip" "$env:RUNNER_TEMP\ed" -Force
+          [IO.File]::AppendAllText($env:GITHUB_ENV, "EDGEDRIVER=$env:RUNNER_TEMP\ed\msedgedriver.exe`n", [Text.UTF8Encoding]::new($false))
+      - name: First run, model download, the line cut for 4 minutes in the middle (recorded)
         id: run
+        if: steps.want.outputs.go == '1'
         run: |
           mkdir -p out
-          bash release-gate/firstrun/record.sh start "$PWD/out/screen-H-Voice-${{ runner.os }}.mkv"
-          "$APP_EXE" > out/app.log 2>&1 &
-          pid=$!
-          sleep 25
-          if kill -0 $pid 2>/dev/null; then echo "still running after 25 s"; ok=1; else echo "the app closed by itself"; tail -20 out/app.log; ok=0; fi
-          if [ "$RUNNER_OS" = Windows ]; then taskkill //IM "$(basename "$APP_EXE")" //F >/dev/null 2>&1; else kill $pid 2>/dev/null; fi
-          [ $ok = 1 ]
+          bash release-gate/firstrun/record.sh start "$PWD/out/screen-H-Voice-${RUNNER_OS}.mkv"
+          set +e
+          if [ "$RUNNER_OS" = Windows ]; then
+            echo "COND=Windows Server (runner), no GPU, Arabic AppData, installed into C:\\برامج تجربة, full-speed internet, the app's internet blocked for 4 min at 20%" >> "$GITHUB_ENV"
+            export H_NET_CUT="New-NetFirewallRule -DisplayName h-cut-out -Direction Outbound -Action Block -Program '$APP_EXE' | Out-Null; New-NetFirewallRule -DisplayName h-cut-in -Direction Inbound -Action Block -Program '$APP_EXE' | Out-Null"
+            export H_NET_RESTORE="Remove-NetFirewallRule -DisplayName h-cut-out,h-cut-in"
+            export H_NET_CUT_S=240 H_VOICE_APP="$APP_EXE"
+            tauri-driver --native-driver "$EDGEDRIVER" > out/tauri-driver.log 2>&1 &
+            sleep 3
+            node release-gate/firstrun/voice-firstrun.mjs out/voice-firstrun.json; code=$?
+          else
+            net=release-gate/firstrun/net-mac.sh
+            if sudo bash $net on 2; then line="line to the model host measured at $(sudo bash $net measure) Mbit/s, cut for 4 min at 20%"
+              export H_NET_CUT="sudo bash $PWD/$net cut" H_NET_RESTORE="sudo bash $PWD/$net back" H_NET_CUT_S=240
+            else line="could not slow the line: full-speed internet"; fi
+            echo "COND=$(sw_vers -productName) $(sw_vers -productVersion) $(uname -m), $(sysctl -n hw.ncpu) cores, installed from the .dmg, $line" >> "$GITHUB_ENV"
+            bash release-gate/firstrun/voice-firstrun-mac.sh "$APP_BUNDLE" out/voice-firstrun.txt; code=$?
+            sudo bash $net off
+          fi
+          exit $code
       - name: Stop recording and report
-        if: always()
+        if: always() && steps.want.outputs.go == '1'
         run: |
           set +e
-          bash release-gate/firstrun/record.sh stop "$PWD/out/screen-H-Voice-${{ runner.os }}.mkv" "$WHAT | ${{ matrix.name }} | first start only"
-          echo "### $WHAT on ${{ matrix.name }}: first start ${{ steps.run.outcome }} (the model download is tested on Linux)" | tee -a "$GITHUB_STEP_SUMMARY"
-          for f in out/*.txt; do [ -f "$f" ] && echo "- $(cat "$f")"; done | tee -a "$GITHUB_STEP_SUMMARY"
+          bash release-gate/firstrun/record.sh stop "$PWD/out/screen-H-Voice-${RUNNER_OS}.mkv" "$WHAT | ${{ matrix.name }} | $COND"
+          echo "### $WHAT on ${{ matrix.name }}: model download ${{ steps.run.outcome }}" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "- Conditions: ${COND:-}" | tee -a "$GITHUB_STEP_SUMMARY"
+          cat out/voice-firstrun.json out/voice-firstrun.txt 2>/dev/null | tail -40
           exit 0
       - name: Print the screen video into the log
         # Where the artifact store can't be reached, the video can still be read from here.
-        if: always()
-        shell: bash
+        if: always() && steps.want.outputs.go == '1'
         run: |
           for f in out/screen-*.mp4; do
             [ -f "$f" ] || continue
@@ -556,7 +623,7 @@ jobs:
             echo "REC-END"
           done
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && steps.want.outputs.go == '1'
         with: { name: "firstrun-H-Voice-${{ matrix.name }}", path: out, retention-days: 30 }
 
   # Cheap laptops often have a processor without AVX (Celeron and Pentium N, Atom) or
@@ -565,7 +632,7 @@ jobs:
   # AVX but not AVX2, Penryn is an old Core 2 (no SSE4.2).
   old-cpus:
     name: Old processors (no AVX)
-    if: (inputs.app || 'all') == 'all'
+    if: (inputs.app || 'all') == 'all' && (!contains(github.event.head_commit.message, '[only ') || contains(github.event.head_commit.message, 'old-cpus'))
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
