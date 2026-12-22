@@ -36,21 +36,58 @@ permissions:
   contents: read
 
 jobs:
+  # Picks which app and system jobs run, so jobs nobody asked for (an Apple silicon Mac
+  # above all, which is often busy) never take a machine at all.
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      electron: ${{ steps.p.outputs.electron }}
+      voice: ${{ steps.p.outputs.voice }}
+    steps:
+      - id: p
+        env:
+          MSG: ${{ github.event.head_commit.message }}
+          WANT: ${{ inputs.app || 'all' }}
+        run: |
+          python3 - >> "$GITHUB_OUTPUT" <<'PY'
+          import json, os, re
+          msg, want = os.environ.get("MSG", ""), os.environ["WANT"]
+          m = re.search(r"\[only ([^\]]*)\]", msg)
+          only = m.group(1).split() if m else None
+          systems = [
+              ("Windows", "Windows", "windows-latest"),
+              ("macOS Apple silicon", "macOS", "macos-latest"),
+              ("macOS Intel", "macOS", "macos-15-intel"),
+              ("Linux", "Linux", "ubuntu-24.04"),
+          ]
+          def wanted(app, name, osname):
+              if want not in ("all", app): return False
+              if "[linux only]" in msg and osname != "Linux": return False
+              if only is not None:
+                  if app not in only: return False
+                  if osname not in only and name.replace(" ", "-") not in only: return False
+              return True
+          electron = {"Windows": ("*win-x64.exe", "dist:win"), "macOS Apple silicon": ("*mac-arm64.dmg", "dist:mac"),
+                      "macOS Intel": ("*mac-x64.dmg", "dist:mac"), "Linux": ("*.AppImage", "dist:linux")}
+          e = [{"app": a, "name": n, "os": o, "asset": electron[n][0], "dist": electron[n][1]}
+               for a in ("H-Reframe", "H-Twins", "H-Clip") for n, osn, o in systems if wanted(a, n, osn)]
+          voice = {"Windows": "*x64-setup.exe", "macOS Apple silicon": "*aarch64.dmg"}
+          v = [{"name": n, "os": o, "asset": voice[n]} for n, osn, o in systems if n in voice and wanted("H-Voice", n, osn)]
+          print("electron=" + json.dumps(e))
+          print("voice=" + json.dumps(v))
+          PY
+          cat "$GITHUB_OUTPUT"
+
   electron:
     name: ${{ matrix.app }} · ${{ matrix.name }}
-    if: inputs.app != 'H-Voice'
+    needs: plan
+    if: needs.plan.outputs.electron != '[]'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
-        app: [H-Reframe, H-Twins, H-Clip]
-        name: [Windows, macOS Apple silicon, macOS Intel, Linux]
-        include:
-          - { name: Windows, os: windows-latest, asset: "*win-x64.exe", dist: dist:win }
-          - { name: macOS Apple silicon, os: macos-latest, asset: "*mac-arm64.dmg", dist: dist:mac }
-          - { name: macOS Intel, os: macos-15-intel, asset: "*mac-x64.dmg", dist: dist:mac }
-          - { name: Linux, os: ubuntu-24.04, asset: "*.AppImage", dist: dist:linux }
+        include: ${{ fromJSON(needs.plan.outputs.electron) }}
     env:
       APP: ${{ matrix.app }}
       GH_TOKEN: ${{ github.token }}
@@ -480,15 +517,14 @@ jobs:
 
   voice-desktop:
     name: H-Voice · ${{ matrix.name }}
-    if: (inputs.app || 'all') == 'all' || inputs.app == 'H-Voice'
+    needs: plan
+    if: needs.plan.outputs.voice != '[]'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: Windows, os: windows-latest, asset: "*x64-setup.exe" }
-          - { name: macOS Apple silicon, os: macos-latest, asset: "*aarch64.dmg" }
+        include: ${{ fromJSON(needs.plan.outputs.voice) }}
     env:
       GH_TOKEN: ${{ github.token }}
       GGML_NATIVE: "OFF"
