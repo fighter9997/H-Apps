@@ -35,6 +35,8 @@ installed app. The release gate (`release_gate.yaml`) runs it too.
 
 - [ ] Arabic user profile: Windows AppData and Temp, and Linux HOME, point to a folder named `حسين تجربة` (with a space).
 - [ ] Arabic file and folder names in every input and output.
+- [ ] H! Voice: pasting works with the **Arabic keyboard layout on**: the text arrives in the target box and the clipboard holds what it held before (Windows: `tools/ci/smoke_windows.ps1` with layout 00000401; Linux: `tools/ci/e2e_linux.sh` step 6 with `setxkbmap -layout ara`). **Manual on macOS**: it needs the Accessibility permission, which a CI Mac can't grant, so it is checked by hand on a real Mac before each release.
+- [ ] Burned-in Arabic captions that start with an English word (a brand name) read right to left, with end punctuation on the left (H! Clip, H! Reframe).
 
 ## 4. Internet (apps that download something) / الإنترنت
 
@@ -42,6 +44,9 @@ installed app. The release gate (`release_gate.yaml`) runs it too.
 - [ ] The connection is cut in the middle for 4 minutes, then comes back (Linux: `net.sh cut`; Windows: a firewall rule that blocks the app itself). The app either goes on by itself, or shows a clear message with a retry button. It never sits at the same number forever.
 - [ ] The download can be cancelled, and starting again does not start from zero when the file is big.
 - [ ] A broken or changed file is never used (checksum).
+- [ ] H! Voice: the line is cut for **4 minutes** in the middle of the model download and comes back; the download goes on by itself and finishes (Windows: `release-gate/firstrun/slowproxy.py` at 2 Mbit/s with `H_NET_CUT_S=240`; Linux: `net.sh cut`). **Manual on macOS** until the Mac gate can drive the download screen (Accessibility).
+- [ ] H! Voice: pressing **another model's Download while one is downloading** does not stop the running one; the other buttons say one at a time. Not in the gate yet: checked by hand on each system until a gate step is added in H! Voice's turn.
+- [ ] A captive-portal or block page (HTML with 200) answering a resumed download leaves what is on disk untouched; a full disk stops at once with a "free up space" message (H! Clip: `test/unit/download-hostile.test.js`; H! Voice: to add when its turn comes).
 
 ## 5. The main job, for real / الشغل الأساسي
 
@@ -50,6 +55,7 @@ installed app. The release gate (`release_gate.yaml`) runs it too.
 - [ ] Cancel works in the middle and leaves no half files.
 - [ ] A broken input file gives a clear message in the app's language, not a code error, and the app keeps working.
 - [ ] The job finishes and the result is checked (file count, size, length, or the text).
+- [ ] H! Voice: a **two-minute dictation with a knock or a cough** near the microphone keeps its end (Linux smoke: `tools/ci/long_dictation.py` makes a 110 s English and Arabic recording and checks the whole text, the start and the end; runs on every H! Voice push).
 
 ## 6. Video of the real test / فيديو الفحص الحقيقي
 
