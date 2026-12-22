@@ -56,7 +56,29 @@ function runFfmpeg(args, { cwd, onProgress, signal } = {}) {
   });
 }
 
-function probe(file) {
+// Whether this ffmpeg has the filters for turning HDR into normal colours
+// (zscale needs the zimg library, which not every build has). Checked once.
+let sdrFilters = null;
+function hasSdrFilters() {
+  if (!sdrFilters) {
+    sdrFilters = new Promise((resolve) => {
+      let out = '';
+      const child = spawn(ffmpegPath(), ['-hide_banner', '-filters'], { windowsHide: true });
+      child.stdout.on('data', (d) => (out += d));
+      child.on('error', () => resolve(false));
+      child.on('close', () => resolve(/\szscale\s/.test(out) && /\stonemap\s/.test(out)));
+    });
+  }
+  return sdrFilters;
+}
+
+async function probe(file) {
+  const info = await probeOnly(file);
+  info.toSdr = Boolean(info.hdr) && (await hasSdrFilters());
+  return info;
+}
+
+function probeOnly(file) {
   return new Promise((resolve, reject) => {
     const args = ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', file];
     const child = spawn(ffprobePath(), args, { windowsHide: true });
@@ -98,7 +120,8 @@ function summarize(j) {
   const height = sideways ? v.width : v.height;
   const duration = Number((j.format && j.format.duration) || v.duration || 0);
   const fps = parseRate(v.avg_frame_rate) || parseRate(v.r_frame_rate);
-  return { width, height, duration, fps, hasAudio: Boolean(a), videoCodec: v.codec_name, audioCodec: a ? a.codec_name : null };
+  const hdr = { 'arib-std-b67': 'hlg', smpte2084: 'pq' }[v.color_transfer] || null;
+  return { width, height, duration, fps, hasAudio: Boolean(a), videoCodec: v.codec_name, audioCodec: a ? a.codec_name : null, hdr };
 }
 
-module.exports = { runFfmpeg, probe, summarize, ffmpegPath, ffprobePath, unpacked };
+module.exports = { runFfmpeg, probe, summarize, ffmpegPath, ffprobePath, unpacked, hasSdrFilters };

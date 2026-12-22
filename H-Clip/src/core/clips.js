@@ -66,7 +66,7 @@ function planClip(clip, opts, taken = new Set()) {
   const jobs = [];
   const words = opts.words ? wordsBetween(opts.words, start, end) : [];
   const files = {};
-  let filter = videoFilter({ ...shape, framing: clip.framing || 'blur', focusX: clip.focusX, focusY: clip.focusY, fps: info.fps > 60.5 ? 60 : undefined });
+  let filter = videoFilter({ ...shape, framing: clip.framing || 'blur', focusX: clip.focusX, focusY: clip.focusY, fps: info.fps > 60.5 ? 60 : undefined, hdr: info.toSdr });
   if (opts.captions && opts.captions.on !== false && words.length) {
     files['captions.ass'] = captionsToAss(words, shape.width, shape.height, opts.captions);
     filter = withSubs(filter, 'captions.ass');
@@ -85,7 +85,7 @@ function planClip(clip, opts, taken = new Set()) {
   }
   if (opts.cover) {
     const t = Math.min(end - 0.05, start + Math.min(1.5, len / 3));
-    let cf = videoFilter({ ...shape, framing: clip.framing || 'blur', focusX: clip.focusX, focusY: clip.focusY });
+    let cf = videoFilter({ ...shape, framing: clip.framing || 'blur', focusX: clip.focusX, focusY: clip.focusY, hdr: info.toSdr });
     const cfiles = {};
     if (clip.title && String(clip.title).trim()) {
       cfiles['title.ass'] = titleToAss(String(clip.title).trim(), shape.width, shape.height);
@@ -113,7 +113,7 @@ function planClipPreview(clip, opts, t, output) {
   const shape = shapeOf(opts.shape);
   const half = { width: 2 * Math.round(shape.width / 4), height: 2 * Math.round(shape.height / 4) };
   const at = Math.min(Math.max(Number(clip.start) || 0, Number(t) || 0), Math.max(0, (opts.info.duration || 0) - 0.05));
-  let filter = videoFilter({ ...half, framing: clip.framing || 'blur', focusX: clip.focusX, focusY: clip.focusY });
+  let filter = videoFilter({ ...half, framing: clip.framing || 'blur', focusX: clip.focusX, focusY: clip.focusY, hdr: opts.info.toSdr });
   const files = {};
   if (opts.captions && opts.captions.on !== false && opts.words) {
     const words = wordsBetween(opts.words, at, at + 4);
