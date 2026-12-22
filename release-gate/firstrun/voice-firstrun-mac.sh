@@ -46,7 +46,9 @@ return "no button btn-base"'; }
 # True once the model's button can be read (its name), not "none" or an error such as
 # -1719 "Invalid index" while the window is still coming up.
 seen() { base_button | grep -qxE "تنزيل|Download|إلغاء|Cancel|حذف|Remove"; }
-open "$app"
+# Apps opened with `open` don't get this shell's variables: pass the test's proxy on.
+envargs=(); [ -n "${HTTPS_PROXY:-}" ] && envargs=(--env "HTTPS_PROXY=$HTTPS_PROXY" --env "https_proxy=$HTTPS_PROXY")
+open ${envargs[@]+"${envargs[@]}"} "$app"
 # A slow Mac (an older Intel one) can take a while to draw the window: wait for
 # the model list up to two minutes, as a person would, before calling it broken.
 t=""; waited=0
@@ -80,7 +82,7 @@ else
   # times) when it stops with a message, as a person would. Everything else is the same.
   say "the window shows no buttons to the Accessibility API (it shows: $(echo "$t" | head -3 | tr '\n' '|')); the window presses Download itself (H_VOICE_TEST_CLICK)"
   osascript -e 'tell application "H! Voice" to quit' >/dev/null 2>&1; sleep 3; pkill -f "$app/Contents/MacOS/" 2>/dev/null; sleep 2
-  open --env H_VOICE_TEST_CLICK=btn-base "$app"
+  open ${envargs[@]+"${envargs[@]}"} --env H_VOICE_TEST_CLICK=btn-base "$app"
   for i in $(seq 1 60); do [ -f "$part" ] || [ -f "$final" ] && break; sleep 2; done
   [ -f "$part" ] || [ -f "$final" ] || { say "FAIL: the download did not start after the window pressed Download"; exit 1; }
   say "pressed (by the window)"
@@ -88,7 +90,14 @@ fi
 cut=0; restored=0; last=-1; lastChange=$(date +%s); tries=1; start=$(date +%s); msgs=""
 while :; do
   now=$(date +%s)
-  if [ -f "$final" ] && [ "$(stat -f %z "$final")" = "$SIZE" ]; then say "installed in $((now - start)) s"; break; fi
+  if [ -f "$final" ] && [ "$(stat -f %z "$final")" = "$SIZE" ]; then
+    say "installed in $((now - start)) s"
+    # On a slow line the model can't arrive this fast: then the line was not slowed
+    # and the test proved nothing about a weak connection.
+    if [ -n "${H_SLOW_MIN_S:-}" ] && [ $((now - start)) -lt "$H_SLOW_MIN_S" ]; then say "FAIL: done in $((now - start)) s, so the slow line was not applied (not a real test)"; exit 1; fi
+    if [ -n "${H_NET_CUT:-}" ] && [ $cut = 0 ]; then say "FAIL: the line was never cut during the download (not a real test)"; exit 1; fi
+    break
+  fi
   got=0; [ -f "$part" ] && got=$(stat -f %z "$part")
   pct=$(( got * 100 / SIZE ))
   if [ "$got" != "$last" ]; then last=$got; lastChange=$now; fi

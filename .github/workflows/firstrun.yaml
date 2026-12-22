@@ -644,6 +644,8 @@ jobs:
       - name: First run, model download, the line cut for 4 minutes in the middle (recorded)
         id: run
         if: steps.want.outputs.go == '1'
+        env:
+          TINY_MODEL: https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny.bin
         run: |
           mkdir -p out
           bash release-gate/firstrun/record.sh start "$PWD/out/screen-H-Voice-${RUNNER_OS}.mkv"
@@ -654,7 +656,7 @@ jobs:
             cutf="$RUNNER_TEMP/line-dead"; rm -f "$cutf"
             python release-gate/firstrun/slowproxy.py 8899 250000 "$cutf" > out/slowproxy.log 2>&1 &
             sleep 2
-            mbit=$(curl -sL -p -x http://127.0.0.1:8899 -o /dev/null -r 0-3999999 -w '%{speed_download}' "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin" | awk '{printf "%.1f", $1*8/1e6}')
+            mbit=$(curl -sL -p -x http://127.0.0.1:8899 -o /dev/null -r 0-3999999 -w '%{speed_download}' "$TINY_MODEL" | awk '{printf "%.1f", $1*8/1e6}')
             cond="Windows Server (runner), no GPU, Arabic AppData, installed into C:\\برامج تجربة, the app's line through a local proxy measured at $mbit Mbit/s, dead (no answer at all) for 4 min at 20%"
             echo "COND=$cond" >> "$GITHUB_ENV"
             export HTTPS_PROXY=http://127.0.0.1:8899 https_proxy=http://127.0.0.1:8899
@@ -663,13 +665,16 @@ jobs:
             export H_NET_CUT_S=240
             pwsh -NoProfile -File release-gate/firstrun/voice-firstrun-win.ps1 -App "$APP_EXE" -Report out/voice-firstrun.txt; code=$?
           else
-            net=release-gate/firstrun/net-mac.sh
-            if sudo bash $net on 2; then line="line to the model host measured at $(sudo bash $net measure) Mbit/s, cut for 4 min at 20%"
-              export H_NET_CUT="sudo bash $PWD/$net cut" H_NET_RESTORE="sudo bash $PWD/$net back" H_NET_CUT_S=240
-            else line="could not slow the line: full-speed internet"; fi
-            echo "COND=$(sw_vers -productName) $(sw_vers -productVersion) $(uname -m), $(sysctl -n hw.ncpu) cores, installed from the .dmg, $line" >> "$GITHUB_ENV"
+            # Same local proxy as on Windows: slowing the model hosts with pf missed the
+            # CDN addresses the app really used (a 57 MB model came down in seconds).
+            cutf="$RUNNER_TEMP/line-dead"; rm -f "$cutf"
+            python3 release-gate/firstrun/slowproxy.py 8899 250000 "$cutf" > out/slowproxy.log 2>&1 &
+            sleep 2
+            mbit=$(curl -sL -p -x http://127.0.0.1:8899 -o /dev/null -r 0-3999999 -w '%{speed_download}' "$TINY_MODEL" | awk '{printf "%.1f", $1*8/1e6}')
+            echo "COND=$(sw_vers -productName) $(sw_vers -productVersion) $(uname -m), $(sysctl -n hw.ncpu) cores, installed from the .dmg, the app's line through a local proxy measured at $mbit Mbit/s, dead (no answer at all) for 4 min at 20%" >> "$GITHUB_ENV"
+            export HTTPS_PROXY=http://127.0.0.1:8899 https_proxy=http://127.0.0.1:8899
+            export H_NET_CUT="touch '$cutf'" H_NET_RESTORE="rm -f '$cutf'" H_NET_CUT_S=240 H_SLOW_MIN_S=60
             bash release-gate/firstrun/voice-firstrun-mac.sh "$APP_BUNDLE" out/voice-firstrun.txt; code=$?
-            sudo bash $net off
           fi
           exit $code
       - name: Stop recording and report
