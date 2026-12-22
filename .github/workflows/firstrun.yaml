@@ -558,3 +558,71 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "firstrun-H-Voice-${{ matrix.name }}", path: out, retention-days: 30 }
+
+  # Cheap laptops often have a processor without AVX (Celeron and Pentium N, Atom) or
+  # without AVX2 (Core i3/i5 before 2013). Each app's engine runs here on such a processor,
+  # emulated with QEMU: Westmere is like a Celeron N4020 (SSE4.2, no AVX), Sandy Bridge has
+  # AVX but not AVX2, Penryn is an old Core 2 (no SSE4.2).
+  old-cpus:
+    name: Old processors (no AVX)
+    if: (inputs.app || 'all') == 'all'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      WHISPER_TAG: v1.9.6
+      LLAMA_TAG: b13558
+      GGML_NATIVE: "OFF"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: "H-Voice -> target", key: oldcpu }
+      - name: QEMU and test sound
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq qemu-user >/dev/null
+          mkdir -p "$RUNNER_TEMP/m"
+          curl -sSfL --retry 5 -o "$RUNNER_TEMP/m/tiny.bin" https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin
+          curl -sSfL --retry 5 -o "$RUNNER_TEMP/m/jfk.wav" "https://raw.githubusercontent.com/ggml-org/whisper.cpp/$WHISPER_TAG/samples/jfk.wav"
+      - name: H! Clip engines (reuse clip.yaml's build)
+        id: enginecache
+        uses: actions/cache@v4
+        with:
+          path: H-Clip/engines/linux-x64
+          key: engines-linux-x64-${{ env.WHISPER_TAG }}-${{ env.LLAMA_TAG }}-${{ hashFiles('H-Clip/tools/build-engines.sh') }}
+      - name: H! Clip engines (build them when there is no saved build)
+        if: steps.enginecache.outputs.cache-hit != 'true'
+        working-directory: H-Clip
+        run: WORK="$RUNNER_TEMP/eng" tools/build-engines.sh "$WHISPER_TAG" "$LLAMA_TAG" engines/linux-x64
+      - name: H! Voice speech engine and the other apps' parts
+        run: |
+          cargo build --release -q -p hvoice-cli --manifest-path H-Voice/Cargo.toml
+          (cd H-Twins && npm ci --ignore-scripts=false --no-audit --no-fund >/dev/null)
+          (cd H-Reframe && npm ci --no-audit --no-fund >/dev/null)
+      - name: Run each engine on each old processor
+        run: |
+          set +e
+          w=$(find H-Clip/engines/linux-x64 -name whisper-cli | head -1); chmod +x "$w" H-Clip/engines/linux-x64/*/llama-server* 2>/dev/null
+          ff=$(node -p "require('./H-Reframe/node_modules/ffmpeg-static')")
+          v=H-Voice/target/release/hvoice-cli
+          m="$RUNNER_TEMP/m"
+          ok=1
+          row() { # name cmd... : passes if the output says the words
+            local name="$1"; shift
+            local t0=$(date +%s); out=$(timeout 1200 "$@" 2>&1); code=$?
+            local s=$(( $(date +%s) - t0 ))
+            if [ $code = 0 ] && echo "$out" | grep -qiE "$EXPECT"; then echo "| $cpu | $name | works | ${s}s |"; else ok=0; echo "| $cpu | $name | FAILS (exit $code) | ${s}s |"; echo "$out" | tail -4 | sed 's/^/    /' >&2; fi
+          }
+          echo "| processor | part | result | time |" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "|---|---|---|---|" | tee -a "$GITHUB_STEP_SUMMARY"
+          for cpu in Westmere SandyBridge Penryn; do
+            q="qemu-x86_64 -cpu $cpu"
+            { EXPECT='ask not'; row "H! Clip speech engine" $q "$w" -m "$m/tiny.bin" -f "$m/jfk.wav" -l en -np
+              EXPECT='version'; row "H! Clip language engine (start)" $q "$(find H-Clip/engines/linux-x64 -name llama-server | head -1)" --version
+              EXPECT='ask not'; row "H! Voice speech engine" $q "$v" transcribe --model "$m/tiny.bin" --cpu --lang en "$m/jfk.wav"
+              EXPECT='.'; row "ffmpeg (H! Reframe, H! Clip)" $q "$ff" -hide_banner -loglevel error -y -f lavfi -i testsrc2=s=640x360:r=30 -t 2 -c:v libx264 -pix_fmt yuv420p "$RUNNER_TEMP/o.mp4" -progress -
+              EXPECT='width'; row "photo reading (H! Twins)" $q "$(which node)" -e "require('./H-Twins/node_modules/sharp')({create:{width:64,height:64,channels:3,background:'#f00'}}).png().toBuffer().then(b=>require('./H-Twins/node_modules/sharp')(b).metadata()).then(m=>console.log('width',m.width))"
+            } | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+          [ $ok = 1 ]
