@@ -24,11 +24,14 @@ function commonDir(files, P) {
 // With 8.3 names turned off (the default for new drives on recent Windows) cmd prints
 // the long name instead, and letters outside the console's code page come out as "?".
 // Only an answer that names the same, existing file is used.
-function shortName(file) {
+// Node quotes every argument the way most programs read them (a quote inside becomes
+// \"), but cmd.exe does not read \" as a quote, so the command goes to cmd verbatim;
+// /s makes cmd take off only the outer pair of quotes around it.
+function shortName(file, { exec = execFileSync, exists = fs.existsSync } = {}) {
   try {
-    const out = execFileSync('cmd.exe', ['/d', '/c', `for %A in ("${file}") do @echo %~sA`], { windowsHide: true, encoding: 'utf8' });
-    const s = out.trim().split(/\r?\n/).pop();
-    return s && usable(s) && fs.existsSync(s) ? s : null;
+    const out = exec('cmd.exe', ['/d', '/s', '/c', `"for %A in ("${file}") do @echo %~sA"`], { windowsHide: true, windowsVerbatimArguments: true, encoding: 'utf8' });
+    const s = String(out).trim().split(/\r?\n/).pop();
+    return s && usable(s) && exists(s) ? s : null;
   } catch {
     return null;
   }
@@ -56,4 +59,4 @@ function engineFiles(files, { platform = process.platform, short = shortName } =
   return { cwd: cwd || undefined, arg };
 }
 
-module.exports = { engineFiles, commonDir };
+module.exports = { engineFiles, commonDir, shortName };

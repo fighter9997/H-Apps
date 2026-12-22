@@ -188,9 +188,9 @@ test('English interface, light theme, settings and cancel', async () => {
     await expect(page.locator('#phone')).toBeVisible();
     await shot(page, 'en-3-studio');
     // No English File/Edit/View menu over the window on Windows and Linux; macOS keeps
-    // its app menu and Edit menu (Cmd+C / Cmd+V need it).
+    // its app menu, Edit menu (Cmd+C / Cmd+V need it) and Window menu (Cmd+M).
     const menu = await app.evaluate(({ Menu }) => { const m = Menu.getApplicationMenu(); return m ? m.items.length : null; });
-    if (process.platform === 'darwin') expect(menu).toBe(2);
+    if (process.platform === 'darwin') expect(menu).toBe(3);
     else expect(menu).toBeNull();
     // Cancel an export part-way: the sheet says it was cancelled, never "ready".
     await page.click('#exportBtn');

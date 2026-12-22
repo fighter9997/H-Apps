@@ -18,6 +18,8 @@ test('menu: macOS keeps the app menu and the Edit roles for copy and paste', () 
   const roles = t.map((m) => m.role);
   assert.ok(roles.includes('appMenu'));
   assert.ok(roles.includes('editMenu'));
+  // Cmd+M (minimize) worked with Electron's default menu; it lives in the Window menu.
+  assert.ok(roles.includes('windowMenu'));
   // No View menu: it holds reload and the developer tools.
   assert.ok(!roles.includes('viewMenu'));
 });

@@ -304,6 +304,32 @@ test('Windows: engines get plain-letter paths when the user name is Arabic', () 
   assert.throws(() => engineFiles([model, other], { platform: 'win32', short: () => 'D:\\????\\m.bin' }).arg(other), /can't be read/);
 });
 
+test('Windows: the short-name lookup reaches cmd with its quotes intact', () => {
+  // Node quotes each argument for programs that read \" as a quote; cmd.exe does not,
+  // so `for %A in ("D:\...")` arrived as `(\"D:\...\")` and never found the file.
+  // The command goes to cmd as written (verbatim, with /s) instead.
+  const { shortName } = require('../../src/core/winpath');
+  const file = 'D:\\نماذج قديمة (2)\\m.bin';
+  const calls = [];
+  const exec = (cmd, args, opts) => {
+    calls.push({ cmd, args, opts });
+    return 'D:\\9C1F~1\\m.bin\r\n';
+  };
+  assert.equal(shortName(file, { exec, exists: (p) => p === 'D:\\9C1F~1\\m.bin' }), 'D:\\9C1F~1\\m.bin');
+  const { cmd, args, opts } = calls[0];
+  assert.equal(cmd, 'cmd.exe');
+  assert.equal(opts.windowsVerbatimArguments, true);
+  // What cmd runs: the command line after /c, with /s taking off the first and last quote.
+  const line = args.join(' ');
+  assert.match(line, /^\/d \/s \/c "/);
+  const run = line.replace(/^\/d \/s \/c /, '').replace(/^"/, '').replace(/"$/, '');
+  assert.equal(run, `for %A in ("${file}") do @echo %~sA`);
+  // An answer that is not an existing file, or holds "?", is not used.
+  assert.equal(shortName(file, { exec, exists: () => false }), null);
+  assert.equal(shortName(file, { exec: () => 'D:\\????\\m.bin', exists: () => true }), null);
+  assert.equal(shortName(file, { exec: () => { throw new Error('no cmd'); }, exists: () => true }), null);
+});
+
 test('words keep how sure the model was (lowest text token), and edits keep it', () => {
   const { parseWhisperJson, cleanWords } = require('../../src/core/transcript');
   const r = parseWhisperJson({

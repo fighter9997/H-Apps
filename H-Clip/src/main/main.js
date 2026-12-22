@@ -193,13 +193,14 @@ ipcMain.handle('models:download', async (_e, id) => {
 ipcMain.handle('analyze:start', async (_e, o) => {
   const st = checkFile(o.path, VIDEO_EXT);
   const id = projectId(o.path, st.size, st.mtimeMs);
-  const info = await probe(o.path);
   const language = ['auto', 'ar', 'iq', 'en'].includes(o.language) ? o.language : 'auto';
-  const saved = store.loadProject(id);
-  // Same video and language: skip listening again, find moments with new settings.
-  const reuse = saved && saved.words && saved.languageSetting === language && !o.fresh ? saved : null;
+  // The task starts before the video is read, so Cancel works from the first moment.
   const signal = startTask('analyze');
   try {
+    const info = await untilCancel(probe(o.path), signal);
+    const saved = store.loadProject(id);
+    // Same video and language: skip listening again, find moments with new settings.
+    const reuse = saved && saved.words && saved.languageSetting === language && !o.fresh ? saved : null;
     const r = await analyze(
       {
         input: o.path,
@@ -222,6 +223,25 @@ ipcMain.handle('analyze:start', async (_e, o) => {
     task = null;
   }
 });
+
+// Waits for `promise`, but stops waiting the moment Cancel is pressed.
+function untilCancel(promise, signal) {
+  return new Promise((resolve, reject) => {
+    const stop = () => reject(Object.assign(new Error('Cancelled'), { cancelled: true }));
+    if (signal.aborted) return stop();
+    signal.addEventListener('abort', stop, { once: true });
+    promise.then(
+      (v) => {
+        signal.removeEventListener('abort', stop);
+        resolve(v);
+      },
+      (e) => {
+        signal.removeEventListener('abort', stop);
+        reject(e);
+      },
+    );
+  });
+}
 
 ipcMain.handle('task:cancel', () => {
   if (task) task.ctrl.abort();
@@ -268,9 +288,7 @@ ipcMain.handle('out:pick', async (_e, current) => {
 ipcMain.handle('export:start', async (_e, o) => {
   const p = store.loadProject(String(o.project));
   if (!p) throw new Error('Unknown project');
-  const info = await probe(p.path);
   const outDir = o.outDir ? String(o.outDir) : store.getSettings().outDir || defaultOutDir();
-  fs.mkdirSync(outDir, { recursive: true });
   const clips = (Array.isArray(o.clips) ? o.clips : []).slice(0, 50).map((c) => ({
     id: String(c.id),
     start: Number(c.start),
@@ -281,21 +299,30 @@ ipcMain.handle('export:start', async (_e, o) => {
     focusY: Number(c.focusY ?? 0.5),
   }));
   if (!clips.length) throw new Error('Pick at least one clip');
-  const words = Array.isArray(o.words) ? o.words : p.words;
-  const jobs = planClips(clips, {
-    input: p.path,
-    info,
-    words,
-    shape: SHAPES[o.shape] ? o.shape : '9:16',
-    captions: o.captions && o.captions.on !== false ? { style: String(o.captions.style || 'pulse'), position: o.captions.position, size: Number(o.captions.size) || 1, accent: o.captions.accent } : null,
-    cover: o.cover !== false,
-    srt: o.srt !== false,
-    outDir,
-    baseName: path.parse(p.path).name,
-  });
-  allowedOpen.add(path.resolve(outDir));
+  // The task starts before the video is read, so Cancel works from the first moment.
   const signal = startTask('export');
   try {
+    let info;
+    try {
+      info = await untilCancel(probe(p.path), signal);
+    } catch (e) {
+      if (e.cancelled) return { outDir, results: [], state: 'cancelled', made: 0, total: clips.length };
+      throw e;
+    }
+    const words = Array.isArray(o.words) ? o.words : p.words;
+    const jobs = planClips(clips, {
+      input: p.path,
+      info,
+      words,
+      shape: SHAPES[o.shape] ? o.shape : '9:16',
+      captions: o.captions && o.captions.on !== false ? { style: String(o.captions.style || 'pulse'), position: o.captions.position, size: Number(o.captions.size) || 1, accent: o.captions.accent } : null,
+      cover: o.cover !== false,
+      srt: o.srt !== false,
+      outDir,
+      baseName: path.parse(p.path).name,
+    });
+    fs.mkdirSync(outDir, { recursive: true });
+    allowedOpen.add(path.resolve(outDir));
     const results = await runAll(jobs, {
       signal,
       onUpdate: (u) => send('export:update', { index: u.index, total: u.total, clipId: u.job.clipId, kind: u.job.kind, progress: u.progress, status: u.status, error: u.error, output: u.job.output }),
