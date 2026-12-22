@@ -524,6 +524,24 @@
     }
   }
 
+  // Only the Mac first-run test sets this (see test_click in lib.rs): press the
+  // model's Download as a person would, and again (up to 3 times) when it stopped
+  // with a message.
+  async function testClick() {
+    const id = await invoke("test_click").catch(() => null);
+    if (!id) return;
+    let presses = 0;
+    const timer = setInterval(() => {
+      const b = document.getElementById(id);
+      if (!b || b.disabled || !/^(تنزيل|Download)$/.test(b.textContent.trim())) return;
+      const m = document.getElementById("msg-" + id.slice(4));
+      if (presses > 0 && !(m && m.textContent.trim())) return;
+      if (presses >= 3) return clearInterval(timer);
+      presses += 1;
+      b.click();
+    }, 1000);
+  }
+
   bind();
   firstState()
     .then((st) => {
@@ -535,5 +553,6 @@
       applyText();
       return refresh();
     })
+    .then(testClick)
     .catch((e) => ($("statusText").textContent = String(e)));
 })();

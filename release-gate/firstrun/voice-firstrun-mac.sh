@@ -60,7 +60,26 @@ if echo "$t" | grep -qiE "not allowed|assistive access|-1719|-25211"; then
 fi
 say "window texts: $(echo "$t" | wc -l | tr -d ' ') lines"
 if echo "$t" | grep -qiE "not managed|must call|panicked"; then say "FAIL: the window shows an internal error: $(echo "$t" | head -3 | tr '\n' ' ')"; exit 1; fi
-r=$(press_download); say "$r"; [ "$r" = pressed ] || { say "FAIL: could not press Download ($r) after ${waited} s; the window shows: $(echo "$t" | head -8 | tr '\n' '|')"; exit 1; }
+if [ "$(base_button)" = none ]; then
+  # WebKit can keep the page out of the Accessibility tree until a client asks for it.
+  ax 'set value of attribute "AXEnhancedUserInterface" to true' >/dev/null
+  ax 'set value of attribute "AXManualAccessibility" to true' >/dev/null
+  sleep 5
+fi
+if [ "$(base_button)" != none ]; then
+  r=$(press_download); say "$r"; [ "$r" = pressed ] || { say "FAIL: could not press Download ($r)"; exit 1; }
+else
+  # This Mac shows the window but none of its buttons to the Accessibility API (seen on
+  # the Intel runner while the screen showed the model list). Open the app again with
+  # H_VOICE_TEST_CLICK: the window then presses Download itself, and again (up to 3
+  # times) when it stops with a message, as a person would. Everything else is the same.
+  say "the window shows no buttons to the Accessibility API (it shows: $(echo "$t" | head -3 | tr '\n' '|')); the window presses Download itself (H_VOICE_TEST_CLICK)"
+  osascript -e 'tell application "H! Voice" to quit' >/dev/null 2>&1; sleep 3; pkill -f "$app/Contents/MacOS/" 2>/dev/null; sleep 2
+  open --env H_VOICE_TEST_CLICK=btn-base "$app"
+  for i in $(seq 1 60); do [ -f "$part" ] || [ -f "$final" ] && break; sleep 2; done
+  [ -f "$part" ] || [ -f "$final" ] || { say "FAIL: the download did not start after the window pressed Download"; exit 1; }
+  say "pressed (by the window)"
+fi
 cut=0; restored=0; last=-1; lastChange=$(date +%s); tries=1; start=$(date +%s); msgs=""
 while :; do
   now=$(date +%s)

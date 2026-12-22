@@ -774,6 +774,16 @@ async fn download_model(app: AppHandle, id: String) -> Result<(), String> {
     r.map(|_| ())
 }
 
+/// For the first-run test on a Mac whose window shows nothing to the
+/// Accessibility API: the id of the button the window presses by itself, as a
+/// person would, set only by the test (H_VOICE_TEST_CLICK). Unset for everyone else.
+#[tauri::command]
+fn test_click() -> Option<String> {
+    std::env::var("H_VOICE_TEST_CLICK")
+        .ok()
+        .filter(|id| id.starts_with("btn-") && id.len() < 40)
+}
+
 #[tauri::command]
 fn cancel_download(state: tauri::State<AppState>) {
     if let Some(c) = state.download_cancel.lock().unwrap().take() {
@@ -871,7 +881,8 @@ pub fn run() {
             clear_history,
             copy_text,
             test_mic,
-            toggle_dictation
+            toggle_dictation,
+            test_click
         ])
         .setup(|app| {
             let cfg = app.path().app_config_dir()?;
