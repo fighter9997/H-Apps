@@ -23,7 +23,7 @@ env:
   CARGO_TERM_COLOR: always
   # Build whisper.cpp for any CPU from about 2013 on (AVX2), not just the CI machine.
   GGML_NATIVE: "OFF"
-  MODEL_BASE: https://huggingface.co/ggerganov/whisper.cpp/resolve/main
+  MODEL_BASE: https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1
 
 jobs:
   unit:
@@ -48,6 +48,28 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - name: The model links give the files the app expects
+        # Every model in models.rs, at its fixed version: size and SHA-256 as
+        # Hugging Face reports them must match, or users would get a checksum error.
+        run: |
+          python3 - <<'PY'
+          import re, subprocess, sys
+          src = open("H-Voice/crates/core/src/models.rs").read()
+          rev = re.search(r'MODEL_REV: &str = "([0-9a-f]{40})"', src).group(1)
+          base = "".join(re.search(r'BASE_URL: &str = concat!\((.*?)\);', src, re.S).group(1).split('"')[1::2])
+          assert rev in base, f"BASE_URL {base} is not at MODEL_REV {rev}"
+          bad = 0
+          for f, n, h in re.findall(r'file: "([^"]+)",.*?bytes: ([0-9_]+),\s*sha256: "([0-9a-f]*)"', src, re.S):
+              head = subprocess.run(["curl", "-sSI", "--max-time", "60", base + f], capture_output=True, text=True).stdout.lower()
+              etag = re.search(r'^x-linked-etag: "?([0-9a-f]+)"?', head, re.M)
+              size = re.search(r'^x-linked-size: (\d+)', head, re.M)
+              got = (etag.group(1) if etag else None, int(size.group(1)) if size else None)
+              ok = got == (h, int(n.replace("_", "")))
+              print(("ok  " if ok else "BAD ") + f, got)
+              if not ok:
+                  print(f"::error::{f} at {rev}: expected {h} {n}, Hugging Face says {got}"); bad = 1
+          sys.exit(bad)
+          PY
       - name: Real speech from FLEURS (Arabic and English)
         run: |
           python3 H-Voice/tools/ci/fleurs.py ar_eg data/ar 30
