@@ -43,6 +43,9 @@ press_download() { ax 'repeat with e in (entire contents of window 1)
 end repeat
 return "no button btn-base"'; }
 
+# True once the model's button can be read (its name), not "none" or an error such as
+# -1719 "Invalid index" while the window is still coming up.
+seen() { base_button | grep -qxE "تنزيل|Download|إلغاء|Cancel|حذف|Remove"; }
 open "$app"
 # A slow Mac (an older Intel one) can take a while to draw the window: wait for
 # the model list up to two minutes, as a person would, before calling it broken.
@@ -54,7 +57,7 @@ while [ $waited -lt 120 ]; do
   # -25211 or "not allowed": no Accessibility for scripts here. (-1719 "Invalid index"
   # only means the window is not there yet: keep waiting.)
   echo "$t" | grep -qiE "not allowed|assistive access|-25211" && break
-  [ "$(base_button)" != none ] && break
+  seen && break
 done
 say "window ready after ${waited} s"
 if echo "$t" | grep -qiE "not allowed|assistive access|-25211"; then
@@ -62,13 +65,13 @@ if echo "$t" | grep -qiE "not allowed|assistive access|-25211"; then
 fi
 say "window texts: $(echo "$t" | wc -l | tr -d ' ') lines"
 if echo "$t" | grep -qiE "not managed|must call|panicked"; then say "FAIL: the window shows an internal error: $(echo "$t" | head -3 | tr '\n' ' ')"; exit 1; fi
-if [ "$(base_button)" = none ]; then
+if ! seen; then
   # WebKit can keep the page out of the Accessibility tree until a client asks for it.
   ax 'set value of attribute "AXEnhancedUserInterface" to true' >/dev/null
   ax 'set value of attribute "AXManualAccessibility" to true' >/dev/null
   sleep 5
 fi
-if [ "$(base_button)" != none ]; then
+if seen; then
   r=$(press_download); say "$r"; [ "$r" = pressed ] || { say "FAIL: could not press Download ($r)"; exit 1; }
 else
   # This Mac shows the window but none of its buttons to the Accessibility API (seen on
