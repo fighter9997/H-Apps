@@ -191,8 +191,9 @@ ipcMain.handle('keepers', (_e, rule) => {
 });
 
 // Windows only: what kind of drive a path is on (Fixed, Removable, Network...).
-// Asked only when the drive has no $RECYCLE.BIN folder yet. Anything but a
-// clear "Fixed" leaves the photo where it is.
+// Asked once per drive letter for each move, whether or not the drive has a
+// $RECYCLE.BIN folder: Windows goes by the kind of drive. Only "Fixed" counts;
+// if PowerShell can't answer, an existing $RECYCLE.BIN folder is the fallback.
 function driveTypeAsker() {
   const seen = new Map();
   return (root) => {

@@ -74,7 +74,8 @@ test('on Windows only drives with a Recycle Bin count as having a Trash', async 
   const exists = (p) => has.has(p);
   const types = { 'C:\\': 'Fixed', 'D:\\': 'Fixed', 'E:\\': 'Removable', 'Z:\\': 'Network' };
   const driveType = async (root) => types[root];
-  const win = { platform: 'win32', exists, driveType };
+  const devOf = () => 1n; // every file sits on its drive letter's own volume
+  const win = { platform: 'win32', exists, driveType, devOf };
   assert.equal(await volumeHasTrash('C:\\Users\\me\\Pictures\\a.jpg', win), true);
   assert.equal(await volumeHasTrash('D:\\Photos\\a.jpg', win), true); // a fixed drive gets its Recycle Bin on first use
   assert.equal(await volumeHasTrash('E:\\DCIM\\a.jpg', win), false); // USB stick or SD card
@@ -85,4 +86,68 @@ test('on Windows only drives with a Recycle Bin count as having a Trash', async 
   // macOS and Linux refuse by themselves when a volume has no Trash, so the move is tried there.
   assert.equal(await volumeHasTrash('/Volumes/USB/a.jpg', { platform: 'darwin', exists }), true);
   assert.equal(await volumeHasTrash('/media/usb/a.jpg', { platform: 'linux', exists }), true);
+});
+
+test('the kept photo disappears while the batch is being moved: the rest of its group stays', async () => {
+  // Another app (a sync or backup tool) can remove the kept photo after the
+  // first copies went. The check must be made again right before each move.
+  const { files, ctx, trashed } = setup(['keep.jpg', 'copy1.jpg', 'copy2.jpg']);
+  const [keep, c1, c2] = files;
+  const trashItem = async (p) => {
+    trashed.push(p);
+    fs.rmSync(p);
+    if (fs.existsSync(keep.path)) fs.rmSync(keep.path);
+  };
+  const res = await moveToTrash([c1.id, c2.id], ctx, trashItem, { canTrash: async () => true });
+  assert.deepEqual(res.moved.map((m) => m.id), [c1.id]);
+  assert.deepEqual(res.failed.map((f) => [f.id, f.reason]), [[c2.id, 'no-keeper']]);
+  assert.ok(fs.existsSync(c2.path), 'the last real copy stays');
+});
+
+test('the kept photo is the very same file as the marked one (another path to it): nothing moves', async () => {
+  // A hard link here stands for the same file seen twice, e.g. a folder that is
+  // mounted twice (Linux bind mount, a share mounted at two places). Moving
+  // one path to the Trash would take the kept photo with it.
+  const { root, files, ctx, trashed, trashItem } = setup(['keep.jpg']);
+  const keep = files[0];
+  const twinPath = path.join(root, 'same.jpg');
+  fs.linkSync(keep.path, twinPath);
+  const twin = { id: 2, path: twinPath, name: 'same.jpg', size: keep.size, mtimeMs: keep.mtimeMs };
+  ctx.byId.set(twin.id, twin);
+  ctx.groups[0].members.push(twin);
+  const res = await moveToTrash([twin.id], ctx, trashItem, { canTrash: async () => true });
+  assert.deepEqual(res.moved, []);
+  assert.deepEqual(res.failed.map((f) => [f.id, f.reason]), [[twin.id, 'same-file']]);
+  assert.deepEqual(trashed, []);
+  assert.ok(fs.existsSync(twinPath) && fs.existsSync(keep.path));
+});
+
+test('on Windows a stray $RECYCLE.BIN folder does not make a memory card or mounted folder safe', async () => {
+  // Windows decides by the kind of drive, not by the folder. A USB stick or SD
+  // card can carry a $RECYCLE.BIN folder copied from elsewhere and Windows
+  // still deletes its files for good.
+  const sameDev = () => 1n;
+  const exists = () => true;
+  const types = { 'C:\\': 'Fixed', 'E:\\': 'Removable' };
+  const driveType = async (root) => types[root];
+  assert.equal(await volumeHasTrash('E:\\DCIM\\a.jpg', { platform: 'win32', exists, driveType, devOf: sameDev }), false);
+  // PowerShell blocked or too slow: the $RECYCLE.BIN folder is all we know, as before.
+  assert.equal(await volumeHasTrash('C:\\Pictures\\a.jpg', { platform: 'win32', exists, driveType: async () => 'Unknown', devOf: sameDev }), true);
+  // An SD card mounted into an empty folder on C: (no drive letter of its own):
+  // the file is not on C:'s volume, so C:'s Recycle Bin says nothing about it.
+  const devOf = (p) => (p.toLowerCase().startsWith('c:\\mnt\\sd') ? 7n : 1n);
+  assert.equal(await volumeHasTrash('C:\\mnt\\sd\\DCIM\\a.jpg', { platform: 'win32', exists, driveType, devOf }), false);
+  assert.equal(await volumeHasTrash('C:\\Pictures\\a.jpg', { platform: 'win32', exists, driveType, devOf }), true);
+  assert.equal(await volumeHasTrash('C:\\Pictures\\a.jpg', { platform: 'win32', exists, driveType, devOf: () => { throw new Error('gone'); } }), false);
+});
+
+test('a photo that is in no group (it has no copy) is refused before anything moves', async () => {
+  const { root, ctx, trashed, trashItem } = setup(['keep.jpg', 'copy.jpg']);
+  const loneP = path.join(root, 'only-one.jpg');
+  fs.writeFileSync(loneP, 'the only copy');
+  const st = fs.statSync(loneP);
+  ctx.byId.set(9, { id: 9, path: loneP, name: 'only-one.jpg', size: st.size, mtimeMs: Math.round(st.mtimeMs) });
+  await assert.rejects(moveToTrash([9], ctx, trashItem, { canTrash: async () => true }), /Unknown photo/);
+  assert.deepEqual(trashed, []);
+  assert.ok(fs.existsSync(loneP));
 });
