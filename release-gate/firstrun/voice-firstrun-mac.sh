@@ -51,11 +51,13 @@ while [ $waited -lt 120 ]; do
   sleep 5; waited=$((waited + 5))
   pgrep -f "$app/Contents/MacOS/" >/dev/null || { say "FAIL: the app quit by itself ${waited} s after it was opened"; exit 1; }
   t=$(texts)
-  echo "$t" | grep -qiE "not allowed|assistive access|-1719|-25211" && break
+  # -25211 or "not allowed": no Accessibility for scripts here. (-1719 "Invalid index"
+  # only means the window is not there yet: keep waiting.)
+  echo "$t" | grep -qiE "not allowed|assistive access|-25211" && break
   [ "$(base_button)" != none ] && break
 done
 say "window ready after ${waited} s"
-if echo "$t" | grep -qiE "not allowed|assistive access|-1719|-25211"; then
+if echo "$t" | grep -qiE "not allowed|assistive access|-25211"; then
   say "NOT TESTED: this Mac does not let a script press buttons in other apps (Accessibility): $t"; exit 2
 fi
 say "window texts: $(echo "$t" | wc -l | tr -d ' ') lines"
