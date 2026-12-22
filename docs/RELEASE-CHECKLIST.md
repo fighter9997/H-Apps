@@ -38,7 +38,7 @@ installed app. The release gate (`release_gate.yaml`) runs it too.
 
 ## 4. Internet (apps that download something) / الإنترنت
 
-- [ ] Slow internet in **both** directions (Linux: 8 Mbit/s with 150 ms round trip, `release-gate/firstrun/net.sh`). The speed is measured on the machine and the measured number goes in the report: shaping only what leaves the machine does not slow a download.
+- [ ] Slow internet in **both** directions (Linux: 8 Mbit/s with 150 ms round trip, `release-gate/firstrun/net.sh`, which runs the app in its own network namespace so only the app's line is slowed). The speed is measured from inside that namespace and the measured number goes in the report: shaping only what leaves the machine does not slow a download.
 - [ ] The connection is cut in the middle for 4 minutes, then comes back (Linux: `net.sh cut`; Windows: a firewall rule that blocks the app itself). The app either goes on by itself, or shows a clear message with a retry button. It never sits at the same number forever.
 - [ ] The download can be cancelled, and starting again does not start from zero when the file is big.
 - [ ] A broken or changed file is never used (checksum).
