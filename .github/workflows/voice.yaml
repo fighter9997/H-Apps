@@ -241,6 +241,13 @@ jobs:
           grep -q '"engine": "any processor' smoke/old-cpu.json && grep -q '"ok": true' smoke/old-cpu.json
           sudo dpkg -i out/*.deb && /usr/bin/h-voice --self-test info --out smoke/deb.json && cat smoke/deb.json
           grep -q '"compat_engine": "/usr/bin/hvoice-engine"' smoke/deb.json
+          # A long dictation (about two minutes, the app's default limit) must come back whole.
+          for l in en ar; do
+            python3 H-Voice/tools/ci/long_dictation.py make data/$l/manifest.tsv data/$l smoke/long-$l.wav smoke/long-$l.txt 110
+            out/H*.AppImage --self-test transcribe --model models/ggml-small-q5_1.bin --wav smoke/long-$l.wav --lang $l --out smoke/long-$l.json
+          done
+          python3 H-Voice/tools/ci/long_dictation.py check smoke/long-en.txt smoke/long-en.json
+          python3 H-Voice/tools/ci/long_dictation.py check smoke/long-ar.txt smoke/long-ar.json 0.5 0.25 0.35
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "smoke-${{ matrix.name }}", path: smoke, retention-days: 7 }
