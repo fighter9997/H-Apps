@@ -257,6 +257,30 @@ test('long audio: one engine run per batch, each piece placed at its own time', 
   }
 });
 
+test('long audio: progress moves after every piece, even when the engine prints none', async () => {
+  // The engine prints no progress line for a piece under 30 s, so a whole batch of pieces
+  // used to sit at one number until the last piece was done (seen on a slow Intel Mac).
+  const { transcribeLong, writeWav } = require('../../src/core/whisper');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'h-clip-quiet-'));
+  const wav = path.join(dir, 'a.wav');
+  writeWav(wav, Buffer.alloc(16000 * 2 * 130), 16000);
+  const before = process.env.H_CLIP_WHISPER;
+  process.env.H_CLIP_WHISPER = path.join(__dirname, '..', 'fixtures', 'fake-whisper.js');
+  process.env.H_FAKE_WHISPER_SILENT = '900';
+  try {
+    const seen = [];
+    await transcribeLong(wav, { model: 'm', language: 'en', onProgress: (p) => seen.push(p) });
+    const steps = new Set(seen.map((p) => p.toFixed(3)));
+    assert.ok(steps.size >= 4, `progress values: ${[...steps].join(' ')}`);
+    assert.ok(seen.every((p, k) => k === 0 || p >= seen[k - 1] - 1e-9) && seen[seen.length - 1] > 0.99);
+  } finally {
+    delete process.env.H_FAKE_WHISPER_SILENT;
+    if (before === undefined) delete process.env.H_CLIP_WHISPER;
+    else process.env.H_CLIP_WHISPER = before;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('words keep how sure the model was (lowest text token), and edits keep it', () => {
   const { parseWhisperJson, cleanWords } = require('../../src/core/transcript');
   const r = parseWhisperJson({
