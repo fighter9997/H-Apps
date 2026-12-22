@@ -212,7 +212,7 @@
       name.textContent = ui === "ar" ? m.name_ar : m.name_en;
       const note = document.createElement("div");
       note.className = "size";
-      note.textContent = `${ui === "ar" ? m.note_ar : m.note_en} · ${m.size_mb} MB`;
+      note.textContent = `${ui === "ar" ? m.note_ar : m.note_en} · \u2066${m.size_mb} MB\u2069`;
       info.append(name, note);
       const btn = document.createElement("button");
       btn.type = "button";
@@ -478,7 +478,8 @@
       const last = (dlLast[p.id] ||= { pct: 0, msg: "" });
       if (p.total) last.pct = Math.round((p.done / p.total) * 100);
       if (p.state === "downloading" && p.total) {
-        last.msg = `${(p.done / 1048576).toFixed(0)} / ${(p.total / 1048576).toFixed(0)} MB`;
+        // The numbers stay left to right inside the Arabic line ("56 / 57 MB", not "MB 57 / 56").
+        last.msg = `\u2066${(p.done / 1048576).toFixed(0)} / ${(p.total / 1048576).toFixed(0)} MB\u2069`;
       }
       if (p.state === "checking") last.msg = t("checking");
       if (p.state === "retrying") last.msg = t("retrying", p.attempt, p.attempts);
