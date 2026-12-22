@@ -14,7 +14,7 @@ on:
   # While the gate itself is being built, a push to its branch tests the apps built from it.
   push:
     branches: [firstrun-gate]
-    paths: [".github/workflows/firstrun.yaml", "release-gate/firstrun/**", "H-*/test/e2e/firstrun.spec.js", "H-*/src/**", "H-*/scripts/**", "H-*/package.json"]
+    paths: [".github/workflows/firstrun.yaml", "release-gate/firstrun/**", "H-*/test/e2e/firstrun.spec.js", "H-*/src/**", "H-Voice/app/**", "H-Voice/crates/**", "H-*/scripts/**", "H-*/package.json"]
   workflow_dispatch:
     inputs:
       app:
