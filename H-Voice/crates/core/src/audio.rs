@@ -133,6 +133,17 @@ pub fn loudest_window(samples: &[f32], rate: u32) -> f32 {
     window_levels(samples, rate).into_iter().fold(0.0, f32::max)
 }
 
+/// How loud the speech is: the 98th percentile of the 30 ms windows, so a
+/// moment much louder than the rest (a knock, a cough) does not set it.
+pub fn speech_level(samples: &[f32], rate: u32) -> f32 {
+    let mut v = window_levels(samples, rate);
+    if v.is_empty() {
+        return 0.0;
+    }
+    v.sort_by(|a, b| a.total_cmp(b));
+    v[(v.len() - 1) * 98 / 100]
+}
+
 /// Background level: the quietest tenth of the 30 ms windows.
 pub fn noise_floor(samples: &[f32], rate: u32) -> f32 {
     let mut v = window_levels(samples, rate);
@@ -183,7 +194,10 @@ pub fn trim_silence(samples: &[f32], rate: u32, pad_ms: u32) -> Vec<f32> {
     if is_silent(samples, rate) {
         return Vec::new();
     }
-    let loud = loudest_window(samples, rate);
+    // Compare with how loud the speech is, not with the single loudest moment:
+    // one knock or cough by the microphone would otherwise make the quieter
+    // rest of a long dictation count as silence and cut it off.
+    let loud = speech_level(samples, rate);
     let floor = noise_floor(samples, rate);
     let threshold = (loud * TRIM_RELATIVE)
         .max(floor * 2.0)
@@ -354,6 +368,22 @@ mod tests {
         assert!(is_silent(&sine(50.0, 16_000, 2.0, 0.004), 16_000));
         // Near-digital silence never is.
         assert!(is_silent(&vec![0.0003f32; 16_000], 16_000));
+    }
+
+    #[test]
+    fn a_knock_does_not_cut_off_the_end_of_a_long_dictation() {
+        // Talking for a while, a knock on the desk right by the laptop's
+        // microphone, then talking on a little further from it. One loud
+        // moment must not make the rest count as silence.
+        let mut s = vec![0.0f32; 8_000];
+        s.extend(sine(200.0, 16_000, 3.0, 0.05));
+        s.extend(sine(1_000.0, 16_000, 0.06, 0.9));
+        s.extend(sine(180.0, 16_000, 3.0, 0.02));
+        let end = s.len();
+        s.extend(vec![0.0f32; 16_000]);
+        let t = trim_silence(&s, 16_000, 0);
+        let spoken = end - 8_000;
+        assert!(t.len() + 480 >= spoken, "kept {} of {}", t.len(), spoken);
     }
 
     #[test]

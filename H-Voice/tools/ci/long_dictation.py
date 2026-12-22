@@ -91,7 +91,8 @@ def make(manifest, audio_dir, out_wav, out_txt, seconds=110.0):
 def check(ref_txt, result_json, overall=0.75, each=0.5, end=0.6):
     refs = [l.strip() for l in open(ref_txt, encoding="utf-8") if l.strip()]
     res = json.load(open(result_json, encoding="utf-8"))
-    if not res.get("ok", True) or "text" not in res:
+    res = res.get("result", res)  # the app's --self-test wraps it as {"ok": ..., "result": {...}}
+    if "text" not in res:
         raise SystemExit(f"FAIL: no transcript: {json.dumps(res, ensure_ascii=False)[:300]}")
     heard = set(words(res["text"]))
     rows, bad = [], []
@@ -103,6 +104,7 @@ def check(ref_txt, result_json, overall=0.75, each=0.5, end=0.6):
             bad.append(f"sentence {i} of {len(refs)}: {got:.0%} of its words")
     total = sum(rows) / len(rows)
     last = sum(rows[-2:]) / len(rows[-2:])
+    print(f"heard: {res['text'][:300]} … {res['text'][-300:]}")
     print(f"{len(refs)} sentences, {res.get('audio_secs', 0):.0f} s: {total:.0%} of the words heard, "
           f"last two sentences {last:.0%}, took {res.get('elapsed_ms', 0) / 1000:.0f} s")
     if bad or total < overall or last < end:
