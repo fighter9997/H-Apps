@@ -45,8 +45,10 @@ installed app. The release gate (`release_gate.yaml`) runs it too.
 - [ ] The download can be cancelled, and starting again does not start from zero when the file is big.
 - [ ] A broken or changed file is never used (checksum).
 - [ ] H! Voice: the line is cut for **4 minutes** in the middle of the model download and comes back; the download goes on by itself and finishes (Windows: `release-gate/firstrun/slowproxy.py` at 2 Mbit/s with `H_NET_CUT_S=240`; Linux: `net.sh cut`). **Manual on macOS** until the Mac gate can drive the download screen (Accessibility).
-- [ ] H! Voice: pressing **another model's Download while one is downloading** does not stop the running one; the other buttons say one at a time. Not in the gate yet: checked by hand on each system until a gate step is added in H! Voice's turn.
-- [ ] A captive-portal or block page (HTML with 200) answering a resumed download leaves what is on disk untouched; a full disk stops at once with a "free up space" message (H! Clip: `test/unit/download-hostile.test.js`; H! Voice: to add when its turn comes).
+- [ ] H! Voice: pressing **another model's Download while one is downloading** does not stop the running one; the other buttons are off and say one at a time (Linux gate: `release-gate/firstrun/voice-firstrun.mjs` checks the other buttons are off after the reload below).
+- [ ] H! Voice: the window **reloaded mid-download** (F5, or a WebView2 restart) still shows the download with its Cancel button, and no second download of the same file can start (Linux gate: `voice-firstrun.mjs`, `H_RELOAD_AT=10`). F5 and Ctrl+R (Cmd+R) do nothing in the window.
+- [ ] H! Voice: with the microphone **blocked** (privacy setting off), the bar says to allow it in Settings instead of "Didn't hear anything" (unit test `a_blocked_microphone_is_told_apart_from_a_quiet_room`; checked by hand on a Mac and a Windows PC). The macOS CI checks the app has the microphone text and, if it is signed with the hardened runtime, the microphone entitlement.
+- [ ] A captive-portal or block page (HTML with 200) answering a resumed download leaves what is on disk untouched; a full disk stops at once with a "free up space" message (H! Clip: `test/unit/download-hostile.test.js`; H! Voice: `crates/fetch/src/tests.rs`, also a wrong range answer, a range past the end and a redirect loop).
 
 ## 5. The main job, for real / الشغل الأساسي
 

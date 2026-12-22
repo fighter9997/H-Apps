@@ -88,6 +88,10 @@ pub struct AppState {
     history: Mutex<Vec<HistoryItem>>,
     paths: Paths,
     download_cancel: Mutex<Option<Arc<AtomicBool>>>,
+    /// The model being downloaded. The window can be reloaded mid-download
+    /// (F5, or a WebView2 restart); it asks for this to show the download
+    /// again, and a second download of the same file is refused.
+    download_running: Mutex<Option<String>>,
     shortcut_error: Mutex<Option<String>>,
     /// Model files that passed the check in a separate process:
     /// ((path, size, modified), GPU wanted) -> GPU works.
@@ -658,6 +662,7 @@ struct StateView {
     version: &'static str,
     models_dir: String,
     cpu_supported: bool,
+    downloading: Option<String>,
 }
 
 #[tauri::command]
@@ -687,6 +692,7 @@ fn get_state(state: tauri::State<AppState>) -> StateView {
         version: env!("CARGO_PKG_VERSION"),
         models_dir: state.paths.models.display().to_string(),
         cpu_supported: speech_possible(),
+        downloading: state.download_running.lock().unwrap().clone(),
     }
 }
 
@@ -732,6 +738,14 @@ fn save_settings(app: AppHandle, settings: Settings) -> Result<(), String> {
 async fn download_model(app: AppHandle, id: String) -> Result<(), String> {
     let m = models::find(&id).ok_or("unknown model")?;
     let st = app.state::<AppState>();
+    {
+        let mut running = st.download_running.lock().unwrap();
+        if let Some(other) = running.as_ref() {
+            // Two downloads would write the same file at once.
+            return Err(format!("busy:{other}"));
+        }
+        *running = Some(id.clone());
+    }
     let cancel = Arc::new(AtomicBool::new(false));
     *st.download_cancel.lock().unwrap() = Some(cancel.clone());
     let dir = st.paths.models.clone();
@@ -740,6 +754,7 @@ async fn download_model(app: AppHandle, id: String) -> Result<(), String> {
         let _ = app2.emit("download", p);
     })
     .await;
+    *app.state::<AppState>().download_running.lock().unwrap() = None;
     let (state, error) = match &r {
         Ok(_) => ("done", None),
         Err(e) => ("error", Some(e.clone())),
@@ -888,6 +903,7 @@ pub fn run() {
                 history: Mutex::new(history),
                 paths,
                 download_cancel: Mutex::new(None),
+                download_running: Mutex::new(None),
                 shortcut_error: Mutex::new(None),
                 checked: Mutex::new(Default::default()),
                 tray_shown: AtomicBool::new(false),

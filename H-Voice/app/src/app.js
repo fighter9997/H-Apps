@@ -270,6 +270,7 @@
   }
 
   let downloading = null;
+  let dlAwaiting = false; // this page started the download and waits for it
   const dlErrors = {}; // model id -> last download error, kept across redraws
   const dlLast = {}; // model id -> { pct, msg } of the download running, kept across redraws
   async function startDownload(id) {
@@ -279,6 +280,7 @@
     }
     if (downloading) return; // another one is running; its button cancels it
     downloading = id;
+    dlAwaiting = true;
     delete dlErrors[id];
     delete dlLast[id];
     renderModels();
@@ -289,8 +291,16 @@
         await save();
       }
     } catch (e) {
-      if (String(e) !== "cancelled") dlErrors[id] = String(e);
+      const err = String(e);
+      if (err.startsWith("busy:")) {
+        // Already downloading (started before this page was reloaded): show that one.
+        dlAwaiting = false;
+        downloading = err.slice(5);
+        return refresh();
+      }
+      if (err !== "cancelled") dlErrors[id] = err;
     }
+    dlAwaiting = false;
     downloading = null;
     await refresh();
   }
@@ -369,6 +379,8 @@
 
   async function refresh(full = true) {
     state = await invoke("get_state");
+    // After a reload mid-download, the app is still downloading: show it.
+    if (!dlAwaiting) downloading = state.downloading || null;
     renderStatus();
     if (full) {
       renderModels();
@@ -378,6 +390,11 @@
   }
 
   function bind() {
+    // F5 or Ctrl+R (Cmd+R) would reload the window, which is never wanted here.
+    document.addEventListener("keydown", (e) => {
+      const k = e.key.toLowerCase();
+      if (e.key === "F5" || ((e.ctrlKey || e.metaKey) && k === "r")) e.preventDefault();
+    });
     for (const id of ["language", "mode", "output", "quality"]) {
       $(id).onchange = () => {
         state.settings[id] = $(id).value;
@@ -441,6 +458,21 @@
     };
     listen("download", (e) => {
       const p = e.payload;
+      if (!dlAwaiting) {
+        // A download this page did not start (it began before a reload).
+        if (p.state === "done" || p.state === "error") {
+          if (p.id === downloading) {
+            if (p.state === "error" && p.error && p.error !== "cancelled") dlErrors[p.id] = p.error;
+            downloading = null;
+            refresh();
+          }
+          return;
+        }
+        if (downloading !== p.id) {
+          downloading = p.id;
+          renderModels();
+        }
+      }
       const bar = document.querySelector(`#prog-${p.id} div`);
       const msg = $("msg-" + p.id);
       const last = (dlLast[p.id] ||= { pct: 0, msg: "" });
