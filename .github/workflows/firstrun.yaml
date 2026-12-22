@@ -56,7 +56,7 @@ jobs:
           only = m.group(1).split() if m else None
           systems = [
               ("Windows", "Windows", "windows-latest"),
-              ("macOS Apple silicon", "macOS", "macos-14"),  # GitHub often has no free Apple silicon machine on macos-latest or macos-15
+              ("macOS Apple silicon", "macOS", "macos-15"),  # macos-latest (macOS 26) often has no free Apple silicon machine; macos-14 is retired
               ("macOS Intel", "macOS", "macos-15-intel"),
               ("Linux", "Linux", "ubuntu-24.04"),
           ]
