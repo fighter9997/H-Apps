@@ -9,7 +9,9 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const http = require('node:http');
 const https = require('node:https');
+const { pipeline } = require('node:stream/promises');
 
 const HF = 'https://huggingface.co';
 
@@ -59,21 +61,33 @@ const MODELS = {
   },
 };
 
+// Tests point H_CLIP_TEST_MODELS at a JSON file { id: { url, sha256, size } }
+// to fetch small stand-in models from a local server. Plain http is allowed
+// only to this computer (127.0.0.1 / localhost).
+let testSpecs = null;
+function spec(id) {
+  const m = MODELS[id];
+  if (!m) throw new Error(`Unknown model ${id}`);
+  const f = process.env.H_CLIP_TEST_MODELS;
+  if (!f) return m;
+  if (!testSpecs || testSpecs.file !== f) testSpecs = { file: f, map: JSON.parse(fs.readFileSync(f, 'utf8')) };
+  return { ...m, ...(testSpecs.map[id] || {}) };
+}
+
 function modelsDir(base) {
   return path.join(base, 'models');
 }
 
 function modelPath(base, id) {
-  const m = MODELS[id];
-  if (!m) throw new Error(`Unknown model ${id}`);
-  return path.join(modelsDir(base), m.file);
+  return path.join(modelsDir(base), spec(id).file);
 }
 
 function isReady(base, id) {
   const p = modelPath(base, id);
+  const m = spec(id);
   try {
     const st = fs.statSync(p);
-    return !MODELS[id].size || st.size === MODELS[id].size;
+    return !m.size || st.size === m.size;
   } catch {
     return false;
   }
@@ -89,15 +103,22 @@ function sha256File(p) {
   });
 }
 
+function isLoopback(u) {
+  return u.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname);
+}
+
 function get(url, headers, signal, redirects = 0) {
   return new Promise((resolve, reject) => {
-    const req = https.get(url, { headers: { 'User-Agent': 'H-Clip', ...headers }, signal }, (res) => {
+    const u = new URL(url);
+    if (u.protocol !== 'https:' && !isLoopback(u)) return reject(new Error('Refused a non-https download'));
+    const mod = u.protocol === 'https:' ? https : http;
+    const req = mod.get(u, { headers: { 'User-Agent': 'H-Clip', ...headers }, signal }, (res) => {
       if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
         res.resume();
         if (redirects > 8) return reject(new Error('Too many redirects'));
-        const next = new URL(res.headers.location, url).href;
-        if (!next.startsWith('https://')) return reject(new Error('Refused a non-https redirect'));
-        return resolve(get(next, headers, signal, redirects + 1));
+        const next = new URL(res.headers.location, url);
+        if (next.protocol !== 'https:' && !isLoopback(next)) return reject(new Error('Refused a non-https redirect'));
+        return resolve(get(next.href, headers, signal, redirects + 1));
       }
       resolve(res);
     });
@@ -105,11 +126,81 @@ function get(url, headers, signal, redirects = 0) {
   });
 }
 
-// Downloads into <file>.part, resuming a partial download, then checks the hash.
-// onProgress({ received, total })
-async function download(base, id, { onProgress, signal } = {}) {
-  const m = MODELS[id];
-  if (!m) throw new Error(`Unknown model ${id}`);
+const cancelled = () => Object.assign(new Error('Cancelled'), { cancelled: true });
+
+function wait(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal && signal.aborted) return reject(cancelled());
+    const t = setTimeout(done, ms);
+    function done() {
+      if (signal) signal.removeEventListener('abort', stop);
+      resolve();
+    }
+    function stop() {
+      clearTimeout(t);
+      reject(cancelled());
+    }
+    if (signal) signal.addEventListener('abort', stop, { once: true });
+  });
+}
+
+// One attempt: fetch from `have` to the end into `part`. Resolves with the new
+// size of `part`; rejects when the connection fails, closes early, or sends
+// nothing for `stallMs` (some connections go quiet without ever closing).
+async function fetchOnce(m, part, have, { signal, stallMs, onBytes }) {
+  const ctrl = new AbortController();
+  const abort = () => ctrl.abort();
+  if (signal) signal.addEventListener('abort', abort, { once: true });
+  let stalled = false;
+  let timer = null;
+  const arm = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      stalled = true;
+      ctrl.abort();
+    }, stallMs);
+  };
+  try {
+    arm();
+    const res = await get(m.url, have ? { Range: `bytes=${have}-` } : {}, ctrl.signal);
+    if (res.statusCode === 200 && have) have = 0; // the server ignored the range: start over
+    else if (res.statusCode === 416 && have) {
+      res.resume();
+      return have; // nothing left to send
+    } else if (res.statusCode !== 200 && res.statusCode !== 206) {
+      res.resume();
+      throw Object.assign(new Error(`HTTP ${res.statusCode}`), { status: res.statusCode });
+    }
+    const out = fs.createWriteStream(part, { flags: have ? 'a' : 'w' });
+    let got = have;
+    res.on('data', (d) => {
+      got += d.length;
+      arm();
+      onBytes(got);
+    });
+    await pipeline(res, out);
+    // Some servers close the connection early without an error.
+    if (res.headers['content-length'] && got - have < Number(res.headers['content-length'])) throw new Error('The connection closed early');
+    return got;
+  } catch (e) {
+    if (signal && signal.aborted) throw cancelled();
+    if (stalled) throw new Error('No data for a while');
+    throw e;
+  } finally {
+    clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', abort);
+  }
+}
+
+// Downloads into <file>.part, then checks the SHA-256. A dropped or stalled
+// connection is retried, continuing from what is already on disk. It gives up
+// after `retries` failures in a row with no new bytes; pressing Start again
+// continues from the same place, so no byte is fetched twice.
+// onProgress({ received, total, speed, retry, retries }) runs at most every
+// `every` ms, plus once at the end: a progress event per network packet
+// (tens of thousands per model) floods the window.
+async function download(base, id, { onProgress, signal, retries = 6, stallMs = Number(process.env.H_CLIP_STALL_MS) || 30000, backoffMs = 1000, every = 200 } = {}) {
+  const m = spec(id);
   const dest = modelPath(base, id);
   if (isReady(base, id)) return dest;
   fs.mkdirSync(path.dirname(dest), { recursive: true });
@@ -122,27 +213,62 @@ async function download(base, id, { onProgress, signal } = {}) {
     fs.rmSync(part, { force: true });
     have = 0;
   }
-  if (!m.size || have < m.size) {
-    const res = await get(m.url, have ? { Range: `bytes=${have}-` } : {}, signal);
-    if (res.statusCode === 200 && have) have = 0; // server ignored the range
-    else if (res.statusCode !== 200 && res.statusCode !== 206) {
-      res.resume();
-      throw new Error(`Download failed (HTTP ${res.statusCode})`);
+  const total = m.size || 0;
+  let last = 0;
+  let speed = 0;
+  let mark = { t: Date.now(), b: have };
+  let retry = 0;
+  const report = (received, force) => {
+    const now = Date.now();
+    if (now - mark.t >= 1000) {
+      const s = ((received - mark.b) * 1000) / (now - mark.t);
+      speed = speed ? speed * 0.6 + s * 0.4 : s;
+      mark = { t: now, b: received };
     }
-    const total = m.size || have + Number(res.headers['content-length'] || 0);
-    const out = fs.createWriteStream(part, { flags: have ? 'a' : 'w' });
-    let received = have;
-    await new Promise((resolve, reject) => {
-      res.on('data', (d) => {
-        received += d.length;
-        if (onProgress) onProgress({ received, total });
+    if (!onProgress || (!force && now - last < every)) return;
+    last = now;
+    onProgress({ received, total, speed: Math.max(0, Math.round(speed)), retry, retries });
+  };
+  report(have, true);
+  for (;;) {
+    if (signal && signal.aborted) throw cancelled();
+    if (total && have >= total) break;
+    try {
+      have = await fetchOnce(m, part, have, {
+        signal,
+        stallMs,
+        onBytes: (b) => {
+          // Bytes are flowing again: the count of retries in a row starts over
+          // and the screen stops saying it is retrying.
+          if (retry) {
+            retry = 0;
+            report(b, true);
+          } else report(b, false);
+        },
       });
-      res.on('error', reject);
-      out.on('error', reject);
-      out.on('finish', resolve);
-      res.pipe(out);
-    });
+      if (!total) break;
+      if (have < total) throw new Error('The connection closed early');
+    } catch (e) {
+      if (e.cancelled) throw e;
+      try {
+        have = fs.statSync(part).size;
+      } catch {
+        have = 0;
+      }
+      // 4xx other than a timeout or rate limit will not fix itself.
+      const permanent = e.status && e.status >= 400 && e.status < 500 && ![408, 429].includes(e.status);
+      if (permanent || retry >= retries) {
+        throw Object.assign(new Error(`DOWNLOAD_STOPPED: the model download stopped (${e.message}). Check the internet connection and start again; it continues from where it stopped.`), { code: 'DOWNLOAD_STOPPED', received: have, total });
+      }
+      retry++;
+      speed = 0;
+      mark = { t: Date.now(), b: have };
+      report(have, true);
+      await wait(Math.min(15000, backoffMs * 2 ** (retry - 1)), signal);
+    }
   }
+  retry = 0;
+  report(have, true);
   if (m.sha256) {
     const got = await sha256File(part);
     if (got !== m.sha256) {
@@ -160,4 +286,4 @@ function remove(base, id) {
   fs.rmSync(p + '.part', { force: true });
 }
 
-module.exports = { MODELS, modelsDir, modelPath, isReady, download, remove, sha256File };
+module.exports = { MODELS, spec, modelsDir, modelPath, isReady, download, remove, sha256File };
