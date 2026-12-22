@@ -55,10 +55,19 @@ try {
   if (!(await run(`return !!document.getElementById('btn-${ID}')`))) throw new Error('the model list never appeared');
   // A real screenshot of the screen, counted for colours (blank = one or two).
   if (process.env.H_SCREEN_COLOURS) {
-    const n = Number(execSync(process.env.H_SCREEN_COLOURS, { shell: SHELL }).toString().trim());
+    // One grab of the X screen can come back black while the screen is fine (seen once,
+    // with the recording showing the window drawn). A blank window stays blank, so look
+    // three times over three seconds and call it blank only if every look is.
+    const looks = [];
+    for (let i = 0; i < 3; i++) {
+      looks.push(Number(execSync(process.env.H_SCREEN_COLOURS, { shell: SHELL }).toString().trim()));
+      if (looks.at(-1) >= 4) break;
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+    const n = Math.max(...looks);
     report.screenColours = n;
-    log(`colours on screen: ${n}`);
-    if (!(n >= 4)) report.problems.push(`the screen looks blank (${n} colours)`);
+    log(`colours on screen: ${looks.join(', ')}`);
+    if (!(n >= 4)) report.problems.push(`the screen looks blank (${looks.join(', ')} colours in ${looks.length} looks)`);
   }
   const read = () => run(`const b=document.getElementById('btn-${ID}'), p=document.querySelector('#prog-${ID} div'), m=document.getElementById('msg-${ID}');
     return { btn: b ? b.textContent.trim() : '', width: p ? parseFloat(p.style.width) || 0 : 0, msg: m ? m.textContent.trim() : '' };`);

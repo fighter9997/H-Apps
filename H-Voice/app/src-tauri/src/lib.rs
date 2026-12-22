@@ -326,6 +326,12 @@ pub fn dispatch(app: &AppHandle, ev: Event, mode_override: Option<Mode>) {
     let _ = tx.lock().unwrap().send((ev, mode_override));
 }
 
+/// Runs `work`, then `after` with whether it finished, also when it panicked.
+fn run_then(work: impl FnOnce(), after: impl FnOnce(bool)) {
+    let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).is_ok();
+    after(ok);
+}
+
 pub fn handle(app: &AppHandle, ev: Event, mode_override: Option<Mode>) {
     let st = app.state::<AppState>();
     let mode = mode_override.unwrap_or(st.settings.lock().unwrap().mode);
@@ -354,8 +360,21 @@ pub fn handle(app: &AppHandle, ev: Event, mode_override: Option<Mode>) {
             overlay(app, "working", "");
             let app2 = app.clone();
             std::thread::spawn(move || {
-                transcribe_and_deliver(&app2, rec);
-                handle(&app2, Event::Finished, None);
+                // Whatever happens while turning speech into text, the app must
+                // go back to ready, or every later dictation would be ignored.
+                run_then(
+                    || transcribe_and_deliver(&app2, rec),
+                    |ok| {
+                        if !ok {
+                            // Load the model afresh next time, in case it was left broken.
+                            let st = app2.state::<AppState>();
+                            *st.engine.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                            overlay(&app2, "error", "run:internal error");
+                            hide_overlay_later(&app2, 3000);
+                        }
+                        handle(&app2, Event::Finished, None);
+                    },
+                );
             });
         }
         Action::Discard => {
@@ -848,4 +867,16 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("error while running H! Voice");
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn after_a_panic_the_app_still_goes_back_to_ready() {
+        let mut finished = None;
+        super::run_then(|| panic!("whisper fell over"), |ok| finished = Some(ok));
+        assert_eq!(finished, Some(false));
+        super::run_then(|| {}, |ok| finished = Some(ok));
+        assert_eq!(finished, Some(true));
+    }
 }

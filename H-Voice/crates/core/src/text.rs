@@ -183,12 +183,31 @@ pub fn spoken_commands(s: &str) -> String {
 }
 
 fn replace_phrase(hay: &str, phrase: &str, with: &str) -> String {
-    let lower = hay.to_lowercase();
+    // Search a lower-case copy, but some letters take more bytes in lower case
+    // ("İ" -> "i̇"), so keep where each letter starts in both and only accept
+    // matches that begin and end on a letter of the original.
+    let mut lower = String::with_capacity(hay.len());
+    let mut starts: Vec<(usize, usize)> = Vec::with_capacity(hay.len() + 1);
+    for (h, c) in hay.char_indices() {
+        starts.push((lower.len(), h));
+        lower.extend(c.to_lowercase());
+    }
+    starts.push((lower.len(), hay.len()));
+    let in_hay = |l: usize| {
+        starts
+            .binary_search_by_key(&l, |&(lo, _)| lo)
+            .ok()
+            .map(|k| starts[k].1)
+    };
     let mut out = String::new();
-    let mut i = 0usize;
-    while let Some(pos) = lower[i..].find(phrase) {
-        let start = i + pos;
-        let end = start + phrase.len();
+    let mut i = 0usize; // copied from `hay` up to here
+    let mut from = 0usize; // search `lower` from here
+    while let Some(pos) = lower[from..].find(phrase) {
+        let l_start = from + pos;
+        let (Some(start), Some(end)) = (in_hay(l_start), in_hay(l_start + phrase.len())) else {
+            from = l_start + lower[l_start..].chars().next().map_or(1, char::len_utf8);
+            continue;
+        };
         let before_ok = hay[..start]
             .chars()
             .last()
@@ -212,6 +231,10 @@ fn replace_phrase(hay: &str, phrase: &str, with: &str) -> String {
             out.push_str(&hay[start..end]);
             i = end;
         }
+        from = starts
+            .iter()
+            .find(|&&(_, h)| h >= i)
+            .map_or(lower.len(), |&(lo, _)| lo);
     }
     out.push_str(&hay[i..]);
     out
@@ -295,6 +318,28 @@ pub fn finalize(raw: &str, spoken_cmds: bool) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn spoken_commands_next_to_letters_that_grow_when_lowercased() {
+        // "İ" and "ẞ" take more bytes in lower case; the search must not slice
+        // the text in the wrong place (a panic, or the wrong words cut).
+        assert_eq!(
+            super::replace_phrase("İstanbul new line ok", "new line", "\n"),
+            "İstanbul \n ok"
+        );
+        assert_eq!(
+            super::replace_phrase("İİİ new line", "new line", "\n"),
+            "İİİ \n"
+        );
+        assert_eq!(
+            super::replace_phrase("ẞ NEW LINE ẞ", "new line", "\n"),
+            "ẞ \n ẞ"
+        );
+        assert_eq!(
+            super::replace_phrase("İnew line", "new line", "\n"),
+            "İnew line"
+        );
+    }
     use super::*;
 
     #[test]
