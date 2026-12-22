@@ -9,6 +9,8 @@ use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextPar
 const MIN_VOICE_FOR_FILLER_MS: u32 = 240;
 /// Longest piece of a long dictation that Whisper hears in one go (its window is 30 s).
 const LONG_PIECE_SECS: f32 = 25.0;
+/// Pieces up to this long are decoded without timestamps.
+const NO_TIMESTAMPS_UP_TO_SECS: usize = 12;
 
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
@@ -281,7 +283,12 @@ impl Engine {
         params.set_print_progress(false);
         params.set_print_realtime(false);
         params.set_print_timestamps(false);
-        params.set_no_timestamps(true);
+        // Short dictation: one stretch of text, no timestamps (faster). A long
+        // piece is decoded with them, as Whisper was trained for longer audio:
+        // without them it dropped whole sentences, the first one too.
+        params.set_no_timestamps(
+            samples.len() <= audio::WHISPER_RATE as usize * NO_TIMESTAMPS_UP_TO_SECS,
+        );
         params.set_suppress_blank(true);
         params.set_suppress_nst(true);
         params.set_no_context(true);
