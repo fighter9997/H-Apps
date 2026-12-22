@@ -65,9 +65,17 @@ jobs:
     steps:
       - name: Skip apps not asked for
         id: want
+        env:
+          MSG: ${{ github.event.head_commit.message }}
         run: |
           want="${{ inputs.app || 'all' }}"
-          if [ "$want" = all ] || [ "$want" = "$APP" ]; then echo go=1 >> "$GITHUB_OUTPUT"; else echo go=0 >> "$GITHUB_OUTPUT"; fi
+          if [ "$want" = all ] || [ "$want" = "$APP" ]; then go=1; else go=0; fi
+          # While the gate is built: a push whose message says [linux only] runs just the Linux jobs,
+          # and one that says for example [only H-Clip Windows] runs just that app on that system.
+          case "$MSG" in *"[linux only]"*) [ "$RUNNER_OS" = Linux ] || go=0 ;; esac
+          only=$(printf '%s' "$MSG" | sed -n 's/.*\[only \([^]]*\)\].*/\1/p' | head -1)
+          if [ -n "$only" ]; then case " $only " in *" $APP "*) case " $only " in *" $RUNNER_OS "*) ;; *) go=0 ;; esac ;; *) go=0 ;; esac; fi
+          echo go=$go >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         if: steps.want.outputs.go == '1'
       - uses: actions/setup-node@v4
@@ -212,6 +220,23 @@ jobs:
           var="H_$(echo "${APP#H-}" | tr 'a-z' 'A-Z')_EXECUTABLE"
           { echo "$var=$exe"; echo "APP_EXE=$exe"; } >> "$GITHUB_ENV"
           if grep -qiE 'sandbox' "$RUNNER_TEMP/appimage-plain.log"; then echo "H_E2E_ARGS=--no-sandbox" >> "$GITHUB_ENV"; fi
+
+      - name: H! Clip speech engine with Arabic folder names (Windows)
+        # A user folder like C:\Users\حسين is common. The engine gets the model and audio paths
+        # from there; this runs it straight, with Arabic paths and with plain ones.
+        if: steps.want.outputs.go == '1' && matrix.app == 'H-Clip' && runner.os == 'Windows'
+        run: |
+          set +e
+          w=$(find "/c/برامج تجربة/H-Clip" -name 'whisper-cli.exe' | head -1); echo "engine: $w"
+          ar="/c/Users/حسين تجربة/AppData/Local/Temp/نموذج تجربة"; en="$RUNNER_TEMP/plain"; mkdir -p "$ar" "$en"
+          curl -sSfL --retry 5 -o "$en/tiny.bin" https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin
+          curl -sSfL --retry 5 -o "$en/jfk.wav" "https://raw.githubusercontent.com/ggml-org/whisper.cpp/$WHISPER_TAG/samples/jfk.wav"
+          cp "$en/tiny.bin" "$en/jfk.wav" "$ar/"
+          for d in "$en" "$ar"; do
+            echo "=== model and audio in: $d"
+            "$w" -m "$(cygpath -w "$d/tiny.bin")" -f "$(cygpath -w "$d/jfk.wav")" -l en -np 2>&1 | tail -12; echo "exit code: ${PIPESTATUS[0]}"
+          done
+          exit 0
 
       # ---------- test files ----------
       - name: Real Arabic speech for H! Clip (FLEURS)
