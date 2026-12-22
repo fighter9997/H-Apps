@@ -7,6 +7,8 @@ use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextPar
 
 /// A spoken "شكرا" has about half a second of voice; noise has much less.
 const MIN_VOICE_FOR_FILLER_MS: u32 = 240;
+/// Longest piece of a long dictation that Whisper hears in one go (its window is 30 s).
+const LONG_PIECE_SECS: f32 = 25.0;
 
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
@@ -141,16 +143,66 @@ impl Engine {
         if audio::is_silent(samples16k, audio::WHISPER_RATE) {
             return Ok(empty(&o.language));
         }
-        let samples = audio::pad_to_min(samples16k.to_vec(), audio::WHISPER_RATE, 1100);
         let mut state = self
             .ctx
             .create_state()
             .map_err(|e| EngineError::Run(e.to_string()))?;
         let threads = o.threads.max(1);
+        // Whisper hears 30 seconds at a time. A long dictation is cut at its
+        // pauses into pieces shorter than that, and each piece is heard on its
+        // own; in one go, whole stretches of a two-minute dictation were lost.
+        let pieces = audio::split_long(samples16k, audio::WHISPER_RATE, LONG_PIECE_SECS);
+        let mut lang: Option<String> = None;
+        let (mut raws, mut outs) = (Vec::new(), Vec::new());
+        let (mut detect_ms, mut detect_note) = (0, String::new());
+        for piece in pieces {
+            let samples = audio::pad_to_min(piece.to_vec(), audio::WHISPER_RATE, 1100);
+            let (l, raw, out) = match &lang {
+                // Later pieces keep the language of the first one.
+                Some(l) => {
+                    let (raw, out) = self.decode(&mut state, &samples, l, o, threads)?;
+                    (l.clone(), raw, out)
+                }
+                None => {
+                    let (l, raw, out, ms, note) =
+                        self.first_piece(&mut state, &samples, o, threads)?;
+                    detect_ms = ms;
+                    detect_note = note;
+                    (l, raw, out)
+                }
+            };
+            lang = Some(l);
+            raws.push(raw);
+            if !out.is_empty() {
+                outs.push(out);
+            }
+        }
+        let lang = lang.unwrap_or_else(|| o.language.clone());
+        let raw = raws.join(" ").trim().to_string();
+        let out = outs.join(" ");
+        Ok(Transcript {
+            text: out,
+            raw,
+            language: lang,
+            audio_secs,
+            elapsed_ms: start.elapsed().as_millis(),
+            detect_ms,
+            detect_note,
+        })
+    }
 
-        let auto = o.language == "auto" && self.is_multilingual();
+    /// The first piece: picks the language (for "auto") and hears it.
+    /// Returns (language, raw, cleaned, detection ms, detection note).
+    fn first_piece(
+        &self,
+        state: &mut whisper_rs::WhisperState,
+        samples: &[f32],
+        o: &Options,
+        threads: usize,
+    ) -> Result<(String, String, String, u128, String), EngineError> {
         let mut detect_note = String::new();
         let mut detect_ms = 0;
+        let auto = o.language == "auto" && self.is_multilingual();
         let (lang, raw, out) = if auto {
             // Decode in the likely language first, then read the language
             // from the same encoder pass. Only if it was the wrong guess do
@@ -163,16 +215,14 @@ impl Engine {
                 .filter(|g| o.auto_languages.is_empty() || o.auto_languages.contains(g))
                 .or_else(|| o.auto_languages.first().cloned())
                 .unwrap_or_else(|| "en".into());
-            let first = self.decode(&mut state, &samples, &guess, o, threads)?;
+            let first = self.decode(state, samples, &guess, o, threads)?;
             let t = Instant::now();
-            let (picked, note) =
-                match self.language_of_last_pass(&mut state, &o.auto_languages, threads) {
-                    Ok(x) => x,
-                    // Fall back to Whisper's own (slower) detection.
-                    Err(_) => {
-                        self.pick_language(&mut state, &samples, &o.auto_languages, threads)?
-                    }
-                };
+            let (picked, note) = match self.language_of_last_pass(state, &o.auto_languages, threads)
+            {
+                Ok(x) => x,
+                // Fall back to Whisper's own (slower) detection.
+                Err(_) => self.pick_language(state, samples, &o.auto_languages, threads)?,
+            };
             detect_ms = t.elapsed().as_millis();
             detect_note = format!("guess={guess} {note}");
             if let Ok(mut g) = self.last_lang.lock() {
@@ -181,7 +231,7 @@ impl Engine {
             if picked == guess {
                 (guess, first.0, first.1)
             } else {
-                let again = self.decode(&mut state, &samples, &picked, o, threads)?;
+                let again = self.decode(state, samples, &picked, o, threads)?;
                 (picked, again.0, again.1)
             }
         } else {
@@ -190,18 +240,11 @@ impl Engine {
             } else {
                 "en".to_string()
             };
-            let (raw, out) = self.decode(&mut state, &samples, &lang, o, threads)?;
+            let (raw, out) = self.decode(state, samples, &lang, o, threads)?;
             (lang, raw, out)
         };
-        Ok(Transcript {
-            text: out,
-            raw,
-            language: lang,
-            audio_secs,
-            elapsed_ms: start.elapsed().as_millis(),
-            detect_ms,
-            detect_note,
-        })
+
+        Ok((lang, raw, out, detect_ms, detect_note))
     }
 
     /// Run Whisper in `lang`; returns (raw text, cleaned text).

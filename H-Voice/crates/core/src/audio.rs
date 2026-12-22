@@ -208,6 +208,39 @@ pub fn speech_bounds(samples: &[f32], rate: u32, threshold: f32) -> Option<(usiz
     }
 }
 
+/// A stretch at least this long above the background counts as a voice.
+const VOICE_RUN_MS: usize = 300;
+
+/// Start of the first and end of the last run of 30 ms windows above
+/// `threshold` that lasts at least `run_ms`.
+fn long_runs_bounds(
+    samples: &[f32],
+    rate: u32,
+    threshold: f32,
+    run_ms: usize,
+) -> Option<(usize, usize)> {
+    let win = window(rate);
+    let need = (run_ms / 30).max(1);
+    let (mut first, mut last) = (None, None);
+    let mut run_start = 0;
+    let mut run = 0;
+    for (i, chunk) in samples.chunks(win).enumerate() {
+        if rms(chunk) >= threshold {
+            if run == 0 {
+                run_start = i;
+            }
+            run += 1;
+            if run >= need {
+                first.get_or_insert(run_start * win);
+                last = Some((i * win + chunk.len()).min(samples.len()));
+            }
+        } else {
+            run = 0;
+        }
+    }
+    first.zip(last)
+}
+
 /// Cut leading and trailing silence, keeping `pad_ms` around the speech.
 /// Returns nothing for a silent clip.
 pub fn trim_silence(samples: &[f32], rate: u32, pad_ms: u32) -> Vec<f32> {
@@ -225,12 +258,52 @@ pub fn trim_silence(samples: &[f32], rate: u32, pad_ms: u32) -> Vec<f32> {
     match speech_bounds(samples, rate, threshold) {
         None => Vec::new(),
         Some((a, b)) => {
+            // A quieter voice before or after (a second speaker, or the same
+            // person further from the mic) is kept too when it stands out from
+            // the background for a while; a click or a far-off knock does not.
+            let quiet = (floor * SPEECH_OVER_FLOOR).max(SILENCE_RMS / 4.0);
+            let (a, b) = match long_runs_bounds(samples, rate, quiet, VOICE_RUN_MS) {
+                Some((qa, qb)) if quiet < threshold => (a.min(qa), b.max(qb)),
+                _ => (a, b),
+            };
             let pad = (rate as usize) * pad_ms as usize / 1000;
             let start = a.saturating_sub(pad);
             let end = (b + pad).min(samples.len());
             samples[start..end].to_vec()
         }
     }
+}
+
+/// Cuts a long clip into pieces of at most `max_secs`, each cut at the
+/// quietest 30 ms in the last third of its piece (a pause between words), so
+/// no word is split. A clip that fits is one piece.
+pub fn split_long(samples: &[f32], rate: u32, max_secs: f32) -> Vec<&[f32]> {
+    let max = (rate as f32 * max_secs) as usize;
+    let win = window(rate);
+    let mut out = Vec::new();
+    let mut rest = samples;
+    while rest.len() > max {
+        let from = max * 2 / 3;
+        let mut best = max;
+        let mut best_level = f32::MAX;
+        let mut i = from;
+        while i + win <= max {
+            let l = rms(&rest[i..i + win]);
+            // Ties go to the later cut, for longer pieces.
+            if l <= best_level {
+                best_level = l;
+                best = i + win / 2;
+            }
+            i += win;
+        }
+        let (a, b) = rest.split_at(best);
+        out.push(a);
+        rest = b;
+    }
+    if !rest.is_empty() || out.is_empty() {
+        out.push(rest);
+    }
+    out
 }
 
 /// Whisper needs at least one second of audio to work well. Pad short
@@ -284,6 +357,51 @@ mod tests {
         (0..n)
             .map(|i| amp * (2.0 * std::f32::consts::PI * freq * i as f32 / rate as f32).sin())
             .collect()
+    }
+
+    #[test]
+    fn a_quiet_speaker_at_the_end_is_not_trimmed() {
+        let r = WHISPER_RATE;
+        let gap = vec![0.0f32; (r as f32 * 0.8) as usize];
+        let mut s = Vec::new();
+        for _ in 0..6 {
+            s.extend(sine(200.0, r, 4.0, 0.3));
+            s.extend(&gap);
+        }
+        // 15 seconds of someone 40 times quieter, then the clip ends.
+        s.extend(sine(200.0, r, 15.0, 0.3 / 40.0));
+        let t = trim_silence(&s, r, 0);
+        assert!(
+            t.len() as f32 / r as f32 > 43.0,
+            "{} s kept",
+            t.len() as f32 / r as f32
+        );
+    }
+
+    #[test]
+    fn long_clips_are_cut_at_pauses() {
+        let r = WHISPER_RATE;
+        let mut s = Vec::new();
+        let mut pauses = Vec::new();
+        for _ in 0..12 {
+            s.extend(sine(200.0, r, 8.0, 0.3));
+            pauses.push(s.len());
+            s.extend(vec![0.0f32; r as usize / 2]);
+        }
+        let parts = split_long(&s, r, 25.0);
+        assert_eq!(parts.iter().map(|p| p.len()).sum::<usize>(), s.len());
+        assert!(parts.iter().all(|p| p.len() as f32 / r as f32 <= 25.0));
+        // Every cut falls inside a pause, not in the middle of sound.
+        let mut at = 0;
+        for p in &parts[..parts.len() - 1] {
+            at += p.len();
+            assert!(
+                pauses.iter().any(|&q| at >= q && at <= q + r as usize / 2),
+                "cut at {at}"
+            );
+        }
+        assert_eq!(split_long(&s[..r as usize * 10], r, 25.0).len(), 1);
+        assert_eq!(split_long(&[], r, 25.0).len(), 1);
     }
 
     #[test]
