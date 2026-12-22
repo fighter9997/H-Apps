@@ -74,7 +74,7 @@ function planExport(opts) {
       const len = part.end - part.start;
       const label = p.file + (parts.length > 1 ? ` part ${i + 1}` : '');
       const output = uniquePath(outDir, safeName(`${base} - ${label}`), '.mp4', taken);
-      let filter = videoFilter({ width: p.width, height: p.height, framing: opts.framing, focusX: opts.focusX, focusY: opts.focusY, fps: outFps(info) });
+      let filter = videoFilter({ width: p.width, height: p.height, framing: opts.framing, focusX: opts.focusX, focusY: opts.focusY, fps: outFps(info), hdr: info.toSdr });
       const files = {};
       const cues = opts.cues && opts.cues.length ? shiftCues(opts.cues, part.start, len) : [];
       if (cues.length) {
@@ -97,7 +97,7 @@ function planExport(opts) {
       seen.add(p.ratio);
       const shape = p.ratio === '16:9' ? { ...p, width: 1280, height: 720 } : p;
       const output = uniquePath(outDir, `${base} - thumbnail ${p.ratio.replace(':', 'x')}`, '.jpg', taken);
-      let filter = videoFilter({ width: shape.width, height: shape.height, framing: opts.framing, focusX: opts.focusX, focusY: opts.focusY });
+      let filter = videoFilter({ width: shape.width, height: shape.height, framing: opts.framing, focusX: opts.focusX, focusY: opts.focusY, hdr: info.toSdr });
       const files = {};
       if (opts.thumbnail.title && opts.thumbnail.title.trim()) {
         files['title.ass'] = titleToAss(opts.thumbnail.title.trim(), shape);
@@ -114,7 +114,7 @@ function planExport(opts) {
 function planPreview({ input, info, platform, framing, focusX, focusY, time, cues, captionSize, output }) {
   const p = getPlatform(platform);
   const half = { ...p, width: 2 * Math.round(p.width / 4), height: 2 * Math.round(p.height / 4) };
-  let filter = videoFilter({ width: half.width, height: half.height, framing, focusX, focusY });
+  let filter = videoFilter({ width: half.width, height: half.height, framing, focusX, focusY, hdr: info.toSdr });
   const files = {};
   const t = Math.min(Math.max(0, Number(time) || 0), Math.max(0, info.duration - 0.05));
   const near = (cues || []).filter((c) => c.end > t).slice(0, 1);

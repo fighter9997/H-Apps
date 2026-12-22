@@ -12,7 +12,17 @@ function clamp01(v) {
   return Math.min(1, Math.max(0, n));
 }
 
-function videoFilter({ width, height, framing = 'blur', focusX = 0.5, focusY = 0.5, barColor = 'black', fps }) {
+// Phone HDR video (HLG on iPhone, PQ on many Android phones) shown as normal
+// video looks grey and washed out. Turn it into normal (SDR, BT.709) colours
+// first. The picture is made smaller first, never larger, so a 4K phone clip
+// costs little more than a normal one on a slow computer.
+function toSdr(W, H) {
+  const w = `trunc(min(iw\\,max(${W}\\,${H}*iw/ih))/2)*2`;
+  return `scale=w='${w}':h=-2,zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,` +
+    'tonemap=tonemap=mobius:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p,';
+}
+
+function videoFilter({ width, height, framing = 'blur', focusX = 0.5, focusY = 0.5, barColor = 'black', fps, hdr = false }) {
   if (!Number.isInteger(width) || !Number.isInteger(height) || width % 2 || height % 2) {
     throw new Error('width and height must be even integers');
   }
@@ -23,18 +33,19 @@ function videoFilter({ width, height, framing = 'blur', focusX = 0.5, focusY = 0
   const cover = `scale=${W}:${H}:force_original_aspect_ratio=increase:force_divisible_by=2`;
   const contain = `scale=${W}:${H}:force_original_aspect_ratio=decrease:force_divisible_by=2`;
   const tail = `setsar=1${fps ? `,fps=${fps}` : ''},format=yuv420p`;
+  const src = `[0:v]${hdr ? toSdr(W, H) : ''}`;
   let chain;
   if (framing === 'crop') {
-    chain = `[0:v]${cover},crop=${W}:${H}:x='(iw-${W})*${fx}':y='(ih-${H})*${fy}',${tail}[v]`;
+    chain = `${src}${cover},crop=${W}:${H}:x='(iw-${W})*${fx}':y='(ih-${H})*${fy}',${tail}[v]`;
   } else if (framing === 'fit') {
     if (!/^[a-zA-Z]+$|^0x[0-9a-fA-F]{6}$/.test(barColor)) throw new Error('bad bar color');
-    chain = `[0:v]${contain},pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=${barColor},${tail}[v]`;
+    chain = `${src}${contain},pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=${barColor},${tail}[v]`;
   } else if (framing === 'blur') {
     // Blur a quarter-size copy: same look, much faster.
     const bw = 2 * Math.round(W / 8);
     const bh = 2 * Math.round(H / 8);
     chain =
-      `[0:v]split=2[bgsrc][fgsrc];` +
+      `${src}split=2[bgsrc][fgsrc];` +
       `[bgsrc]scale=${bw}:${bh}:force_original_aspect_ratio=increase:force_divisible_by=2,` +
       `crop=${bw}:${bh},boxblur=12:3,scale=${W}:${H},setsar=1[bg];` +
       `[fgsrc]${contain},setsar=1[fg];` +
@@ -45,4 +56,4 @@ function videoFilter({ width, height, framing = 'blur', focusX = 0.5, focusY = 0
   return chain;
 }
 
-module.exports = { videoFilter, clamp01 };
+module.exports = { videoFilter, clamp01, toSdr };
