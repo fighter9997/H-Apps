@@ -58,8 +58,10 @@ pub fn serve(model: &Path, gpu: bool, input: impl Read, mut output: impl Write) 
                     return 0;
                 }
                 let samples: Vec<f32> = bytes
-                    .chunks_exact(4)
-                    .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|b| f32::from_le_bytes(*b))
                     .collect();
                 match eng.transcribe(&samples, &r.options) {
                     Ok(t) => serde_json::to_value(&t).unwrap_or_default(),

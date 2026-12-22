@@ -131,15 +131,29 @@ jobs:
         if: always()
         with: { name: "voice-accuracy-${{ matrix.model }}", path: results, retention-days: 14 }
 
+  systems:
+    # Which systems to build on. A push to another branch whose message says
+    # [skip apple silicon] leaves out the Apple silicon Mac, for when GitHub's
+    # Macs are busy; main always builds all three.
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+    steps:
+      - id: m
+        env:
+          MSG: ${{ github.event.head_commit.message }}
+        run: |
+          all='[{"os":"windows-latest","name":"windows"},{"os":"macos-latest","name":"macos-arm64"},{"os":"ubuntu-22.04","name":"linux"}]'
+          if [ "$GITHUB_REF" != refs/heads/main ] && printf '%s' "$MSG" | grep -qi '\[skip apple silicon\]'; then
+            all='[{"os":"windows-latest","name":"windows"},{"os":"ubuntu-22.04","name":"linux"}]'
+          fi
+          echo "matrix={\"include\":$all}" >> "$GITHUB_OUTPUT"
+
   build:
-    needs: [unit, data]
+    needs: [unit, data, systems]
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - { os: windows-latest, name: windows }
-          - { os: macos-latest, name: macos-arm64 }
-          - { os: ubuntu-22.04, name: linux }
+      matrix: ${{ fromJSON(needs.systems.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
