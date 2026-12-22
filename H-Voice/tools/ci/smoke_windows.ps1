@@ -70,6 +70,37 @@ if ($got -like "*Hello H! Voice*") {
   else { Write-Host "paste with Arabic keyboard ok" }
 }
 
+Write-Host "== the clipboard gets copied files and pictures back, not only text"
+# Someone who copied a file or a screenshot and then dictates must still find
+# it on the clipboard afterwards.
+function ClipProbe($mode, $path, $out) {
+  $a = @("-NoProfile", "-STA", "-File", "$PSScriptRoot\clip_probe.ps1", "-Mode", $mode)
+  if ($path) { $a += @("-Path", $path) }
+  if ($out) { $a += @("-Out", $out) }
+  Start-Process -FilePath "powershell" -ArgumentList $a -Wait -WindowStyle Hidden | Out-Null
+}
+$keepFile = Join-Path $Out "copied-report.txt"
+"a file the user copied" | Out-File $keepFile -Encoding UTF8
+$probe = Join-Path $Out "clip-probe.txt"
+$boxKeep = Join-Path $Out "box-keep.txt"
+$target = Start-Process -FilePath "powershell" -ArgumentList "-NoProfile", "-STA", "-File", "$PSScriptRoot\paste_target.ps1", "-Out", $boxKeep -PassThru
+Start-Sleep -Seconds 4
+ClipProbe "set-files" $keepFile ""
+$x = SelfTest "paste-keeps-files" @("paste", "--text", "x", "--delay-ms", "300", "--restore")
+ClipProbe "get-files" "" $probe
+$filesAfter = if (Test-Path $probe) { Get-Content $probe -Raw -Encoding UTF8 } else { "" }
+ClipProbe "set-image" "" ""
+$x = SelfTest "paste-keeps-image" @("paste", "--text", "x", "--delay-ms", "300", "--restore")
+ClipProbe "get-image" "" $probe
+$imageAfter = if (Test-Path $probe) { Get-Content $probe -Raw -Encoding UTF8 } else { "" }
+Stop-Process -Id $target.Id -ErrorAction SilentlyContinue
+Write-Host "files after: [$filesAfter]  picture after: [$imageAfter]"
+if ($got -like "*Hello H! Voice*") {
+  if ($filesAfter -notlike "*copied-report.txt*") { Write-Host "FAIL: a copied file was lost from the clipboard after a paste"; $fail = 1 }
+  elseif ($imageAfter -ne "8x6") { Write-Host "FAIL: a copied picture was lost from the clipboard after a paste ($imageAfter)"; $fail = 1 }
+  else { Write-Host "copied files and pictures kept ok" }
+}
+
 Write-Host "== start the app and keep it running 15 s"
 $app = Start-Process -FilePath $exe.FullName -PassThru
 Start-Sleep -Seconds 15

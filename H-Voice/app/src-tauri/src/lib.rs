@@ -89,8 +89,30 @@ pub struct AppState {
     paths: Paths,
     download_cancel: Mutex<Option<Arc<AtomicBool>>>,
     shortcut_error: Mutex<Option<String>>,
-    /// Model files already checked in a separate process: (path, size, modified) -> GPU works.
-    checked: Mutex<std::collections::HashMap<ModelKey, Result<bool, String>>>,
+    /// Model files that passed the check in a separate process:
+    /// ((path, size, modified), GPU wanted) -> GPU works.
+    checked: Mutex<std::collections::HashMap<(ModelKey, bool), bool>>,
+    /// Whether a tray icon is on screen to bring the window back.
+    tray_shown: AtomicBool,
+}
+
+/// Runs `check` once for a model file and GPU choice and remembers it, but
+/// only when it passed. A failed check can come from something that passes
+/// (little free memory, an antivirus stopping the check for a moment), and
+/// remembering it made every dictation fail until the app was restarted. The
+/// GPU choice is part of the key: a check made with the GPU off said nothing
+/// about the GPU, and kept it off after the user turned it on.
+fn checked_once<K: std::hash::Hash + Eq>(
+    cache: &Mutex<std::collections::HashMap<K, bool>>,
+    key: K,
+    check: impl FnOnce() -> Result<bool, String>,
+) -> Result<bool, String> {
+    if let Some(gpu) = cache.lock().unwrap().get(&key) {
+        return Ok(*gpu);
+    }
+    let gpu = check()?;
+    cache.lock().unwrap().insert(key, gpu);
+    Ok(gpu)
 }
 
 /// Try loading the model in a child process. Returns whether the GPU can be
@@ -156,16 +178,9 @@ impl AppState {
         let want_gpu = self.settings.lock().unwrap().use_gpu;
         let mut g = self.engine.lock().unwrap();
         let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
-        let key = (path.clone(), meta.len(), meta.modified().ok());
-        let cached = self.checked.lock().unwrap().get(&key).cloned();
-        let gpu = match cached {
-            Some(r) => r?,
-            None => {
-                let r = check_model_in_child(&path, want_gpu);
-                self.checked.lock().unwrap().insert(key, r.clone());
-                r?
-            }
-        } && want_gpu;
+        let key = ((path.clone(), meta.len(), meta.modified().ok()), want_gpu);
+        let gpu =
+            checked_once(&self.checked, key, || check_model_in_child(&path, want_gpu))? && want_gpu;
         if let Some((p, gg, e)) = g.as_ref() {
             if *p == path && *gg == gpu {
                 return Ok(e.clone());
@@ -561,6 +576,24 @@ fn register_shortcut(app: &AppHandle) -> Result<(), String> {
     r
 }
 
+/// Whether the desktop shows tray icons. GNOME shows none unless an extension
+/// adds them (Fedora, Debian): the icon is made but never seen, and an app
+/// started at login stayed invisible with no way to open its window.
+#[cfg(target_os = "linux")]
+fn desktop_has_tray() -> bool {
+    let has = || -> zbus::Result<bool> {
+        let c = zbus::blocking::Connection::session()?;
+        let p = zbus::blocking::fdo::DBusProxy::new(&c)?;
+        Ok(p.name_has_owner("org.kde.StatusNotifierWatcher".try_into()?)?)
+    };
+    has().unwrap_or(false)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn desktop_has_tray() -> bool {
+    true
+}
+
 fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
@@ -749,8 +782,17 @@ async fn test_mic(app: AppHandle) -> Result<f32, String> {
         peak = peak.max(l);
         let _ = app.emit("level", l);
     }
-    let _ = st.recorder.stop();
+    if mic_test_may_stop(*st.phase.lock().unwrap()) {
+        let _ = st.recorder.stop();
+    }
     Ok(peak)
+}
+
+/// A dictation started with the shortcut during the 3-second mic test takes
+/// the microphone over. Stopping it then threw that dictation's audio away
+/// ("no audio"), so the test stops the microphone only when nothing else uses it.
+fn mic_test_may_stop(phase: Phase) -> bool {
+    phase == Phase::Idle
 }
 
 #[tauri::command]
@@ -818,6 +860,7 @@ pub fn run() {
                 download_cancel: Mutex::new(None),
                 shortcut_error: Mutex::new(None),
                 checked: Mutex::new(Default::default()),
+                tray_shown: AtomicBool::new(false),
             });
             let ah = app.handle().clone();
             if let Err(e) = register_shortcut(&ah) {
@@ -843,11 +886,27 @@ pub fn run() {
             if let Some(icon) = app.default_window_icon() {
                 tray = tray.icon(icon.clone());
             }
-            tray.build(app)?;
+            // A desktop without a tray must not stop the app from starting
+            // (on Linux a missing tray library panics), and the window is then
+            // the only way in, so it is shown even when started at login.
+            let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| tray.build(app)));
+            let tray_shown = match built {
+                Ok(Ok(_)) => desktop_has_tray(),
+                Ok(Err(e)) => {
+                    eprintln!("h-voice: no tray icon: {e}");
+                    false
+                }
+                Err(_) => {
+                    eprintln!("h-voice: no tray icon: the tray library is missing");
+                    false
+                }
+            };
+            let st = app.state::<AppState>();
+            st.tray_shown.store(tray_shown, Ordering::SeqCst);
 
             let background = std::env::args().any(|a| a == "--background");
-            let st = app.state::<AppState>();
             if !background
+                || !tray_shown
                 || st.model_file().is_none()
                 || st.shortcut_error.lock().unwrap().is_some()
             {
@@ -858,10 +917,21 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             // Closing the settings window keeps H! Voice running in the tray.
+            // With no tray icon, it goes down to the taskbar instead, so the
+            // user can still find it.
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "main" {
                     api.prevent_close();
-                    let _ = window.hide();
+                    let tray = window
+                        .app_handle()
+                        .state::<AppState>()
+                        .tray_shown
+                        .load(Ordering::SeqCst);
+                    let _ = if tray {
+                        window.hide()
+                    } else {
+                        window.minimize()
+                    };
                 }
             }
         })
@@ -871,6 +941,39 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_mic_test_leaves_a_dictation_that_started_meanwhile_alone() {
+        use hvoice_core::session::Phase;
+        assert!(super::mic_test_may_stop(Phase::Idle));
+        for p in [Phase::Recording, Phase::HandsFree, Phase::Working] {
+            assert!(!super::mic_test_may_stop(p), "{p:?}");
+        }
+    }
+
+    #[test]
+    fn a_failed_model_check_is_tried_again_and_the_gpu_choice_counts() {
+        let cache = std::sync::Mutex::new(std::collections::HashMap::new());
+        let mut runs = 0;
+        let r = super::checked_once(&cache, ("m", false), || {
+            runs += 1;
+            Err("child stopped".to_string())
+        });
+        assert!(r.is_err());
+        // The next dictation checks again instead of failing until a restart.
+        let r = super::checked_once(&cache, ("m", false), || {
+            runs += 1;
+            Ok(false)
+        });
+        assert_eq!(r, Ok(false));
+        assert_eq!(runs, 2);
+        // A good result is remembered...
+        let r = super::checked_once(&cache, ("m", false), || panic!("checked again"));
+        assert_eq!(r, Ok(false));
+        // ...but turning the GPU on checks the GPU.
+        let r = super::checked_once(&cache, ("m", true), || Ok(true));
+        assert_eq!(r, Ok(true));
+    }
+
     #[test]
     fn after_a_panic_the_app_still_goes_back_to_ready() {
         let mut finished = None;

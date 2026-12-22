@@ -38,6 +38,91 @@ impl ClipboardKeeper {
     pub fn set(&self, text: &str) -> Result<(), String> {
         self.with(|c| c.set_text(text.to_string()))
     }
+    /// Whatever the user has copied: files, formatted text, plain text or a
+    /// picture. Asking only for text lost a copied screenshot or file when
+    /// the clipboard was put back after a paste.
+    fn save(&self) -> Saved {
+        let files = self.with(|c| c.get().file_list()).ok();
+        let html = self.with(|c| c.get().html()).ok();
+        let text = self.get();
+        let wants_image = files.as_ref().is_none_or(|f| f.is_empty())
+            && html.as_ref().is_none_or(|h| h.is_empty())
+            && text.as_ref().is_none_or(|t| t.is_empty());
+        let image = if wants_image {
+            self.with(|c| c.get_image()).ok()
+        } else {
+            None
+        };
+        Saved::pick(files, html, text, image)
+    }
+    fn put_back(&self, saved: Saved) -> Result<(), String> {
+        match saved {
+            Saved::Nothing => Ok(()),
+            Saved::Files(f) => self.with(|c| c.set().file_list(&f)),
+            Saved::Html { html, text } => self.with(|c| c.set().html(html, text)),
+            Saved::Text(t) => self.set(&t),
+            Saved::Image(i) => self.with(|c| c.set_image(i)),
+        }
+    }
+}
+
+/// What was on the clipboard before we pasted, to put back afterwards.
+#[derive(Debug)]
+enum Saved {
+    Nothing,
+    Files(Vec<std::path::PathBuf>),
+    Html { html: String, text: Option<String> },
+    Text(String),
+    Image(arboard::ImageData<'static>),
+}
+
+impl Saved {
+    /// Copied files first (Explorer and Finder also offer their names as
+    /// text), then formatted text with its plain version, then plain text,
+    /// then a picture.
+    fn pick(
+        files: Option<Vec<std::path::PathBuf>>,
+        html: Option<String>,
+        text: Option<String>,
+        image: Option<arboard::ImageData<'static>>,
+    ) -> Saved {
+        let text = text.filter(|t| !t.is_empty());
+        if let Some(f) = files.filter(|f| !f.is_empty()) {
+            return Saved::Files(f);
+        }
+        if let Some(h) = html.map(|h| html_fragment(&h)).filter(|h| !h.is_empty()) {
+            return Saved::Html { html: h, text };
+        }
+        if let Some(t) = text {
+            return Saved::Text(t);
+        }
+        match image {
+            Some(i) if i.width > 0 && i.height > 0 => Saved::Image(i),
+            _ => Saved::Nothing,
+        }
+    }
+}
+
+/// Windows keeps HTML on the clipboard with a header ("Version:0.9
+/// StartHTML:..."). Putting that back as it is would wrap it a second time,
+/// so keep only the part that was copied.
+fn html_fragment(h: &str) -> String {
+    if !h.starts_with("Version:") {
+        return h.to_string();
+    }
+    let num = |key: &str| -> Option<usize> {
+        let at = h.find(key)? + key.len();
+        let digits: String = h[at..].chars().take_while(|c| c.is_ascii_digit()).collect();
+        digits.parse().ok()
+    };
+    match (num("StartFragment:"), num("EndFragment:")) {
+        (Some(a), Some(b))
+            if a <= b && b <= h.len() && h.is_char_boundary(a) && h.is_char_boundary(b) =>
+        {
+            h[a..b].to_string()
+        }
+        _ => h.to_string(),
+    }
 }
 
 /// The V key by its place on the keyboard, not by the letter it types. With
@@ -92,7 +177,7 @@ pub fn deliver(
             Ok(Delivered::Typed)
         }
         Output::Paste => {
-            let previous = if restore { cb.get() } else { None };
+            let previous = if restore { cb.save() } else { Saved::Nothing };
             cb.set(text)?;
             let pasted = (|| -> Result<(), String> {
                 let mut e = Enigo::new(&EnigoSettings::default()).map_err(|e| e.to_string())?;
@@ -111,14 +196,69 @@ pub fn deliver(
                 eprintln!("paste failed, text left in clipboard: {err}");
                 return Ok(Delivered::Copied);
             }
-            if let Some(prev) = previous {
-                // Give the app time to read the clipboard before we put the old text back.
+            if !matches!(previous, Saved::Nothing) {
+                // Give the app time to read the clipboard before we put the old content back.
                 // A busy app on a slow computer can take most of a second to get to the
-                // paste, and then it would paste the old text instead.
+                // paste, and then it would paste the old content instead.
                 std::thread::sleep(Duration::from_millis(1000));
-                let _ = cb.set(&prev);
+                if let Err(e) = cb.put_back(previous) {
+                    eprintln!("h-voice: could not put the clipboard back: {e}");
+                }
             }
             Ok(Delivered::Pasted)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::borrow::Cow;
+    use std::path::PathBuf;
+
+    fn img() -> arboard::ImageData<'static> {
+        arboard::ImageData {
+            width: 1,
+            height: 1,
+            bytes: Cow::Owned(vec![255, 0, 0, 255]),
+        }
+    }
+
+    #[test]
+    fn copied_files_and_pictures_are_kept_not_only_text() {
+        let f = vec![PathBuf::from("C:/Users/me/report.pdf")];
+        let s = Saved::pick(Some(f.clone()), None, Some("report.pdf".into()), None);
+        assert!(matches!(s, Saved::Files(x) if x == f));
+        let s = Saved::pick(None, None, None, Some(img()));
+        assert!(matches!(s, Saved::Image(i) if i.width == 1));
+        let s = Saved::pick(
+            None,
+            Some("<b>hi</b>".into()),
+            Some("hi".into()),
+            Some(img()),
+        );
+        assert!(
+            matches!(s, Saved::Html { html, text } if html == "<b>hi</b>" && text.as_deref() == Some("hi"))
+        );
+        let s = Saved::pick(Some(vec![]), Some(String::new()), Some("old".into()), None);
+        assert!(matches!(s, Saved::Text(t) if t == "old"));
+        assert!(matches!(
+            Saved::pick(None, None, Some(String::new()), None),
+            Saved::Nothing
+        ));
+    }
+
+    #[test]
+    fn windows_html_header_is_not_put_back_twice() {
+        let body = "<html><body><!--StartFragment--><b>hi</b><!--EndFragment--></body></html>";
+        let head = "Version:0.9\r\nStartHTML:0000000000\r\nEndHTML:0000000000\r\nStartFragment:FFFFFFFFFF\r\nEndFragment:EEEEEEEEEE\r\n";
+        let start = head.len() + body.find("<b>").unwrap();
+        let end = head.len() + body.find("<!--EndFragment").unwrap();
+        let h = head
+            .replace("FFFFFFFFFF", &format!("{start:010}"))
+            .replace("EEEEEEEEEE", &format!("{end:010}"))
+            + body;
+        assert_eq!(html_fragment(&h), "<b>hi</b>");
+        assert_eq!(html_fragment("<b>hi</b>"), "<b>hi</b>");
     }
 }

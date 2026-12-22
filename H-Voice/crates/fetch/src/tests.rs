@@ -305,3 +305,41 @@ async fn no_server_at_all() {
     let (r, _) = run("http://127.0.0.1:9/model.bin", dir.path(), m, o).await;
     assert!(r.unwrap_err().contains("connect"));
 }
+
+#[tokio::test]
+async fn file_held_for_a_moment_at_the_end_still_becomes_the_model() {
+    // On Windows an antivirus often holds a file it has just seen written, and
+    // the last step (renaming .part to the model) fails for a moment. Here the
+    // final name is blocked by a folder that goes away after half a second.
+    let (data, m) = model(LEN);
+    let srv = serve(data.clone(), vec![]).await;
+    let dir = tempfile::tempdir().unwrap();
+    let target = model_path(dir.path(), m);
+    std::fs::create_dir_all(target.join("held")).unwrap();
+    let t2 = target.clone();
+    let freed = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        std::fs::remove_dir_all(&t2).unwrap();
+    });
+    let (r, _) = run(&srv.url, dir.path(), m, quick()).await;
+    freed.await.unwrap();
+    assert_eq!(std::fs::read(r.unwrap()).unwrap(), *data);
+    assert!(!part_path(dir.path(), m).exists());
+}
+
+#[tokio::test]
+async fn file_held_for_good_gives_an_error_and_keeps_the_download() {
+    let (data, m) = model(LEN);
+    let srv = serve(data, vec![]).await;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(model_path(dir.path(), m).join("held")).unwrap();
+    let started = std::time::Instant::now();
+    let (r, _) = run(&srv.url, dir.path(), m, quick()).await;
+    assert!(r.is_err());
+    // It gives up after a few seconds, and the checked download stays for next time.
+    assert!(started.elapsed() < Duration::from_secs(20));
+    assert_eq!(
+        std::fs::metadata(part_path(dir.path(), m)).unwrap().len(),
+        LEN as u64
+    );
+}

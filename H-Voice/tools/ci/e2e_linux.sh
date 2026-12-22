@@ -49,6 +49,16 @@ applog() { grep -v -E "^ALSA|dbus-daemon|AT-SPI|Jack|jack|Cannot connect" "$OUT/
 size() { wc -c < "$OUT/box.txt" 2>/dev/null || echo 0; }
 fail=0
 
+# This desktop shows no tray icons (nothing owns org.kde.StatusNotifierWatcher
+# on the bus, as on GNOME without an extension). Started at login, the window
+# must still come up, or the app runs with no way to reach it.
+sleep 2
+if xdotool search --onlyvisible --name '^H! Voice$' >/dev/null 2>&1; then
+  echo "window shown on a desktop without a tray: ok"
+else
+  echo "FAIL: started with --background on a desktop without a tray, the window stayed hidden"; fail=1
+fi
+
 echo "== 1. hold the shortcut while speaking"
 focus_box; b=$(size)
 xdotool keydown ctrl+shift+space

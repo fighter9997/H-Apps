@@ -159,10 +159,33 @@ pub async fn fetch_from(
         let _ = tokio::fs::remove_file(&part).await;
         return Err(e.to_string());
     }
-    tokio::fs::rename(&part, &target)
+    rename_when_free(&part, &target)
         .await
         .map_err(|e| e.to_string())?;
     Ok(target)
+}
+
+/// Renames the checked `.part` to the model's name. On Windows an antivirus
+/// often holds a file it has just seen written, and the rename fails for a
+/// moment ("access is denied", "being used by another process"), which threw
+/// away a finished 500 MB download as an error. Tries again for a few seconds;
+/// if it still fails, the `.part` stays, so the next try only renames it.
+async fn rename_when_free(part: &Path, target: &Path) -> std::io::Result<()> {
+    const TRIES: u32 = 20;
+    let mut tries = 0;
+    loop {
+        match tokio::fs::rename(part, target).await {
+            Ok(()) => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(e),
+            Err(e) => {
+                tries += 1;
+                if tries >= TRIES {
+                    return Err(e);
+                }
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        }
+    }
 }
 
 async fn file_len(p: &Path) -> u64 {
