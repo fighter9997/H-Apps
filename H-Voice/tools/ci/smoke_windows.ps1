@@ -21,6 +21,12 @@ function SelfTest($name, $argList) {
 }
 
 $x = SelfTest "info" @("info"); if ($x[0] -ne 0) { $fail = 1 }
+if (-not $x[1].result.compat_engine) { Write-Host "FAIL: the engine for processors without AVX2 is not installed"; $fail = 1 }
+# The path a processor without AVX2 takes: the separate engine process.
+$env:H_VOICE_TEST_OLD_CPU = "1"
+$x = SelfTest "old-cpu" @("transcribe", "--model", $Model, "--wav", $WavEn, "--lang", "auto")
+Remove-Item Env:H_VOICE_TEST_OLD_CPU
+if ($x[0] -ne 0 -or -not $x[1].result.text -or $x[1].result.engine -notlike "any processor*") { Write-Host "FAIL: transcription with the engine for any processor"; $fail = 1 }
 $x = SelfTest "load" @("load", "--model", $Model); if ($x[0] -ne 0) { $fail = 1 }
 $x = SelfTest "en" @("transcribe", "--model", $Model, "--wav", $WavEn, "--lang", "auto")
 if ($x[0] -ne 0 -or -not $x[1].result.text) { Write-Host "FAIL: English transcription"; $fail = 1 }

@@ -13,6 +13,7 @@ fn usage() -> ExitCode {
   hvoice-cli hash FILE
   hvoice-cli verify FILE   (checks a downloaded model against the app's list)
   hvoice-cli models
+  hvoice-cli serve --model FILE [--cpu]   (the app's engine for processors without AVX2; see hvoice_core::serve)
   hvoice-cli download MODEL_ID --dir DIR [--stall SECS]   (the app's own downloader, for tests on a bad line)"
     );
     ExitCode::from(2)
@@ -98,6 +99,19 @@ fn main() -> ExitCode {
     let cmd = all.remove(0);
     let mut a = Args { rest: all };
     match cmd.as_str() {
+        "serve" => {
+            let Some(model) = a.value("--model") else {
+                return usage();
+            };
+            let gpu = !a.flag("--cpu");
+            let code = hvoice_core::serve::serve(
+                Path::new(&model),
+                gpu,
+                std::io::stdin().lock(),
+                std::io::stdout().lock(),
+            );
+            ExitCode::from(code as u8)
+        }
         "models" => {
             for m in models::MODELS {
                 println!("{}\t{}\t{} MB\t{}", m.id, m.file, m.size_mb, models::url(m));

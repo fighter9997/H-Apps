@@ -13,7 +13,7 @@ pub enum EngineError {
     Run(String),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Options {
     /// "auto" or a language code.
     pub language: String,
@@ -44,7 +44,7 @@ impl Default for Options {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Transcript {
     /// Text ready to type.
     pub text: String,

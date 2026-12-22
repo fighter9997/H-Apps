@@ -6,8 +6,9 @@ mod output;
 mod recorder;
 pub mod selftest;
 
-use hvoice_core::engine::{Engine, Options};
+use hvoice_core::engine::{Engine, EngineError, Options, Transcript};
 use hvoice_core::models::{self, ModelInfo};
+use hvoice_core::serve::Remote;
 use hvoice_core::session::{self, Action, Event, Phase};
 use hvoice_core::settings::{Mode, Settings};
 use output::ClipboardKeeper;
@@ -41,13 +42,48 @@ pub struct Paths {
 /// A model file as (path, size, last modified).
 type ModelKey = (PathBuf, u64, Option<std::time::SystemTime>);
 
+/// The speech engine: inside the app, or, on processors without AVX2, the
+/// copy built for any processor running as a child (see hvoice_core::serve).
+pub enum Speech {
+    Local(Engine),
+    Child(Remote),
+}
+
+impl Speech {
+    fn transcribe(&self, samples: &[f32], o: &Options) -> Result<Transcript, EngineError> {
+        match self {
+            Speech::Local(e) => e.transcribe(samples, o),
+            Speech::Child(r) => r.transcribe(samples, o),
+        }
+    }
+    fn usable(&self) -> bool {
+        match self {
+            Speech::Local(_) => true,
+            Speech::Child(r) => r.alive(),
+        }
+    }
+}
+
+/// The engine built for any processor, shipped next to the app on Windows
+/// and Linux. None when this build has no such file.
+pub fn compat_engine() -> Option<PathBuf> {
+    let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
+    let p = dir.join(format!("hvoice-engine{}", std::env::consts::EXE_SUFFIX));
+    p.is_file().then_some(p)
+}
+
+/// True when this computer can run speech recognition, one way or the other.
+pub fn speech_possible() -> bool {
+    selftest::cpu_supported() || compat_engine().is_some()
+}
+
 pub struct AppState {
     settings: Mutex<Settings>,
     phase: Mutex<Phase>,
     pressed_at: Mutex<Option<Instant>>,
     session_id: AtomicU64,
     recorder: Recorder,
-    engine: Mutex<Option<(PathBuf, bool, Arc<Engine>)>>,
+    engine: Mutex<Option<(PathBuf, bool, Arc<Speech>)>>,
     clipboard: ClipboardKeeper,
     history: Mutex<Vec<HistoryItem>>,
     paths: Paths,
@@ -100,11 +136,23 @@ impl AppState {
         p.exists().then_some(p)
     }
 
-    fn engine(&self) -> Result<Arc<Engine>, String> {
-        if !selftest::cpu_supported() {
-            return Err("cpu".into());
-        }
+    fn engine(&self) -> Result<Arc<Speech>, String> {
         let path = self.model_file().ok_or("no model")?;
+        if !selftest::cpu_supported() {
+            // This processor has no AVX2: use the engine built for any processor.
+            let exe = compat_engine().ok_or("cpu")?;
+            let mut g = self.engine.lock().unwrap();
+            if let Some((p, _, e)) = g.as_ref() {
+                if *p == path && e.usable() {
+                    return Ok(e.clone());
+                }
+            }
+            *g = None;
+            let r = Remote::start(&exe, &path).map_err(|e| e.to_string())?;
+            let e = Arc::new(Speech::Child(r));
+            *g = Some((path, false, e.clone()));
+            return Ok(e);
+        }
         let want_gpu = self.settings.lock().unwrap().use_gpu;
         let mut g = self.engine.lock().unwrap();
         let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
@@ -125,7 +173,7 @@ impl AppState {
         }
         *g = None;
         let e = Engine::load(&path, gpu).map_err(|e| e.to_string())?;
-        let e = Arc::new(e);
+        let e = Arc::new(Speech::Local(e));
         *g = Some((path, gpu, e.clone()));
         Ok(e)
     }
@@ -556,7 +604,7 @@ fn get_state(state: tauri::State<AppState>) -> StateView {
         os: std::env::consts::OS,
         version: env!("CARGO_PKG_VERSION"),
         models_dir: state.paths.models.display().to_string(),
-        cpu_supported: selftest::cpu_supported(),
+        cpu_supported: speech_possible(),
     }
 }
 

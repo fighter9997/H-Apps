@@ -539,7 +539,17 @@ jobs:
       - name: Build the installer from this branch
         if: steps.want.outputs.go == '1' && (inputs.source || 'build') == 'build'
         run: |
-          (cd H-Voice/app && (npm ci || npm install) && npx tauri build)
+          extra=
+          if [ "$RUNNER_OS" != macOS ]; then
+            # Same as voice.yaml: the engine for processors without AVX2 ships next to the app.
+            GGML_AVX=OFF GGML_AVX2=OFF GGML_FMA=OFF GGML_F16C=OFF GGML_BMI2=OFF GGML_SSE42=OFF GGML_AVX512=OFF GGML_AVX_VNNI=OFF \
+              cargo build --release -p hvoice-cli --manifest-path H-Voice/Cargo.toml --target-dir H-Voice/target/compat
+            triple=$(rustc -vV | sed -n 's/^host: //p'); ext=; [ "$RUNNER_OS" = Windows ] && ext=.exe
+            mkdir -p H-Voice/app/src-tauri/binaries
+            cp "H-Voice/target/compat/release/hvoice-cli$ext" "H-Voice/app/src-tauri/binaries/hvoice-engine-$triple$ext"
+            extra='{"bundle":{"externalBin":["binaries/hvoice-engine"]}}'
+          fi
+          (cd H-Voice/app && (npm ci || npm install) && if [ -n "$extra" ]; then npx tauri build --config "$extra"; else npx tauri build; fi)
           find H-Voice/target/release/bundle -type f -name '${{ matrix.asset }}' -exec cp {} "$RUNNER_TEMP/inst/" \;
           ls -l "$RUNNER_TEMP/inst"
           echo "WHAT=H-Voice built from ${GITHUB_REF_NAME} $(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
@@ -557,8 +567,9 @@ jobs:
           Start-Process -FilePath $inst.FullName -ArgumentList '/S', "/D=$dir" -Wait
           Start-Sleep 3
           Get-Process | Where-Object { $_.Path -like "$dir*" } | Stop-Process -Force -ErrorAction SilentlyContinue
-          $exe = Get-ChildItem $dir -Filter '*.exe' | Where-Object { $_.Name -notlike 'uninstall*' } | Select-Object -First 1
+          $exe = Get-Item (Join-Path $dir 'h-voice.exe')
           "installed: $($exe.FullName)"
+          Get-ChildItem $dir | ForEach-Object { "  $($_.Name)" }
           [IO.File]::AppendAllText($env:GITHUB_ENV, "APP_EXE=$($exe.FullName)`n", [Text.UTF8Encoding]::new($false))
       - name: Install (macOS, from the .dmg)
         if: steps.want.outputs.go == '1' && runner.os == 'macOS'
@@ -586,13 +597,26 @@ jobs:
           bash release-gate/firstrun/record.sh start "$PWD/out/screen-H-Voice-${RUNNER_OS}.mkv"
           set +e
           if [ "$RUNNER_OS" = Windows ]; then
-            echo "COND=Windows Server (runner), no GPU, Arabic AppData, installed into C:\\برامج تجربة, full-speed internet, the app's internet blocked for 4 min at 20%" >> "$GITHUB_ENV"
+            cond="Windows Server (runner), no GPU, Arabic AppData, installed into C:\\برامج تجربة, full-speed internet, the app's internet blocked for 4 min at 20%"
+            echo "COND=$cond" >> "$GITHUB_ENV"
             export H_NET_CUT="New-NetFirewallRule -DisplayName h-cut-out -Direction Outbound -Action Block -Program '$APP_EXE' | Out-Null; New-NetFirewallRule -DisplayName h-cut-in -Direction Inbound -Action Block -Program '$APP_EXE' | Out-Null"
             export H_NET_RESTORE="Remove-NetFirewallRule -DisplayName h-cut-out,h-cut-in"
             export H_NET_CUT_S=240 H_VOICE_APP="$APP_EXE"
             tauri-driver --native-driver "$EDGEDRIVER" > out/tauri-driver.log 2>&1 &
             sleep 3
-            node release-gate/firstrun/voice-firstrun.mjs out/voice-firstrun.json; code=$?
+            node release-gate/firstrun/voice-firstrun.mjs out/voice-firstrun.json > out/try1.log 2>&1; code=$?; cat out/try1.log
+            if [ $code != 0 ] && grep -q "DevToolsActivePort" out/try1.log; then
+              # The test driver could not reach the window. With WebView2's own data in
+              # the Arabic profile, msedgedriver can't find the port file; the app itself
+              # drew fine (see the video). Keep only WebView2's data in a plain folder;
+              # settings and models stay in the Arabic profile.
+              taskkill //IM h-voice.exe //F >/dev/null 2>&1; taskkill //IM tauri-driver.exe //F >/dev/null 2>&1; sleep 2
+              export WEBVIEW2_USER_DATA_FOLDER='C:\h-webview2'
+              echo "COND=$cond; WebView2's own data in C:\\h-webview2 so the test driver can attach" >> "$GITHUB_ENV"
+              tauri-driver --native-driver "$EDGEDRIVER" > out/tauri-driver-2.log 2>&1 &
+              sleep 3
+              node release-gate/firstrun/voice-firstrun.mjs out/voice-firstrun.json; code=$?
+            fi
           else
             net=release-gate/firstrun/net-mac.sh
             if sudo bash $net on 2; then line="line to the model host measured at $(sudo bash $net measure) Mbit/s, cut for 4 min at 20%"
@@ -662,9 +686,15 @@ jobs:
         if: steps.enginecache.outputs.cache-hit != 'true'
         working-directory: H-Clip
         run: WORK="$RUNNER_TEMP/eng" tools/build-engines.sh "$WHISPER_TAG" "$LLAMA_TAG" engines/linux-x64
-      - name: H! Voice speech engine and the other apps' parts
+      - name: Linux libraries for the H! Voice app
+        run: sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev libxdo-dev >/dev/null
+      - name: H! Voice (the app, and its engine for any processor) and the other apps' parts
         run: |
-          cargo build --release -q -p hvoice-cli --manifest-path H-Voice/Cargo.toml
+          cargo build --release -q -p h-voice -p hvoice-cli --manifest-path H-Voice/Cargo.toml
+          # The same flags voice.yaml uses for the engine it ships for processors without AVX2.
+          GGML_AVX=OFF GGML_AVX2=OFF GGML_FMA=OFF GGML_F16C=OFF GGML_BMI2=OFF GGML_SSE42=OFF GGML_AVX512=OFF GGML_AVX_VNNI=OFF \
+            cargo build --release -q -p hvoice-cli --manifest-path H-Voice/Cargo.toml --target-dir H-Voice/target/compat
+          cp H-Voice/target/compat/release/hvoice-cli H-Voice/target/release/hvoice-engine
           (cd H-Twins && npm ci --ignore-scripts=false --no-audit --no-fund >/dev/null)
           (cd H-Reframe && npm ci --no-audit --no-fund >/dev/null)
       - name: Run each engine on each old processor
@@ -672,24 +702,30 @@ jobs:
           set +e
           w=$(find H-Clip/engines/linux-x64 -name whisper-cli | head -1); chmod +x "$w" H-Clip/engines/linux-x64/*/llama-server* 2>/dev/null
           ff=$(node -p "require('./H-Reframe/node_modules/ffmpeg-static')")
-          v=H-Voice/target/release/hvoice-cli
+          app=H-Voice/target/release/h-voice
+          compat=H-Voice/target/release/hvoice-engine
           m="$RUNNER_TEMP/m"
-          ok=1
+          res="$RUNNER_TEMP/rows.txt"; : > "$res"; ALSO=
           row() { # name cmd... : passes if the output says the words
             local name="$1"; shift
             local t0=$(date +%s); out=$(timeout 1200 "$@" 2>&1); code=$?
             local s=$(( $(date +%s) - t0 ))
-            if [ $code = 0 ] && echo "$out" | grep -qiE "$EXPECT"; then echo "| $cpu | $name | works | ${s}s |"; else ok=0; echo "| $cpu | $name | FAILS (exit $code) | ${s}s |"; echo "$out" | tail -4 | sed 's/^/    /' >&2; fi
+            if [ $code = 0 ] && echo "$out" | grep -qiE "$EXPECT" && { [ -z "$ALSO" ] || echo "$out" | grep -qiE "$ALSO"; }; then r="works"
+            elif echo "$out" | grep -q "QEMU internal"; then r="no result (the CPU emulator itself crashed)"
+            else r="FAILS (exit $code)"; echo "$out" | tail -4 | sed 's/^/    /' >&2; fi
+            echo "| $cpu | $name | $r | ${s}s |" | tee -a "$res"
           }
           echo "| processor | part | result | time |" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "|---|---|---|---|" | tee -a "$GITHUB_STEP_SUMMARY"
-          for cpu in Westmere SandyBridge Penryn; do
+          # Denverton is the Goldmont core of Celeron N4000 / Pentium Silver laptops: no AVX at all.
+          for cpu in Westmere SandyBridge Denverton Penryn; do
             q="qemu-x86_64 -cpu $cpu"
-            { EXPECT='ask not'; row "H! Clip speech engine" $q "$w" -m "$m/tiny.bin" -f "$m/jfk.wav" -l en -np
-              EXPECT='version'; row "H! Clip language engine (start)" $q "$(find H-Clip/engines/linux-x64 -name llama-server | head -1)" --version
-              EXPECT='ask not'; row "H! Voice speech engine" $q "$v" transcribe --model "$m/tiny.bin" --cpu --lang en "$m/jfk.wav"
-              EXPECT='.'; row "ffmpeg (H! Reframe, H! Clip)" $q "$ff" -hide_banner -loglevel error -y -f lavfi -i testsrc2=s=640x360:r=30 -t 2 -c:v libx264 -pix_fmt yuv420p "$RUNNER_TEMP/o.mp4" -progress -
-              EXPECT='width'; row "photo reading (H! Twins)" $q "$(which node)" -e "require('./H-Twins/node_modules/sharp')({create:{width:64,height:64,channels:3,background:'#f00'}}).png().toBuffer().then(b=>require('./H-Twins/node_modules/sharp')(b).metadata()).then(m=>console.log('width',m.width))"
-            } | tee -a "$GITHUB_STEP_SUMMARY"
+            EXPECT='ask not'; row "H! Clip speech engine" $q "$w" -m "$m/tiny.bin" -f "$m/jfk.wav" -l en -np
+            EXPECT='version'; row "H! Clip language engine (start)" $q "$(find H-Clip/engines/linux-x64 -name llama-server | head -1)" --version
+            EXPECT='ask not'; row "H! Voice engine for any processor" $q "$compat" transcribe --model "$m/tiny.bin" --cpu --lang en "$m/jfk.wav"
+            EXPECT='ask not' ALSO='"engine": "any processor'; row "H! Voice app picks that engine by itself" $q "$app" --self-test transcribe --model "$m/tiny.bin" --wav "$m/jfk.wav" --lang en
+            ALSO=; EXPECT='.'; row "ffmpeg (H! Reframe, H! Clip)" $q "$ff" -hide_banner -loglevel error -y -f lavfi -i testsrc2=s=640x360:r=30 -t 2 -c:v libx264 -pix_fmt yuv420p "$RUNNER_TEMP/o.mp4" -progress -
+            EXPECT='width'; row "photo reading (H! Twins)" $q "$(which node)" -e "require('./H-Twins/node_modules/sharp')({create:{width:64,height:64,channels:3,background:'#f00'}}).png().toBuffer().then(b=>require('./H-Twins/node_modules/sharp')(b).metadata()).then(m=>console.log('width',m.width))"
           done
-          [ $ok = 1 ]
+          cat "$res" >> "$GITHUB_STEP_SUMMARY"
+          ! grep -q "FAILS" "$res"

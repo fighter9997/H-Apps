@@ -440,8 +440,22 @@
     return [...mods, key].join("+");
   }
 
+  // On a slow computer the window can load before the app has finished
+  // starting; then the app isn't ready to answer yet. Ask again for a while
+  // instead of showing a broken window.
+  async function firstState() {
+    for (let i = 0; ; i++) {
+      try {
+        return await invoke("get_state");
+      } catch (e) {
+        if (!/not managed/i.test(String(e)) || i >= 300) throw e;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    }
+  }
+
   bind();
-  invoke("get_state")
+  firstState()
     .then((st) => {
       // First run on this computer: follow the saved setting.
       if (!localStorage.getItem("ui") && st.settings.ui_language) {

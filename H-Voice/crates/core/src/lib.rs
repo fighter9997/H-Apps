@@ -11,5 +11,7 @@ pub mod text;
 
 #[cfg(feature = "whisper")]
 pub mod engine;
+#[cfg(feature = "whisper")]
+pub mod serve;
 
 pub const APP_NAME: &str = "H! Voice";

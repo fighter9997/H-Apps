@@ -47,9 +47,12 @@ try {
     await sleep(1000);
   }
   report.readyMs = Date.now() - t0;
-  const text = await run('return document.body.innerText.trim().length');
+  const body = await run('return document.body.innerText.trim()');
+  const text = body.length;
   log(`window ready after ${report.readyMs} ms, ${text} characters of text`);
   if (text < 20) report.problems.push('the window looks empty');
+  if (/not managed|must call|panicked|undefined/i.test(body)) report.problems.push(`the window shows an internal error: "${body.slice(0, 160)}"`);
+  if (!(await run(`return !!document.getElementById('btn-${ID}')`))) throw new Error('the model list never appeared');
   // A real screenshot of the screen, counted for colours (blank = one or two).
   if (process.env.H_SCREEN_COLOURS) {
     const n = Number(execSync(process.env.H_SCREEN_COLOURS, { shell: SHELL }).toString().trim());

@@ -5,6 +5,7 @@
 use crate::output::{self, ClipboardKeeper};
 use crate::recorder::{self, Recorder};
 use hvoice_core::engine::{Engine, Options};
+use hvoice_core::serve::Remote;
 use hvoice_core::settings::{Output, Settings};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -18,6 +19,10 @@ fn arg(args: &[String], name: &str) -> Option<String> {
 
 /// True when this CPU can run the speech engine as built.
 pub fn cpu_supported() -> bool {
+    // Lets the smoke tests take the path of a processor without AVX2.
+    if std::env::var_os("H_VOICE_TEST_OLD_CPU").is_some() {
+        return false;
+    }
     #[cfg(target_arch = "x86_64")]
     {
         // The release build is compiled for these (GGML_NATIVE=OFF defaults).
@@ -49,9 +54,6 @@ fn read_wav(p: &Path) -> Result<(Vec<f32>, u16, u32), String> {
 }
 
 fn transcribe(args: &[String]) -> Result<Value, String> {
-    if !cpu_supported() {
-        return Err("cpu not supported".into());
-    }
     let model = arg(args, "--model").ok_or("--model missing")?;
     let wav = arg(args, "--wav").ok_or("--wav missing")?;
     let mut s = Settings::default();
@@ -68,8 +70,21 @@ fn transcribe(args: &[String]) -> Result<Value, String> {
     let (v, ch, rate) = read_wav(Path::new(&wav))?;
     let samples = hvoice_core::audio::prepare_for_whisper(&v, ch as usize, rate)
         .ok_or("no speech in file")?;
-    let gpu = !args.iter().any(|a| a == "--cpu");
     let t0 = std::time::Instant::now();
+    if !cpu_supported() {
+        // The same path the app takes on a processor without AVX2.
+        let exe = crate::compat_engine().ok_or("cpu not supported")?;
+        let r = Remote::start(&exe, Path::new(&model)).map_err(|e| e.to_string())?;
+        let load_ms = t0.elapsed().as_millis() as u64;
+        let t = r.transcribe(&samples, &o).map_err(|e| e.to_string())?;
+        return Ok(
+            json!({"text": t.text, "language": t.language, "load_ms": load_ms,
+            "elapsed_ms": t.elapsed_ms as u64, "detect_ms": t.detect_ms as u64, "detect": t.detect_note,
+            "audio_secs": t.audio_secs, "gpu": false, "threads": o.threads,
+            "engine": "any processor (separate process)", "system": r.system}),
+        );
+    }
+    let gpu = !args.iter().any(|a| a == "--cpu");
     let e = Engine::load(Path::new(&model), gpu).map_err(|e| e.to_string())?;
     let load_ms = t0.elapsed().as_millis() as u64;
     let t = e.transcribe(&samples, &o).map_err(|e| e.to_string())?;
@@ -77,7 +92,7 @@ fn transcribe(args: &[String]) -> Result<Value, String> {
         json!({"text": t.text, "language": t.language, "load_ms": load_ms,
         "elapsed_ms": t.elapsed_ms as u64, "detect_ms": t.detect_ms as u64, "detect": t.detect_note,
         "audio_secs": t.audio_secs, "gpu": gpu, "threads": o.threads,
-        "system": hvoice_core::engine::system_info()}),
+        "engine": "built in", "system": hvoice_core::engine::system_info()}),
     )
 }
 
@@ -153,6 +168,7 @@ fn info() -> Result<Value, String> {
     Ok(
         json!({"version": env!("CARGO_PKG_VERSION"), "os": std::env::consts::OS,
         "arch": std::env::consts::ARCH, "cpu_supported": cpu_supported(),
+        "compat_engine": crate::compat_engine().map(|p| p.display().to_string()),
         "devices": recorder::input_devices(),
         "system": hvoice_core::engine::system_info()}),
     )

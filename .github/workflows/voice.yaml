@@ -161,12 +161,26 @@ jobs:
         run: |
           echo "CMAKE_C_FLAGS_RELEASE=-MD -O2 -Ob2 -DNDEBUG" >> $GITHUB_ENV
           echo "CMAKE_CXX_FLAGS_RELEASE=-MD -O2 -Ob2 -DNDEBUG -utf-8" >> $GITHUB_ENV
+      - name: Engine for processors without AVX2 (Windows, Linux)
+        # The app's own engine needs AVX2. Cheap laptops (Celeron, Pentium
+        # Silver, older Core) don't have it, so the installer also carries
+        # the engine built for any 64-bit processor; the app runs it as a
+        # child process only on those computers (hvoice_core::serve).
+        if: runner.os != 'macOS'
+        shell: bash
+        env: { GGML_AVX: "OFF", GGML_AVX2: "OFF", GGML_FMA: "OFF", GGML_F16C: "OFF", GGML_BMI2: "OFF", GGML_SSE42: "OFF", GGML_AVX512: "OFF", GGML_AVX_VNNI: "OFF" }
+        run: |
+          cargo build --release -p hvoice-cli --manifest-path H-Voice/Cargo.toml --target-dir H-Voice/target/compat
+          triple=$(rustc -vV | sed -n 's/^host: //p'); ext=; [ "$RUNNER_OS" = Windows ] && ext=.exe
+          mkdir -p H-Voice/app/src-tauri/binaries
+          cp "H-Voice/target/compat/release/hvoice-cli$ext" "H-Voice/app/src-tauri/binaries/hvoice-engine-$triple$ext"
+          echo 'TAURI_EXTRA={"bundle":{"externalBin":["binaries/hvoice-engine"]}}' >> "$GITHUB_ENV"
       - name: Build installers
         working-directory: H-Voice/app
         shell: bash
         run: |
           npm ci || npm install
-          npx tauri build
+          if [ -n "$TAURI_EXTRA" ]; then npx tauri build --config "$TAURI_EXTRA"; else npx tauri build; fi
       - name: Collect installers
         shell: bash
         run: |
@@ -207,7 +221,12 @@ jobs:
             out/H*.AppImage --self-test "$@" --out smoke/$n.json; echo "$n: $(cat smoke/$n.json)"
           done
           grep -q '"ok": true' smoke/en.json && grep -q '"language": "ar"' smoke/ar.json
+          # The engine for processors without AVX2 ships next to the app.
+          grep -q '"compat_engine": "/' smoke/info.json
+          H_VOICE_TEST_OLD_CPU=1 out/H*.AppImage --self-test transcribe --model models/ggml-small-q5_1.bin --wav $en --lang auto --out smoke/old-cpu.json; cat smoke/old-cpu.json
+          grep -q '"engine": "any processor' smoke/old-cpu.json && grep -q '"ok": true' smoke/old-cpu.json
           sudo dpkg -i out/*.deb && /usr/bin/h-voice --self-test info --out smoke/deb.json && cat smoke/deb.json
+          grep -q '"compat_engine": "/usr/bin/hvoice-engine"' smoke/deb.json
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "smoke-${{ matrix.name }}", path: smoke, retention-days: 7 }

@@ -38,6 +38,7 @@ if echo "$t" | grep -qiE "not allowed|assistive access|-1719|-25211"; then
   say "NOT TESTED: this Mac does not let a script press buttons in other apps (Accessibility): $t"; exit 2
 fi
 say "window texts: $(echo "$t" | wc -l | tr -d ' ') lines"
+if echo "$t" | grep -qiE "not managed|must call|panicked"; then say "FAIL: the window shows an internal error: $(echo "$t" | head -3 | tr '\n' ' ')"; exit 1; fi
 say "$(press_download)"
 cut=0; restored=0; last=-1; lastChange=$(date +%s); tries=1; start=$(date +%s); msgs=""
 while :; do
