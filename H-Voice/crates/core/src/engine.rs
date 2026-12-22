@@ -7,10 +7,11 @@ use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextPar
 
 /// A spoken "شكرا" has about half a second of voice; noise has much less.
 const MIN_VOICE_FOR_FILLER_MS: u32 = 240;
-/// Longest piece of a long dictation that Whisper hears in one go (its window is 30 s).
-const LONG_PIECE_SECS: f32 = 25.0;
-/// Pieces up to this long are decoded without timestamps.
-const NO_TIMESTAMPS_UP_TO_SECS: usize = 12;
+/// Longest piece of a long dictation that Whisper hears in one go. Its window
+/// is 30 s, but in pieces of 20 s and more it still dropped a sentence now and
+/// then (with or without timestamps); pieces the length of a usual dictation
+/// are what it hears best and what the accuracy checks measure.
+const LONG_PIECE_SECS: f32 = 15.0;
 
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
@@ -151,7 +152,7 @@ impl Engine {
             .map_err(|e| EngineError::Run(e.to_string()))?;
         let threads = o.threads.max(1);
         // Whisper hears 30 seconds at a time. A long dictation is cut at its
-        // pauses into pieces shorter than that, and each piece is heard on its
+        // pauses into pieces of at most LONG_PIECE_SECS, each heard on its
         // own; in one go, whole stretches of a two-minute dictation were lost.
         let pieces = audio::split_long(samples16k, audio::WHISPER_RATE, LONG_PIECE_SECS);
         let mut lang: Option<String> = None;
@@ -283,12 +284,7 @@ impl Engine {
         params.set_print_progress(false);
         params.set_print_realtime(false);
         params.set_print_timestamps(false);
-        // Short dictation: one stretch of text, no timestamps (faster). A long
-        // piece is decoded with them, as Whisper was trained for longer audio:
-        // without them it dropped whole sentences, the first one too.
-        params.set_no_timestamps(
-            samples.len() <= audio::WHISPER_RATE as usize * NO_TIMESTAMPS_UP_TO_SECS,
-        );
+        params.set_no_timestamps(true);
         params.set_suppress_blank(true);
         params.set_suppress_nst(true);
         params.set_no_context(true);
