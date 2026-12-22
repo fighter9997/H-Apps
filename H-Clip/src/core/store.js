@@ -11,11 +11,39 @@ function projectId(file, size, mtimeMs) {
   return crypto.createHash('sha1').update(`${path.resolve(file)}|${size}|${Math.round(mtimeMs)}`).digest('hex').slice(0, 16);
 }
 
-function writeJson(p, data) {
+// Windows antivirus (Defender and others) often holds a file it just saw being
+// written, so the rename fails for a moment with one of these codes.
+const BUSY = new Set(['EPERM', 'EBUSY', 'EACCES']);
+
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+// Writes to a temp file, then renames it over the old one, waiting and trying
+// again while the file is held. If it still fails, the temp file is kept (it
+// holds all of `data`) and the error names it, so nothing the caller passed is
+// lost.
+function writeJson(p, data, { retries = 20, retryDelayMs = 250, sleep = sleepSync } = {}) {
   fs.mkdirSync(path.dirname(p), { recursive: true });
   const tmp = `${p}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(data));
-  fs.renameSync(tmp, p);
+  for (let attempt = 1; ; attempt++) {
+    try {
+      fs.renameSync(tmp, p);
+      return;
+    } catch (e) {
+      if (BUSY.has(e.code) && attempt < retries) {
+        sleep(retryDelayMs);
+        continue;
+      }
+      throw Object.assign(new Error(`Could not save ${path.basename(p)} (${e.code || e.message}). Your work is kept in ${tmp}`), {
+        code: 'H_CLIP_SAVE_FAILED',
+        cause: e,
+        file: p,
+        tempFile: tmp,
+      });
+    }
+  }
 }
 
 function readJson(p, fallback) {
@@ -26,7 +54,7 @@ function readJson(p, fallback) {
   }
 }
 
-function createStore(base) {
+function createStore(base, saveOptions = {}) {
   const dir = path.join(base, 'projects');
   const settingsFile = path.join(base, 'settings.json');
   const file = (id) => {
@@ -35,7 +63,7 @@ function createStore(base) {
   };
   return {
     saveProject(p) {
-      writeJson(file(p.id), { ...p, updatedAt: Date.now() });
+      writeJson(file(p.id), { ...p, updatedAt: Date.now() }, saveOptions);
     },
     loadProject(id) {
       return readJson(file(id), null);
@@ -59,7 +87,7 @@ function createStore(base) {
     },
     setSettings(patch) {
       const next = { ...readJson(settingsFile, {}), ...patch };
-      writeJson(settingsFile, next);
+      writeJson(settingsFile, next, saveOptions);
       return next;
     },
   };

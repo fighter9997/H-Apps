@@ -192,9 +192,36 @@ test('English interface, light theme, settings and cancel', async () => {
     const menu = await app.evaluate(({ Menu }) => { const m = Menu.getApplicationMenu(); return m ? m.items.length : null; });
     if (process.platform === 'darwin') expect(menu).toBe(3);
     else expect(menu).toBeNull();
+    // macOS: Cmd+M and Cmd+W are in the Window menu (Electron's own has no Close).
+    if (process.platform === 'darwin') {
+      const roles = await app.evaluate(({ Menu }) => Menu.getApplicationMenu().items[2].submenu.items.map((i) => i.role));
+      expect(roles).toEqual(expect.arrayContaining(['minimize', 'close']));
+    }
+    // Ctrl/Cmd + Plus / Minus / 0 zoom the page, with no menu bar.
+    const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
+    const zoom = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getZoomLevel());
+    await page.keyboard.press(`${mod}+Equal`);
+    await expect.poll(zoom).toBe(0.5);
+    await page.keyboard.press(`${mod}+Minus`);
+    await expect.poll(zoom).toBe(0);
+    await page.keyboard.press(`${mod}+Equal`);
+    await page.keyboard.press(`${mod}+Equal`);
+    await expect.poll(zoom).toBe(1);
+    await page.keyboard.press(`${mod}+Digit0`);
+    await expect.poll(zoom).toBe(0);
     // Cancel an export part-way: the sheet says it was cancelled, never "ready".
     await page.click('#exportBtn');
     await page.waitForFunction(() => [...document.querySelectorAll('#exRows .bar-line i')].some((i) => i.style.width));
+    // Closing the window mid-export asks first; "Keep working" (the default) keeps it open.
+    await app.evaluate(({ dialog, BrowserWindow }) => {
+      globalThis.__asked = [];
+      dialog.showMessageBox = async (_w, o) => (globalThis.__asked.push({ defaultId: o.defaultId, buttons: o.buttons }), { response: 0 });
+      BrowserWindow.getAllWindows()[0].close();
+    });
+    await expect.poll(() => app.evaluate(() => globalThis.__asked.length)).toBe(1);
+    const q = await app.evaluate(() => globalThis.__asked[0]);
+    expect(q).toEqual({ defaultId: 0, buttons: ['Keep working', 'Stop and close'] });
+    expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(1);
     await page.click('#exCancel');
     await expect(page.locator('#exT')).toHaveText(/^Export cancelled/, { timeout: 60000 });
     await expect(page.locator('#exT')).not.toHaveText(/ready/);

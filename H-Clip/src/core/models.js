@@ -9,7 +9,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { Readable } = require('node:stream');
+const { Readable, Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 
 const HF = 'https://huggingface.co';
@@ -122,11 +122,13 @@ function setFetch(fn) {
 }
 
 // Returns { status, headers: { get(name) }, body: Node stream }. Redirects are
-// followed by the fetch itself; where it lands must still be https.
+// followed by the fetch itself; where it lands must still be https. A fetch that
+// says it was redirected but not to where is refused too: we can't tell it stayed
+// on https.
 async function get(fetchFn, url, headers, signal) {
   if (!allowed(url)) throw new Error('Refused a non-https download');
   const res = await fetchFn(url, { headers: { 'User-Agent': 'H-Clip', ...headers }, signal, redirect: 'follow' });
-  if (res.url && !allowed(res.url)) {
+  if ((res.url && !allowed(res.url)) || (res.redirected && !res.url)) {
     try {
       if (res.body) await res.body.cancel();
     } catch {}
@@ -153,15 +155,64 @@ function wait(ms, signal) {
   });
 }
 
+// Errors writing to disk do not fix themselves by asking the server again.
+const DISK_FULL = ['ENOSPC', 'EDQUOT'];
+const CANT_WRITE = ['EACCES', 'EROFS', 'EPERM'];
+function diskError(e, have, total) {
+  if (DISK_FULL.includes(e.code))
+    return Object.assign(new Error('DISK_FULL: there is no free space left on the disk for the model. Free up some space and press Start again; it continues from where it stopped.'), { code: 'DISK_FULL', received: have, total });
+  if (CANT_WRITE.includes(e.code))
+    return Object.assign(new Error(`CANT_WRITE: the model can't be saved in its folder (${e.code}). Check that the disk is not read-only and press Start again.`), { code: 'CANT_WRITE', received: have, total });
+  return null;
+}
+
+// The answer must be the rest of this model before a byte of it touches the
+// .part: a captive portal or a filter's block page answers 200 with an HTML page,
+// some caches send the whole file to a resume, some send a range from the wrong
+// place. Anything that is not what was asked for is retried and the .part is
+// left exactly as it was. Returns the byte the answer starts at.
+function startOf(res, have, total) {
+  const type = (res.headers.get('content-type') || '').toLowerCase();
+  const length = Number(res.headers.get('content-length')) || 0;
+  if (res.status === 200) {
+    if (type.includes('text/html')) throw new Error('The answer was a web page, not the model (a Wi-Fi login or block page?)');
+    if (total && length !== total && (have || length)) throw new Error(`The answer had the wrong size (${length} of ${total} bytes)`);
+    return 0;
+  }
+  // 206
+  const r = /bytes (\d+)-(\d+)\/(\d+|\*)/.exec(res.headers.get('content-range') || '');
+  if (!r || Number(r[1]) !== have || (total && r[3] !== '*' && Number(r[3]) !== total)) throw new Error('The server sent the wrong part of the file');
+  return have;
+}
+
+// Cuts what the server sends at the model's size, so a .part never grows past it.
+function capAt(limit, from) {
+  let at = from;
+  return new Transform({
+    transform(chunk, _enc, done) {
+      if (!limit) return done(null, chunk);
+      const room = limit - at;
+      if (room <= 0) return done();
+      const piece = chunk.length > room ? chunk.subarray(0, room) : chunk;
+      at += piece.length;
+      done(null, piece);
+    },
+  });
+}
+
 // One attempt: fetch from `have` to the end into `part`. Resolves with the new
-// size of `part`; rejects when the connection fails, closes early, or sends
-// nothing for `stallMs` (some connections go quiet without ever closing).
-async function fetchOnce(m, part, have, { fetchFn, signal, stallMs, onBytes }) {
+// size of `part`; rejects when the connection fails, closes early, sends
+// nothing for `stallMs` (some connections go quiet without ever closing), or
+// stays slower than minSpeed.bytesPerSec for minSpeed.windowMs (a filtered line
+// can trickle a few bytes just often enough never to look quiet).
+async function fetchOnce(m, part, have, { fetchFn, signal, stallMs, minSpeed, onBytes }) {
   const ctrl = new AbortController();
   const abort = () => ctrl.abort();
   if (signal) signal.addEventListener('abort', abort, { once: true });
   let stalled = false;
+  let slow = false;
   let timer = null;
+  let slowTimer = null;
   const arm = () => {
     clearTimeout(timer);
     timer = setTimeout(() => {
@@ -169,49 +220,102 @@ async function fetchOnce(m, part, have, { fetchFn, signal, stallMs, onBytes }) {
       ctrl.abort();
     }, stallMs);
   };
+  const total = m.size || 0;
+  let got = have;
   let res = null;
   try {
     arm();
     res = await get(fetchFn, m.url, have ? { Range: `bytes=${have}-` } : {}, ctrl.signal);
-    if (res.status === 200 && have) have = 0; // the server ignored the range: start over
-    else if (res.status === 416 && have) {
+    if (res.status === 416 && have) {
       res.body.resume();
-      return have; // nothing left to send
-    } else if (res.status !== 200 && res.status !== 206) {
+      if (total && have === total) return have; // nothing left to send
+      fs.rmSync(part, { force: true }); // the .part is from another version of the file
+      throw new Error('The server could not continue this download; starting again');
+    }
+    if (res.status !== 200 && res.status !== 206) {
       res.body.resume();
       throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
     }
-    const out = fs.createWriteStream(part, { flags: have ? 'a' : 'w' });
-    let got = have;
-    res.body.on('data', (d) => {
+    let from;
+    try {
+      from = startOf(res, have, total);
+    } catch (e) {
+      res.body.resume();
+      throw e;
+    }
+    // A fetch whose body ignores the abort (seen with some proxies) would leave
+    // the read hanging: end it here too.
+    ctrl.signal.addEventListener('abort', () => res.body.destroy(new Error('Aborted')), { once: true });
+    if (ctrl.signal.aborted) res.body.destroy(new Error('Aborted'));
+    const out = fs.createWriteStream(part, { flags: from ? 'a' : 'w' });
+    got = from;
+    let mark = got;
+    if (minSpeed && minSpeed.bytesPerSec > 0) {
+      slowTimer = setInterval(() => {
+        if (got - mark < (minSpeed.bytesPerSec * minSpeed.windowMs) / 1000) {
+          slow = true;
+          ctrl.abort();
+        }
+        mark = got;
+      }, minSpeed.windowMs);
+    }
+    const cap = capAt(total, from);
+    cap.on('data', (d) => {
       got += d.length;
       arm();
       onBytes(got);
     });
-    await pipeline(res.body, out);
+    await pipeline(res.body, cap, out);
     // Some servers close the connection early without an error.
-    const length = res.headers.get('content-length');
-    if (length && got - have < Number(length)) throw new Error('The connection closed early');
+    const length = Number(res.headers.get('content-length')) || 0;
+    if (length && got - from < Math.min(length, total ? total - from : length)) throw new Error('The connection closed early');
     return got;
   } catch (e) {
     if (res && res.body) res.body.destroy();
     if (signal && signal.aborted) throw cancelled();
+    const disk = diskError(e, got, total);
+    if (disk) throw disk;
+    if (slow) throw new Error('The connection was too slow');
     if (stalled) throw new Error('No data for a while');
     throw e;
   } finally {
     clearTimeout(timer);
+    clearInterval(slowTimer);
     if (signal) signal.removeEventListener('abort', abort);
   }
 }
 
-// Downloads into <file>.part, then checks the SHA-256. A dropped or stalled
-// connection is retried, continuing from what is already on disk. It gives up
-// after `retries` failures in a row with no new bytes; pressing Start again
-// continues from the same place, so no byte is fetched twice.
+const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const LOCKED = ['EPERM', 'EBUSY', 'EACCES'];
+
+// Downloads into <file>.part, then checks the SHA-256. A dropped, stalled or
+// too-slow connection is retried, continuing from what is already on disk. It
+// gives up after `retries` failures in a row in which the .part did not grow by
+// at least `growth` bytes (an answer of a few bytes, like a login page, is not
+// progress); pressing Start again continues from the same place, so no byte is
+// fetched twice. A full or read-only disk stops at once.
 // onProgress({ received, total, speed, retry, retries }) runs at most every
 // `every` ms, plus once at the end: a progress event per network packet
-// (tens of thousands per model) floods the window.
-async function download(base, id, { onProgress, signal, fetch: fetchFn = defaultFetch || globalThis.fetch, retries = 6, stallMs = Number(process.env.H_CLIP_STALL_MS) || 30000, backoffMs = 1000, every = 200 } = {}) {
+// (tens of thousands per model) floods the window. Times come from a clock that
+// never goes back, so the bar keeps moving when Windows corrects the time.
+async function download(
+  base,
+  id,
+  {
+    onProgress,
+    signal,
+    fetch: fetchFn = defaultFetch || globalThis.fetch,
+    retries = 6,
+    stallMs = Number(process.env.H_CLIP_STALL_MS) || 30000,
+    minSpeed = { bytesPerSec: 1024, windowMs: 120000 },
+    growth = 1024 * 1024,
+    backoffMs = 1000,
+    every = 200,
+    rename = fs.renameSync,
+    renameRetries = 20,
+    renameDelayMs = 250,
+  } = {}
+) {
   const m = spec(id);
   const dest = modelPath(base, id);
   if (isReady(base, id)) return dest;
@@ -226,19 +330,21 @@ async function download(base, id, { onProgress, signal, fetch: fetchFn = default
     have = 0;
   }
   const total = m.size || 0;
-  let last = 0;
+  const now = () => performance.now();
+  let last = -Infinity;
   let speed = 0;
-  let mark = { t: Date.now(), b: have };
+  let mark = { t: now(), b: have };
   let retry = 0;
+  let grewFrom = have;
   const report = (received, force) => {
-    const now = Date.now();
-    if (now - mark.t >= 1000) {
-      const s = ((received - mark.b) * 1000) / (now - mark.t);
+    const t = now();
+    if (t - mark.t >= 1000) {
+      const s = ((received - mark.b) * 1000) / (t - mark.t);
       speed = speed ? speed * 0.6 + s * 0.4 : s;
-      mark = { t: now, b: received };
+      mark = { t, b: received };
     }
-    if (!onProgress || (!force && now - last < every)) return;
-    last = now;
+    if (!onProgress || (!force && t - last < every)) return;
+    last = t;
     onProgress({ received, total, speed: Math.max(0, Math.round(speed)), retry, retries });
   };
   report(have, true);
@@ -250,24 +356,27 @@ async function download(base, id, { onProgress, signal, fetch: fetchFn = default
         fetchFn,
         signal,
         stallMs,
+        minSpeed,
         onBytes: (b) => {
-          // Bytes are flowing again: the count of retries in a row starts over
-          // and the screen stops saying it is retrying.
-          if (retry) {
+          // The file really grew again: the count of retries in a row starts
+          // over and the screen stops saying it is retrying.
+          if (retry && b - grewFrom >= growth) {
             retry = 0;
             report(b, true);
           } else report(b, false);
+          if (b - grewFrom >= growth) grewFrom = b;
         },
       });
       if (!total) break;
       if (have < total) throw new Error('The connection closed early');
     } catch (e) {
-      if (e.cancelled) throw e;
+      if (e.cancelled || e.code === 'DISK_FULL' || e.code === 'CANT_WRITE') throw e;
       try {
         have = fs.statSync(part).size;
       } catch {
         have = 0;
       }
+      grewFrom = Math.min(grewFrom, have);
       // 4xx other than a timeout or rate limit will not fix itself.
       const permanent = e.status && e.status >= 400 && e.status < 500 && ![408, 429].includes(e.status);
       if (permanent || retry >= retries) {
@@ -275,7 +384,7 @@ async function download(base, id, { onProgress, signal, fetch: fetchFn = default
       }
       retry++;
       speed = 0;
-      mark = { t: Date.now(), b: have };
+      mark = { t: now(), b: have };
       report(have, true);
       await wait(Math.min(15000, backoffMs * 2 ** (retry - 1)), signal);
     }
@@ -289,7 +398,18 @@ async function download(base, id, { onProgress, signal, fetch: fetchFn = default
       throw new Error('The downloaded model did not match its checksum. Please try again.');
     }
   }
-  fs.renameSync(part, dest);
+  // An antivirus often holds a file it has just seen written; wait for it to let go.
+  for (let i = 1; ; i++) {
+    try {
+      rename(part, dest);
+      break;
+    } catch (e) {
+      if (!LOCKED.includes(e.code)) throw e;
+      if (i >= renameRetries)
+        throw Object.assign(new Error(`MODEL_LOCKED: the model finished downloading but another program (often an antivirus) is holding the file (${e.code}). Wait a moment and press Start again; nothing is downloaded twice.`), { code: 'MODEL_LOCKED' });
+      sleepSync(renameDelayMs);
+    }
+  }
   return dest;
 }
 

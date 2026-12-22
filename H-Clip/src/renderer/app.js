@@ -181,7 +181,7 @@
       }
       go('setup');
     } catch (e) {
-      toast(`${T.openFail}: ${errText(e)}`, true);
+      toast(/NOT_DOWNLOADED/.test(errText(e)) ? T.notDownloaded : `${T.openFail}: ${errText(e)}`, true);
     }
   }
 
@@ -392,8 +392,12 @@
       const m = errText(e);
       if (/Cancelled/.test(m)) toast(T.cancelled);
       else if (/DOWNLOAD_STOPPED/.test(m)) toast(T.dlStopped, true);
+      else if (/DISK_FULL/.test(m)) toast(T.dlDiskFull, true);
+      else if (/CANT_WRITE/.test(m)) toast(T.dlCantWrite, true);
+      else if (/MODEL_LOCKED/.test(m)) toast(T.dlLocked, true);
       else if (/speech engine is missing/i.test(m)) toast(T.noEngine, true);
       else if (/can't be read by the speech engine/.test(m)) toast(T.pathUnreadable, true);
+      else if (/NOT_DOWNLOADED/.test(m)) toast(T.notDownloaded, true);
       else if (/Speech engine failed/.test(m)) toast(T.engineFailed, true);
       else toast(`${T.failed}: ${m}`, true);
       go('setup');
@@ -1109,7 +1113,7 @@
     } catch (e) {
       const m = errText(e);
       closeLayer();
-      toast(/Cancelled/.test(m) ? T.cancelled : `${T.failed}: ${m}`, !/Cancelled/.test(m));
+      toast(/Cancelled/.test(m) ? T.cancelled : /NOT_DOWNLOADED/.test(m) ? T.notDownloaded : `${T.failed}: ${m}`, !/Cancelled/.test(m));
     } finally {
       off();
     }
@@ -1174,7 +1178,8 @@
           await api.downloadModel(id);
           openSettings();
         } catch (e) {
-          toast(/DOWNLOAD_STOPPED/.test(errText(e)) ? T.dlStopped : `${T.failed}: ${errText(e)}`, true);
+          const m = errText(e);
+          toast(/DOWNLOAD_STOPPED/.test(m) ? T.dlStopped : /DISK_FULL/.test(m) ? T.dlDiskFull : /CANT_WRITE/.test(m) ? T.dlCantWrite : /MODEL_LOCKED/.test(m) ? T.dlLocked : `${T.failed}: ${m}`, true);
           b.disabled = false;
         } finally {
           off();

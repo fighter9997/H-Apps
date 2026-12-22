@@ -23,13 +23,36 @@ function shapeOf(id) {
   return SHAPES[id] || SHAPES['9:16'];
 }
 
+const GRAPHEMES = new Intl.Segmenter('und', { granularity: 'grapheme' });
+// Windows refuses these as a file name, with or without an extension.
+const RESERVED = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$)$/i;
+const MAX_CHARS = 70;
+// Leaves room for " (99) - cover.jpg" inside the 255-byte / 255-unit name limit.
+const MAX_BYTES = 200;
+
+const tidy = (s) => s.replace(/\s+/g, ' ').trim().replace(/[. ]+$/, '');
+
+// A clip title as a file name on Windows, macOS and Linux: no forbidden
+// characters, cut between whole characters (an emoji or a letter with its
+// marks is never split), no trailing dot or space, no reserved device name.
 function safeName(name) {
-  const cleaned = String(name || 'clip')
-    .replace(/[<>:"/\\|?*\u0000-\u001F]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .replace(/[. ]+$/, '');
-  return (cleaned || 'clip').slice(0, 70);
+  const cleaned = tidy(
+    String(name || '')
+      .replace(/\p{Cs}/gu, '') // half of a broken emoji
+      .replace(/[<>:"/\\|?*\u0000-\u001F\u007F]/g, ' ')
+  );
+  let out = '';
+  let n = 0;
+  for (const { segment } of GRAPHEMES.segment(cleaned)) {
+    if (n >= MAX_CHARS || Buffer.byteLength(out + segment) > MAX_BYTES) break;
+    out += segment;
+    n++;
+  }
+  out = tidy(out) || 'clip';
+  // Windows reads the part before the first dot, so "nul.txt" is reserved too.
+  const head = out.split('.')[0].trimEnd();
+  if (RESERVED.test(head)) out = `${head}_${out.slice(head.length)}`;
+  return out;
 }
 
 function uniquePath(dir, base, ext, taken) {

@@ -32,6 +32,7 @@ const fakeElectron = {
       this.webContents = { setWindowOpenHandler: noop, on: noop, send: noop };
     }
     loadFile() {}
+    on() {}
     isDestroyed() {
       return false;
     }
