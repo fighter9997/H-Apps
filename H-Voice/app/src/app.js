@@ -489,6 +489,8 @@
       $("meterBar").style.width = Math.min(100, Math.round((e.payload || 0) * 1200)) + "%";
     });
     listen("history", () => renderHistory());
+    // The microphone list came late (a Mac waits for its microphone question).
+    listen("devices", () => refresh());
   }
 
   // Build a shortcut string the app understands, e.g. "Ctrl+Shift+Space".

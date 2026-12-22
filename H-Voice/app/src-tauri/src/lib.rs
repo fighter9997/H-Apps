@@ -92,6 +92,12 @@ pub struct AppState {
     /// (F5, or a WebView2 restart); it asks for this to show the download
     /// again, and a second download of the same file is refused.
     download_running: Mutex<Option<String>>,
+    /// The microphones last listed. On a Mac the first listing waits until the
+    /// person answers macOS's microphone question; the window must not wait
+    /// with it (it stayed blank behind the question), so it gets this list
+    /// and a "devices" event when the new one is ready.
+    devices: Arc<Mutex<Vec<String>>>,
+    listing_devices: Arc<AtomicBool>,
     shortcut_error: Mutex<Option<String>>,
     /// Model files that passed the check in a separate process:
     /// ((path, size, modified), GPU wanted) -> GPU works.
@@ -665,8 +671,30 @@ struct StateView {
     downloading: Option<String>,
 }
 
+/// The microphones, waiting at most a moment for the system to list them.
+fn devices_now(app: &AppHandle, st: &AppState) -> Vec<String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    if !st.listing_devices.swap(true, Ordering::SeqCst) {
+        let (cache, busy, app) = (st.devices.clone(), st.listing_devices.clone(), app.clone());
+        std::thread::spawn(move || {
+            let list = recorder::input_devices();
+            let changed = *cache.lock().unwrap() != list;
+            *cache.lock().unwrap() = list.clone();
+            busy.store(false, Ordering::SeqCst);
+            // The window already has its answer when this took long: tell it.
+            if tx.send(list).is_err() && changed {
+                let _ = app.emit("devices", ());
+            }
+        });
+    } else {
+        drop(tx);
+    }
+    rx.recv_timeout(Duration::from_millis(400))
+        .unwrap_or_else(|_| st.devices.lock().unwrap().clone())
+}
+
 #[tauri::command]
-fn get_state(state: tauri::State<AppState>) -> StateView {
+fn get_state(app: AppHandle, state: tauri::State<AppState>) -> StateView {
     let settings = state.settings.lock().unwrap().clone();
     let models = models::MODELS
         .iter()
@@ -685,7 +713,7 @@ fn get_state(state: tauri::State<AppState>) -> StateView {
         settings,
         models,
         languages: hvoice_core::settings::SUPPORTED_LANGUAGES.to_vec(),
-        devices: recorder::input_devices(),
+        devices: devices_now(&app, &state),
         model_ready: state.model_file().is_some(),
         shortcut_error: state.shortcut_error.lock().unwrap().clone(),
         os: std::env::consts::OS,
@@ -915,6 +943,8 @@ pub fn run() {
                 paths,
                 download_cancel: Mutex::new(None),
                 download_running: Mutex::new(None),
+                devices: Arc::new(Mutex::new(Vec::new())),
+                listing_devices: Arc::new(AtomicBool::new(false)),
                 shortcut_error: Mutex::new(None),
                 checked: Mutex::new(Default::default()),
                 tray_shown: AtomicBool::new(false),
