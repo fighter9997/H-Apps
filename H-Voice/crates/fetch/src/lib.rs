@@ -107,6 +107,17 @@ pub async fn fetch_from(
     let client = reqwest::Client::builder()
         .user_agent(concat!("H-Voice/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(opts.connect_timeout)
+        .redirect(reqwest::redirect::Policy::custom(|a| {
+            if a.previous().len() >= 10 {
+                return a.error("more than 10 redirects");
+            }
+            // A link that starts on https never ends on plain http.
+            let from_https = a.previous().iter().any(|u| u.scheme() == "https");
+            if from_https && a.url().scheme() != "https" {
+                return a.error("a redirect from https to plain http");
+            }
+            a.follow()
+        }))
         .build()
         .map_err(|e| e.to_string())?;
     let mut wait = opts.backoff;
@@ -239,6 +250,8 @@ async fn one_try(
         }
         match tokio::time::timeout(tick, &mut send).await {
             Ok(Ok(r)) => break r,
+            // A redirect loop or a downgrade to http does not get better by waiting.
+            Ok(Err(e)) if e.is_redirect() => return Try::Stop(format!("redirect refused: {e}")),
             Ok(Err(e)) => return Try::Again(describe(&e)),
             Err(_) => {
                 waited += tick;
@@ -249,21 +262,58 @@ async fn one_try(
         }
     };
     let status = resp.status();
+    if status.as_u16() == 416 {
+        // The saved part does not fit the file the server has now: start it again.
+        let _ = tokio::fs::remove_file(part).await;
+        return Try::Again("the server could not go on from the saved part".into());
+    }
     if status.as_u16() == 404 || status.as_u16() == 403 || status.as_u16() == 410 {
         return Try::Stop(format!("server answered {status}"));
     }
     if !status.is_success() {
         return Try::Again(format!("server answered {status}"));
     }
-    // 206: the server goes on from `have`. 200: it sends the whole file again.
-    let resumed = status.as_u16() == 206 && have > 0;
+    // A Wi-Fi sign-in page (hotel, café) answers 200 with a web page. It must
+    // not replace what was downloaded, so the saved part is left as it is.
+    let html = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.to_ascii_lowercase().contains("text/html"));
+    if html {
+        return Try::Again("got a web page instead of the model (a Wi-Fi sign-in page?)".into());
+    }
+    let len = resp.content_length();
+    // 206: the server goes on from `have`, and only that is glued on. 200: it
+    // sends the whole file again, which replaces the saved part only when it
+    // is the whole model.
+    let resumed = if status.as_u16() == 206 && have > 0 {
+        match content_range(resp.headers()) {
+            Some((start, total)) => {
+                if start != have || (m.bytes != 0 && total.is_some_and(|t| t != m.bytes)) {
+                    return Try::Again("the server sent another part of the file".into());
+                }
+            }
+            None => {
+                if m.bytes == 0 || len != Some(m.bytes - have) {
+                    return Try::Again("the server sent a part of the file it did not name".into());
+                }
+            }
+        }
+        true
+    } else {
+        if have > 0 && m.bytes != 0 && len != Some(m.bytes) {
+            return Try::Again("the server sent something other than the whole file".into());
+        }
+        false
+    };
     let mut file = match if resumed {
         tokio::fs::OpenOptions::new().append(true).open(part).await
     } else {
         tokio::fs::File::create(part).await
     } {
         Ok(f) => f,
-        Err(e) => return Try::Stop(e.to_string()),
+        Err(e) => return Try::Stop(disk_error(&e)),
     };
     let mut done = if resumed { have } else { 0 };
     let total = if m.bytes != 0 {
@@ -299,10 +349,16 @@ async fn one_try(
                 return Try::Again(describe(&e));
             }
         };
-        if let Err(e) = file.write_all(&chunk).await {
-            return Try::Stop(e.to_string());
+        // Never more than the model's size, whatever the server sends.
+        let take = if m.bytes != 0 {
+            (m.bytes - done).min(chunk.len() as u64) as usize
+        } else {
+            chunk.len()
+        };
+        if let Err(e) = file.write_all(&chunk[..take]).await {
+            return Try::Stop(disk_error(&e));
         }
-        done += chunk.len() as u64;
+        done += take as u64;
         // About every 2 MB: enough to move the bar, few enough for a slow PC.
         if last_report == u64::MAX || done - last_report >= 2_000_000 || done == total {
             last_report = done;
@@ -316,15 +372,52 @@ async fn one_try(
                 attempts: 0,
             });
         }
+        if m.bytes != 0 && done == m.bytes {
+            break;
+        }
     }
     if let Err(e) = file.flush().await {
-        return Try::Stop(e.to_string());
+        return Try::Stop(disk_error(&e));
     }
     drop(file);
     if m.bytes != 0 && done < m.bytes {
         return Try::Again(format!("the line closed at {done} of {} bytes", m.bytes));
     }
     Try::Done
+}
+
+/// Content-Range: bytes START-END/TOTAL (TOTAL may be "*").
+fn content_range(h: &reqwest::header::HeaderMap) -> Option<(u64, Option<u64>)> {
+    let v = h.get(reqwest::header::CONTENT_RANGE)?.to_str().ok()?;
+    let rest = v.trim().strip_prefix("bytes")?.trim();
+    let (range, total) = rest.split_once('/')?;
+    let start = range.split_once('-')?.0.trim().parse().ok()?;
+    Some((start, total.trim().parse().ok()))
+}
+
+/// A full disk or a folder it may not write to: said plainly (the app shows
+/// it in the user's language), and not retried, since waiting does not help.
+fn disk_error(e: &std::io::Error) -> String {
+    let full = match e.raw_os_error() {
+        // ENOSPC, EDQUOT
+        #[cfg(target_os = "linux")]
+        Some(28) | Some(122) => true,
+        #[cfg(target_os = "macos")]
+        Some(28) | Some(69) => true,
+        // ERROR_DISK_FULL, ERROR_HANDLE_DISK_FULL
+        #[cfg(windows)]
+        Some(112) | Some(39) => true,
+        _ => false,
+    };
+    if full {
+        "DISK_FULL".into()
+    } else if e.kind() == std::io::ErrorKind::PermissionDenied
+        || (cfg!(unix) && e.raw_os_error() == Some(30))
+    {
+        format!("CANT_WRITE {e}")
+    } else {
+        e.to_string()
+    }
 }
 
 fn describe(e: &reqwest::Error) -> String {

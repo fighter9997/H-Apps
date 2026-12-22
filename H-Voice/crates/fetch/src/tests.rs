@@ -16,6 +16,16 @@ enum Line {
     /// Ignores Range and always sends the whole file.
     NoResume,
     Missing,
+    /// A Wi-Fi sign-in page: 200 with a small HTML page, whatever was asked.
+    Portal,
+    /// 206, but from byte 0 whatever Range asked (Content-Range says so).
+    WrongStart,
+    /// 206 with the right bytes but no Content-Range header.
+    Rangeless,
+    /// 416 Range Not Satisfiable.
+    Unsatisfiable,
+    /// 302 back to itself, for ever.
+    RedirectLoop,
 }
 
 struct Server {
@@ -68,6 +78,54 @@ async fn serve(data: Arc<Vec<u8>>, lines: Vec<Line>) -> Server {
                         .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
                         .await;
                     return;
+                }
+                match line {
+                    Line::Portal => {
+                        let page = b"<html><body>Sign in to the Wi-Fi</body></html>";
+                        let h = format!("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\r\n", page.len());
+                        let _ = s.write_all(h.as_bytes()).await;
+                        let _ = s.write_all(page).await;
+                        return;
+                    }
+                    Line::Unsatisfiable => {
+                        let h = format!("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{}\r\nContent-Length: 0\r\n\r\n", data.len());
+                        let _ = s.write_all(h.as_bytes()).await;
+                        return;
+                    }
+                    Line::RedirectLoop => {
+                        let _ = s
+                            .write_all(b"HTTP/1.1 302 Found\r\nLocation: /model.bin\r\nContent-Length: 0\r\n\r\n")
+                            .await;
+                        return;
+                    }
+                    Line::WrongStart => {
+                        let h = format!(
+                            "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes 0-{}/{}\r\n\r\n",
+                            data.len(), data.len() - 1, data.len()
+                        );
+                        let _ = s.write_all(h.as_bytes()).await;
+                        for c in data.chunks(64 * 1024) {
+                            if s.write_all(c).await.is_err() {
+                                return;
+                            }
+                        }
+                        return;
+                    }
+                    Line::Rangeless => {
+                        let body = &data[start as usize..];
+                        let h = format!(
+                            "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\n\r\n",
+                            body.len()
+                        );
+                        let _ = s.write_all(h.as_bytes()).await;
+                        for c in body.chunks(64 * 1024) {
+                            if s.write_all(c).await.is_err() {
+                                return;
+                            }
+                        }
+                        return;
+                    }
+                    _ => {}
                 }
                 let resume = start > 0 && !matches!(line, Line::NoResume);
                 let body = if resume {
@@ -341,5 +399,96 @@ async fn file_held_for_good_gives_an_error_and_keeps_the_download() {
     assert_eq!(
         std::fs::metadata(part_path(dir.path(), m)).unwrap().len(),
         LEN as u64
+    );
+}
+
+#[tokio::test]
+async fn sign_in_page_during_a_resume_keeps_what_was_downloaded() {
+    // A café or hotel Wi-Fi answers every request with its sign-in page. That
+    // page must not replace the 2 MB already downloaded, nor become the model.
+    let (data, m) = model(LEN);
+    let srv = serve(
+        data.clone(),
+        vec![Line::CutAt(2_000_000), Line::Portal, Line::Portal],
+    )
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let (r, _) = run(&srv.url, dir.path(), m, quick()).await;
+    assert_eq!(std::fs::read(r.unwrap()).unwrap(), *data);
+    // After the two sign-in pages it still asks for byte 2 000 000, not 0.
+    assert_eq!(
+        *srv.ranges.lock().unwrap(),
+        vec![0, 2_000_000, 2_000_000, 2_000_000]
+    );
+}
+
+#[tokio::test]
+async fn sign_in_page_on_the_first_try_is_not_kept() {
+    let (data, m) = model(LEN);
+    let srv = serve(data.clone(), vec![Line::Portal]).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (r, seen) = run(&srv.url, dir.path(), m, quick()).await;
+    assert_eq!(std::fs::read(r.unwrap()).unwrap(), *data);
+    assert_eq!(seen.iter().filter(|p| p.state == "retrying").count(), 1);
+}
+
+#[tokio::test]
+async fn a_206_from_the_wrong_byte_is_not_glued_on() {
+    let (data, m) = model(LEN);
+    let srv = serve(data.clone(), vec![Line::CutAt(2_000_000), Line::WrongStart]).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (r, _) = run(&srv.url, dir.path(), m, quick()).await;
+    assert_eq!(std::fs::read(r.unwrap()).unwrap(), *data);
+    assert_eq!(*srv.ranges.lock().unwrap(), vec![0, 2_000_000, 2_000_000]);
+}
+
+#[tokio::test]
+async fn a_206_without_content_range_but_the_right_length_is_used() {
+    let (data, m) = model(LEN);
+    let srv = serve(data.clone(), vec![Line::CutAt(2_000_000), Line::Rangeless]).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (r, seen) = run(&srv.url, dir.path(), m, quick()).await;
+    assert_eq!(std::fs::read(r.unwrap()).unwrap(), *data);
+    assert_eq!(seen.iter().filter(|p| p.state == "retrying").count(), 1);
+}
+
+#[tokio::test]
+async fn range_not_satisfiable_starts_the_file_again() {
+    let (data, m) = model(LEN);
+    let srv = serve(
+        data.clone(),
+        vec![Line::CutAt(2_000_000), Line::Unsatisfiable],
+    )
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let (r, _) = run(&srv.url, dir.path(), m, quick()).await;
+    assert_eq!(std::fs::read(r.unwrap()).unwrap(), *data);
+    assert_eq!(*srv.ranges.lock().unwrap(), vec![0, 2_000_000, 0]);
+}
+
+#[tokio::test]
+async fn a_redirect_loop_stops_at_once_with_a_reason() {
+    let (data, m) = model(LEN);
+    let srv = serve(data, vec![Line::RedirectLoop; 100]).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (r, seen) = run(&srv.url, dir.path(), m, quick()).await;
+    let e = r.unwrap_err();
+    assert!(e.contains("redirect"), "{e}");
+    assert_eq!(seen.iter().filter(|p| p.state == "retrying").count(), 0);
+}
+
+#[test]
+fn a_full_disk_is_named_plainly() {
+    assert_eq!(
+        disk_error(&std::io::Error::from_raw_os_error(if cfg!(windows) {
+            112
+        } else {
+            28
+        })),
+        "DISK_FULL"
+    );
+    assert!(
+        disk_error(&std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+            .starts_with("CANT_WRITE")
     );
 }

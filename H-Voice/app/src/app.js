@@ -22,6 +22,9 @@
       installed: "منزّل",
       checking: "دا أتأكد من الملف…",
       dlError: "ما گدرت أنزله: ",
+      dlDiskFull: "ما بقت مساحة على الجهاز. فضّي شوية مساحة ودوس تنزيل مرة ثانية، يكمل من وين وگف.",
+      dlCantWrite: "ما أگدر أكتب بمجلد التطبيق. تأكد إنه مو للقراءة فقط ودوس تنزيل مرة ثانية.",
+      dlWebPage: "النت فتح صفحة بدل الملف (يمكن صفحة تسجيل دخول للواي فاي). افتح المتصفح وسجّل، وبعدين دوس تنزيل مرة ثانية.",
       noNet: "ما گدرت أوصل للإنترنت. تأكد من النت ودوس تنزيل مرة ثانية، يكمل من وين وگف.",
       retrying: (a, n) => `انقطع النت. جاي أحاول مرة ثانية (${a} من ${n})، ويكمل من وين وگف…`,
       settingsTitle: "الإعدادات",
@@ -89,6 +92,9 @@
       installed: "Installed",
       checking: "Checking the file…",
       dlError: "Download failed: ",
+      dlDiskFull: "The disk is full. Free some space and press Download again; it goes on from where it stopped.",
+      dlCantWrite: "The app cannot write to its folder. Check that it is not read-only and press Download again.",
+      dlWebPage: "The internet showed a web page instead of the file (maybe a Wi-Fi sign-in page). Open your browser, sign in, then press Download again.",
       noNet: "Could not reach the internet. Check your connection and press Download again; it goes on from where it stopped.",
       retrying: (a, n) => `The connection dropped. Trying again (${a} of ${n}); it goes on from where it stopped…`,
       settingsTitle: "Settings",
@@ -248,11 +254,19 @@
         msg.textContent = dlLast[m.id]?.msg || "";
       } else if (dlErrors[m.id]) {
         const e = dlErrors[m.id];
-        msg.textContent = /sending request|dns|connect|timed out|no data|no answer|line closed|error decoding|connection/i.test(e) ? t("noNet") : t("dlError") + e;
+        msg.textContent = dlMessage(e);
       }
       row.append(radio, info, btn, prog, msg);
       box.append(row);
     }
+  }
+
+  function dlMessage(e) {
+    if (e === "DISK_FULL") return t("dlDiskFull");
+    if (e.startsWith("CANT_WRITE")) return t("dlCantWrite");
+    if (/web page instead/i.test(e)) return t("dlWebPage");
+    if (/sending request|dns|connect|timed out|no data|no answer|line closed|error decoding|connection|another part|did not name|other than the whole|could not go on/i.test(e)) return t("noNet");
+    return t("dlError") + e;
   }
 
   let downloading = null;
