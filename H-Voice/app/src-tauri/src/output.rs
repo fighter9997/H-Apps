@@ -35,6 +35,17 @@ impl ClipboardKeeper {
     pub fn get(&self) -> Option<String> {
         self.with(|c| c.get_text()).ok()
     }
+    /// The text on the clipboard now, keeping why it could not be read.
+    fn text_now(&self) -> Result<String, arboard::Error> {
+        let mut g = self.0.lock().unwrap();
+        if g.is_none() {
+            *g = arboard::Clipboard::new().ok();
+        }
+        match g.as_mut() {
+            Some(c) => c.get_text(),
+            None => Err(arboard::Error::ClipboardNotSupported),
+        }
+    }
     pub fn set(&self, text: &str) -> Result<(), String> {
         self.with(|c| c.set_text(text.to_string()))
     }
@@ -100,6 +111,20 @@ impl Saved {
             Some(i) if i.width > 0 && i.height > 0 => Saved::Image(i),
             _ => Saved::Nothing,
         }
+    }
+}
+
+/// Whether the clipboard still holds the text we pasted. If something else
+/// was copied while we waited (the user pressed Ctrl+C, or the app copied),
+/// putting the old content back would wipe what was just copied.
+fn still_ours(now: Result<String, arboard::Error>, ours: &str) -> bool {
+    match now {
+        Ok(t) => t.replace("\r\n", "\n") == ours.replace("\r\n", "\n"),
+        // Something without text (a file, a picture) was copied.
+        Err(arboard::Error::ContentNotAvailable) => false,
+        // The clipboard could not be read just now: we cannot tell, so put
+        // the old content back as before.
+        Err(_) => true,
     }
 }
 
@@ -201,7 +226,9 @@ pub fn deliver(
                 // A busy app on a slow computer can take most of a second to get to the
                 // paste, and then it would paste the old content instead.
                 std::thread::sleep(Duration::from_millis(1000));
-                if let Err(e) = cb.put_back(previous) {
+                if !still_ours(cb.text_now(), text) {
+                    eprintln!("h-voice: something new was copied; the clipboard is left as it is");
+                } else if let Err(e) = cb.put_back(previous) {
                     eprintln!("h-voice: could not put the clipboard back: {e}");
                 }
             }
@@ -246,6 +273,21 @@ mod tests {
             Saved::pick(None, None, Some(String::new()), None),
             Saved::Nothing
         ));
+    }
+
+    #[test]
+    fn what_was_copied_during_the_wait_is_not_overwritten() {
+        // Our text is still there: put the old content back.
+        assert!(still_ours(Ok("hello".into()), "hello"));
+        assert!(still_ours(Ok("a\r\nb".into()), "a\nb"));
+        // The user copied other text, a file or a picture meanwhile: leave it.
+        assert!(!still_ours(Ok("just copied".into()), "hello"));
+        assert!(!still_ours(
+            Err(arboard::Error::ContentNotAvailable),
+            "hello"
+        ));
+        // Could not read it: as before, put the old content back.
+        assert!(still_ours(Err(arboard::Error::ClipboardOccupied), "hello"));
     }
 
     #[test]

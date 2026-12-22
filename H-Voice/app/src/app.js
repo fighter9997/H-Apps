@@ -345,9 +345,12 @@
       clearTimeout(saveTimer);
       saveTimer = setTimeout(() => ($("saveMsg").textContent = ""), 1500);
     } catch (e) {
-      $("saveMsg").textContent = String(e);
+      const err = String(e);
+      $("saveMsg").textContent = err.startsWith("shortcut:") ? t("shortcutBusy", s.shortcut) : err;
     }
     await refresh(false);
+    // A shortcut that could not be set is not kept: show the one in use, not the rejected one.
+    if (document.activeElement !== $("shortcut")) $("shortcut").value = state.settings.shortcut;
   }
 
   async function refresh(full = true) {

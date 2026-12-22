@@ -133,15 +133,24 @@ pub fn loudest_window(samples: &[f32], rate: u32) -> f32 {
     window_levels(samples, rate).into_iter().fold(0.0, f32::max)
 }
 
-/// How loud the speech is: the 98th percentile of the 30 ms windows, so a
-/// moment much louder than the rest (a knock, a cough) does not set it.
+/// How loud the speech is: the 95th percentile of the 30 ms windows that
+/// stand out from the background, so a moment much louder than the rest (a
+/// knock, a cough) does not set it. Only windows above the background count:
+/// over the whole clip, a short word in a long wait is less than a few percent
+/// of it, the level fell to the room noise, and far-off clicks were kept as
+/// speech, giving Whisper long noise to invent text from.
 pub fn speech_level(samples: &[f32], rate: u32) -> f32 {
-    let mut v = window_levels(samples, rate);
+    let v = window_levels(samples, rate);
     if v.is_empty() {
         return 0.0;
     }
-    v.sort_by(|a, b| a.total_cmp(b));
-    v[(v.len() - 1) * 98 / 100]
+    let above = (noise_floor(samples, rate) * SPEECH_OVER_FLOOR).max(SILENCE_RMS);
+    let mut s: Vec<f32> = v.iter().copied().filter(|&l| l >= above).collect();
+    if s.is_empty() {
+        s = v;
+    }
+    s.sort_by(|a, b| a.total_cmp(b));
+    s[(s.len() - 1) * 95 / 100]
 }
 
 /// Background level: the quietest tenth of the 30 ms windows.
@@ -384,6 +393,29 @@ mod tests {
         let t = trim_silence(&s, 16_000, 0);
         let spoken = end - 8_000;
         assert!(t.len() + 480 >= spoken, "kept {} of {}", t.len(), spoken);
+    }
+
+    #[test]
+    fn a_short_word_in_a_long_quiet_clip_does_not_bring_in_far_off_noise() {
+        // Hands-free left running: one short word, then a long quiet wait with
+        // a faint click near the end. Only the word may go to Whisper: long
+        // stretches of room noise make it invent sentences.
+        let mut x = 1u32;
+        let mut hiss = |n: usize, amp: f32| -> Vec<f32> {
+            (0..n)
+                .map(|_| {
+                    x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    amp * ((x >> 8) as f32 / (1u32 << 24) as f32 * 2.0 - 1.0)
+                })
+                .collect()
+        };
+        let mut s = hiss(16_000, 0.0009);
+        s.extend(sine(200.0, 16_000, 0.3, 0.1));
+        s.extend(hiss(16_000 * 15, 0.0009));
+        s.extend(sine(3_000.0, 16_000, 0.09, 0.004));
+        s.extend(hiss(16_000 * 3, 0.0009));
+        let t = trim_silence(&s, 16_000, 0);
+        assert!(t.len() < 16_000, "kept {:.1} s", t.len() as f32 / 16_000.0);
     }
 
     #[test]

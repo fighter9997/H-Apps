@@ -163,7 +163,7 @@ impl AppState {
         if !selftest::cpu_supported() {
             // This processor has no AVX2: use the engine built for any processor.
             let exe = compat_engine().ok_or("cpu")?;
-            let mut g = self.engine.lock().unwrap();
+            let mut g = lock_or_reset(&self.engine);
             if let Some((p, _, e)) = g.as_ref() {
                 if *p == path && e.usable() {
                     return Ok(e.clone());
@@ -176,7 +176,7 @@ impl AppState {
             return Ok(e);
         }
         let want_gpu = self.settings.lock().unwrap().use_gpu;
-        let mut g = self.engine.lock().unwrap();
+        let mut g = lock_or_reset(&self.engine);
         let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
         let key = ((path.clone(), meta.len(), meta.modified().ok()), want_gpu);
         let gpu =
@@ -341,6 +341,22 @@ pub fn dispatch(app: &AppHandle, ev: Event, mode_override: Option<Mode>) {
     let _ = tx.lock().unwrap().send((ev, mode_override));
 }
 
+/// Locks the loaded engine. A panic while it was held (loading a model, also
+/// in the early load that starts with the recording) "poisons" the lock, and
+/// every later dictation then stopped at it with an internal error until the
+/// app was restarted. Drop what was loaded and go on.
+fn lock_or_reset<T>(m: &Mutex<Option<T>>) -> std::sync::MutexGuard<'_, Option<T>> {
+    match m.lock() {
+        Ok(g) => g,
+        Err(poisoned) => {
+            let mut g = poisoned.into_inner();
+            *g = None;
+            m.clear_poison();
+            g
+        }
+    }
+}
+
 /// Runs `work`, then `after` with whether it finished, also when it panicked.
 fn run_then(work: impl FnOnce(), after: impl FnOnce(bool)) {
     let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).is_ok();
@@ -383,7 +399,7 @@ pub fn handle(app: &AppHandle, ev: Event, mode_override: Option<Mode>) {
                         if !ok {
                             // Load the model afresh next time, in case it was left broken.
                             let st = app2.state::<AppState>();
-                            *st.engine.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                            *lock_or_reset(&st.engine) = None;
                             overlay(&app2, "error", "run:internal error");
                             hide_overlay_later(&app2, 3000);
                         }
@@ -739,7 +755,7 @@ fn cancel_download(state: tauri::State<AppState>) {
 #[tauri::command]
 fn delete_model(state: tauri::State<AppState>, id: String) -> Result<(), String> {
     let m = models::find(&id).ok_or("unknown model")?;
-    *state.engine.lock().unwrap() = None;
+    *lock_or_reset(&state.engine) = None;
     let p = download::model_path(&state.paths.models, m);
     if p.exists() {
         std::fs::remove_file(p).map_err(|e| e.to_string())?;
@@ -972,6 +988,23 @@ mod tests {
         // ...but turning the GPU on checks the GPU.
         let r = super::checked_once(&cache, ("m", true), || Ok(true));
         assert_eq!(r, Ok(true));
+    }
+
+    #[test]
+    fn a_panic_while_the_engine_was_held_does_not_stop_every_later_dictation() {
+        let m = std::sync::Arc::new(std::sync::Mutex::new(Some(1)));
+        let m2 = m.clone();
+        let _ = std::thread::spawn(move || {
+            let _g = m2.lock().unwrap();
+            panic!("loading the model fell over");
+        })
+        .join();
+        assert!(m.is_poisoned());
+        assert_eq!(*super::lock_or_reset(&m), None);
+        // The next dictation locks it normally and loads the model afresh.
+        assert!(!m.is_poisoned());
+        *m.lock().unwrap() = Some(2);
+        assert_eq!(*super::lock_or_reset(&m), Some(2));
     }
 
     #[test]
