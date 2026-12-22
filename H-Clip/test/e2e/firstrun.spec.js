@@ -98,7 +98,10 @@ test('first real job: model download on a weak line, cut in the middle, then rea
   await openVideo(app, page);
   await page.click('#go');
   const deadline = Date.now() + (JOB_MIN - 3) * 60000;
-  let best = 0;
+  // The ring counts each step on its own (the download in bytes, then the analysis):
+  // inside one step, and one file, it must only go forward.
+  const best = {};
+  let top = 0;
   let last = '';
   let lastChange = Date.now();
   let cut = null; // time the network was cut
@@ -112,8 +115,11 @@ test('first real job: model download on a weak line, cut in the middle, then rea
       const key = `${s.pct}|${s.stage}`;
       if (key !== last) { last = key; lastChange = Date.now(); seen.push({ t: Date.now(), ...s }); }
       if (s.on && s.pct !== null) {
-        if (s.pct < best && tries === 1) throw new Error(`the percent went back from ${best}% to ${s.pct}%`);
-        if (s.pct > best) { best = s.pct; w.noteProgress(s.pct); }
+        const mbTotal = (s.stage.match(/\/\s*(\d+)\s*MB/) || [])[1] || '';
+        const step = `${s.stage.replace(/[\d.,%/]+|MB|\u2066|\u2069/g, '').trim()}|${mbTotal}`;
+        if (best[step] !== undefined && s.pct < best[step] && tries === 1) throw new Error(`the percent went back from ${best[step]}% to ${s.pct}% in the same step ("${s.stage}")`);
+        if (best[step] === undefined || s.pct > best[step]) best[step] = s.pct;
+        if (s.pct > top) { top = s.pct; w.noteProgress(s.pct); }
       }
       // Cut the line once the download is going.
       const mb = (s.stage.match(/(\d+)\s*\/\s*(\d+)\s*MB/) || []).map(Number);

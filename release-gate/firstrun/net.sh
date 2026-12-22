@@ -20,7 +20,7 @@ case "$1" in
     ip link set ifb0 up
     # The machine may already have qdiscs of its own (mq, fq_codel, ingress): replace them.
     tc qdisc del dev "$dev" ingress 2>/dev/null || true
-    tc qdisc replace dev "$dev" handle ffff: ingress
+    tc qdisc add dev "$dev" handle ffff: ingress
     tc filter add dev "$dev" parent ffff: protocol all matchall action mirred egress redirect dev ifb0 2>/dev/null \
       || tc filter add dev "$dev" parent ffff: protocol all u32 match u32 0 0 action mirred egress redirect dev ifb0
     tc qdisc replace dev ifb0 root netem rate "$rate" delay 75ms limit 10000

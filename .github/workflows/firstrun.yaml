@@ -86,7 +86,7 @@ jobs:
                npm i --no-save --prefix "$d" ffmpeg-static@5.3.0 >/dev/null
                f=$(node -p "require(process.argv[1])" "$d/node_modules/ffmpeg-static"); echo "FFMPEG=$f" >> "$GITHUB_ENV"; "$f" -hide_banner -version | head -1
                # The label on the video, where this ffmpeg has no drawtext.
-               [ "$RUNNER_OS" = macOS ] && { python3 -m pip install -q --user --break-system-packages pillow || python3 -m pip install -q --user pillow || true; } ;;
+               if [ "$RUNNER_OS" = macOS ]; then python3 -m pip install -q --user --break-system-packages pillow || python3 -m pip install -q --user pillow || true; fi ;;
           esac
 
       # ---------- the installer ----------
@@ -228,9 +228,7 @@ jobs:
           set +e
           case "$RUNNER_OS" in
             Linux)
-              Xvfb :99 -screen 0 1366x768x24 >/dev/null 2>&1 & sleep 2
-              export DISPLAY=:99
-              bash ../release-gate/firstrun/record.sh start "$rec"
+              export DISPLAY=:99 REC="$rec"
               # Slow line in both directions (downloads too), then measured, not assumed.
               net=../release-gate/firstrun/net.sh
               if sudo bash $net on 8mbit; then speed=$(sudo bash $net measure); line="line measured at $speed Mbit/s down, cut for 4 min in the middle"; else line="could not slow the line: not tested"; fi
@@ -239,11 +237,16 @@ jobs:
               export H_NET_CUT="sudo bash $PWD/$net cut"
               export H_NET_RESTORE="sudo bash $PWD/$net back"
               export H_NET_CUT_S=240
-              # What is on the screen half a minute in, for the report (the video shows only this display).
-              ( sleep 40; echo "--- windows on $DISPLAY:"; xwininfo -root -children -display "$DISPLAY" | tail -8 ) &
-              # 2 cores and 2 GB for the app and the test, as on an old laptop.
+              # 2 cores and 2 GB for everything on the screen, as on an old laptop: the screen itself
+              # (Xvfb) and the recorder run inside the same limits as the app, so the video shows the app.
               sudo --preserve-env systemd-run --scope -q -p MemoryMax=2G -p MemorySwapMax=0 -p AllowedCPUs=0,1 \
-                runuser -u runner --preserve-environment -- env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_CACHE_HOME -u XDG_STATE_HOME HOME="$UHOME" PATH="$PATH" npx playwright test --config test/e2e/playwright.config.js firstrun.spec.js
+                runuser -u runner --preserve-environment -- env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_CACHE_HOME -u XDG_STATE_HOME HOME="$UHOME" PATH="$PATH" bash -c '
+                  Xvfb :99 -screen 0 1366x768x24 -nolisten tcp >/dev/null 2>&1 & sleep 2
+                  bash "$0/release-gate/firstrun/record.sh" start "$REC"
+                  ( sleep 40; echo "--- windows on $DISPLAY:"; xwininfo -root -children | tail -8 ) &
+                  npx playwright test --config test/e2e/playwright.config.js firstrun.spec.js; code=$?
+                  p=$(cat "$REC.pid"); kill -INT "$p"; for i in $(seq 1 20); do kill -0 "$p" 2>/dev/null || break; sleep 1; done
+                  exit $code' "${{ github.workspace }}"
               code=$?
               sudo bash $net off
               ;;
@@ -352,9 +355,7 @@ jobs:
         run: |
           mkdir -p out
           h="/home/runner/حسين تجربة"; mkdir -p "$h"
-          Xvfb :99 -screen 0 1366x768x24 >/dev/null 2>&1 & sleep 2
-          export DISPLAY=:99
-          bash release-gate/firstrun/record.sh start "$PWD/out/screen-H-Voice-Linux.mkv"
+          export DISPLAY=:99 REC="$PWD/out/screen-H-Voice-Linux.mkv"
           net=release-gate/firstrun/net.sh
           if sudo bash $net on 2mbit; then speed=$(sudo bash $net measure); line="line measured at $speed Mbit/s down, cut for 4 min at 20%"; else line="could not slow the line: not tested"; fi
           echo "COND=Ubuntu 24.04, 2 cores, 2 GB memory, no GPU, 1366x768, Arabic HOME, $line" >> "$GITHUB_ENV"
@@ -365,7 +366,13 @@ jobs:
           set +e
           sudo --preserve-env systemd-run --scope -q -p MemoryMax=2G -p MemorySwapMax=0 -p AllowedCPUs=0,1 \
             runuser -u runner --preserve-environment -- env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_CACHE_HOME -u XDG_STATE_HOME HOME="$h" PATH="$PATH:$HOME/.cargo/bin" \
-            dbus-run-session -- bash -c 'tauri-driver > "$0/tauri-driver.log" 2>&1 & sleep 2; node release-gate/firstrun/voice-firstrun.mjs "$0/voice-firstrun.json"' "$PWD/out"
+            dbus-run-session -- bash -c '
+              Xvfb :99 -screen 0 1366x768x24 -nolisten tcp >/dev/null 2>&1 & sleep 2
+              bash release-gate/firstrun/record.sh start "$REC"
+              tauri-driver > "$0/tauri-driver.log" 2>&1 & sleep 2
+              node release-gate/firstrun/voice-firstrun.mjs "$0/voice-firstrun.json"; code=$?
+              p=$(cat "$REC.pid"); kill -INT "$p"; for i in $(seq 1 20); do kill -0 "$p" 2>/dev/null || break; sleep 1; done
+              exit $code' "$PWD/out"
           code=$?
           sudo bash $net off
           ls -l "$h/.local/share/app.h-apps.voice/models" 2>/dev/null || true
@@ -442,7 +449,7 @@ jobs:
           d="$RUNNER_TEMP/ff"; [ "$RUNNER_OS" = Windows ] && d=$(cygpath -m "$RUNNER_TEMP/ff")
           npm i --no-save --prefix "$d" ffmpeg-static@5.3.0 >/dev/null
           echo "FFMPEG=$(node -p "require(process.argv[1])" "$d/node_modules/ffmpeg-static")" >> "$GITHUB_ENV"
-          [ "$RUNNER_OS" = macOS ] && { python3 -m pip install -q --user --break-system-packages pillow || python3 -m pip install -q --user pillow || true; }
+          if [ "$RUNNER_OS" = macOS ]; then python3 -m pip install -q --user --break-system-packages pillow || python3 -m pip install -q --user pillow || true; fi
           tag=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=50" --jq '[.[] | select(.draft|not) | select(.tag_name|test("^voice-v"))][0].tag_name')
           mkdir -p "$RUNNER_TEMP/inst"; gh release download "$tag" -R "$GITHUB_REPOSITORY" -p '${{ matrix.asset }}' -D "$RUNNER_TEMP/inst"
           echo "WHAT=H-Voice $tag (published installer)" >> "$GITHUB_ENV"

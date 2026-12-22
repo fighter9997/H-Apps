@@ -46,7 +46,7 @@ installed app. The release gate (`release_gate.yaml`) runs it too.
 ## 5. The main job, for real / الشغل الأساسي
 
 - [ ] A big real file (Reframe: a 5-minute 1080p video; Twins: hundreds of 12 MP photos with a few broken ones; Clip: real speech with the real engine and the real model; Voice: the real model download).
-- [ ] Progress is honest: it only goes forward, it moves at least every 3 minutes, and it reaches the end.
+- [ ] Progress is honest: inside one step it only goes forward (a count may start again only when the screen names a new step or a new file), it moves at least every 3 minutes, and it reaches the end.
 - [ ] Cancel works in the middle and leaves no half files.
 - [ ] A broken input file gives a clear message in the app's language, not a code error, and the app keeps working.
 - [ ] The job finishes and the result is checked (file count, size, length, or the text).
