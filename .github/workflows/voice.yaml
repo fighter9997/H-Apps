@@ -200,8 +200,9 @@ jobs:
           npm ci || npm install
           if [ -n "$TAURI_EXTRA" ]; then npx tauri build --config "$TAURI_EXTRA"; else npx tauri build; fi
       - name: The programs need no Visual C++ runtime (Windows)
-        # A new PC often has none; a program that needs vcruntime140.dll,
-        # msvcp140.dll or the api-ms-win-crt-* files would not start there.
+        # A new PC often has none; a program that needs vcruntime140.dll or
+        # msvcp140.dll would not start there. The Universal CRT
+        # (api-ms-win-crt-*, ucrtbase) is part of Windows 10 and 11 itself.
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -211,7 +212,7 @@ jobs:
           foreach ($f in @(Get-Item "H-Voice/target/release/h-voice.exe") + @(Get-ChildItem "H-Voice/app/src-tauri/binaries/*.exe")) {
             $deps = & $db.FullName /nologo /dependents $f.FullName | Where-Object { $_ -match '\.dll\s*$' } | ForEach-Object { $_.Trim() }
             "$($f.Name): $($deps -join ', ')"
-            $need = $deps | Where-Object { $_ -match '^(vcruntime|msvcp|ucrtbase|api-ms-win-crt-)' }
+            $need = $deps | Where-Object { $_ -match '^(vcruntime|msvcp|concrt|vccorlib)' }
             if ($need) { "::error::$($f.Name) needs $($need -join ', ')"; $bad = 1 }
           }
           exit $bad
