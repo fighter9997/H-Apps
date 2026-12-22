@@ -73,7 +73,8 @@ while ($true) {
     }
     $tries++; Say "pressing Download again (try $tries): $(PressDownload $w)"; $lastChange = Get-Date
   }
-  if (($now - $lastChange).TotalSeconds -ge 180) { Say "FAIL: nothing moved for 3 minutes at $pct%"; exit 1 }
+  # While the line is dead on purpose, no progress is expected; the 3-minute check counts from when it comes back.
+  if (-not ($cut -and -not $restored) -and ($now - $lastChange).TotalSeconds -ge 180) { Say "FAIL: nothing moved for 3 minutes at $pct%"; exit 1 }
   if (($now - $start).TotalSeconds -ge 2400) { Say "FAIL: not done in 40 minutes (at $pct%)"; exit 1 }
   Start-Sleep 3
 }

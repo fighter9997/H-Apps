@@ -587,10 +587,17 @@ jobs:
           bash release-gate/firstrun/record.sh start "$PWD/out/screen-H-Voice-${RUNNER_OS}.mkv"
           set +e
           if [ "$RUNNER_OS" = Windows ]; then
-            cond="Windows Server (runner), no GPU, Arabic AppData, installed into C:\\برامج تجربة, full-speed internet, the app's internet blocked for 4 min at 20%"
+            # Windows can't slow one program's internet, so the app goes through a local
+            # proxy that passes 2 Mbit/s and, for the cut, lets nothing through (silence, no error).
+            cutf="$RUNNER_TEMP/line-dead"; rm -f "$cutf"
+            python release-gate/firstrun/slowproxy.py 8899 250000 "$cutf" > out/slowproxy.log 2>&1 &
+            sleep 2
+            mbit=$(curl -s -p -x http://127.0.0.1:8899 -o /dev/null -r 0-3999999 -w '%{speed_download}' "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin" | awk '{printf "%.1f", $1*8/1e6}')
+            cond="Windows Server (runner), no GPU, Arabic AppData, installed into C:\\برامج تجربة, the app's line through a local proxy measured at $mbit Mbit/s, dead (no answer at all) for 4 min at 20%"
             echo "COND=$cond" >> "$GITHUB_ENV"
-            export H_NET_CUT="New-NetFirewallRule -DisplayName h-cut-out -Direction Outbound -Action Block -Program '$APP_EXE' | Out-Null; New-NetFirewallRule -DisplayName h-cut-in -Direction Inbound -Action Block -Program '$APP_EXE' | Out-Null"
-            export H_NET_RESTORE="Remove-NetFirewallRule -DisplayName h-cut-out,h-cut-in"
+            export HTTPS_PROXY=http://127.0.0.1:8899 https_proxy=http://127.0.0.1:8899
+            export H_NET_CUT="New-Item -ItemType File -Force -Path '$(cygpath -w "$cutf")' | Out-Null"
+            export H_NET_RESTORE="Remove-Item -Force -Path '$(cygpath -w "$cutf")'"
             export H_NET_CUT_S=240
             pwsh -NoProfile -File release-gate/firstrun/voice-firstrun-win.ps1 -App "$APP_EXE" -Report out/voice-firstrun.txt; code=$?
           else
