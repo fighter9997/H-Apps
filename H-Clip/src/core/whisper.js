@@ -9,6 +9,7 @@ const { spawn } = require('node:child_process');
 const { runFfmpeg } = require('./ffmpeg');
 const { whisperPath } = require('./engines');
 const { parseWhisperJson } = require('./transcript');
+const { engineFiles } = require('./winpath');
 
 function threads() {
   const n = typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length;
@@ -50,12 +51,19 @@ function runEngine(wavs, { model, language, prompt, greedy, offsets = [], onProg
   if (!exe) return Promise.reject(new Error('The speech engine is missing from this install.'));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'h-clip-asr-'));
   const outs = wavs.map((_, i) => path.join(dir, `out${i}`));
-  const args = buildArgs({ model, wav: wavs, outBase: outs, language, prompt, greedy });
+  let files;
+  try {
+    files = engineFiles([model, ...wavs, ...outs]);
+  } catch (e) {
+    fs.rmSync(dir, { recursive: true, force: true });
+    return Promise.reject(e);
+  }
+  const args = buildArgs({ model: files.arg(model), wav: wavs.map(files.arg), outBase: outs.map(files.arg), language, prompt, greedy });
   return new Promise((resolve, reject) => {
     // Tests point H_CLIP_WHISPER at a stand-in script; run it with the app's own Node.
     const child = exe.endsWith('.js')
-      ? spawn(process.execPath, [exe, ...args], { windowsHide: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } })
-      : spawn(exe, args, { windowsHide: true });
+      ? spawn(process.execPath, [exe, ...args], { windowsHide: true, cwd: files.cwd, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } })
+      : spawn(exe, args, { windowsHide: true, cwd: files.cwd });
     let log = '';
     // Progress = finished files + how far into the current one. A piece under 30 s is
     // heard in one window, and the engine prints no progress line for it at all, so
@@ -107,8 +115,9 @@ function runEngine(wavs, { model, language, prompt, greedy, offsets = [], onProg
       try {
         if (signal && signal.aborted) return reject(Object.assign(new Error('Cancelled'), { cancelled: true }));
         if (code !== 0) {
-          const tail = log.trim().split('\n').slice(-6).join('\n');
-          return reject(new Error(`Speech engine failed (code ${code}):\n${tail}`));
+          // The screen says it in plain words; the engine's own last lines go to the log.
+          console.error(`whisper-cli exit ${code}:\n${log.trim().split('\n').slice(-12).join('\n')}`);
+          return reject(new Error(`Speech engine failed (code ${code})`));
         }
         done = wavs.length;
         within = 0;

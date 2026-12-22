@@ -281,6 +281,25 @@ test('long audio: progress moves after every piece, even when the engine prints 
   }
 });
 
+test('Windows: engines get plain-letter paths when the user name is Arabic', () => {
+  // whisper-cli read C:\Users\حسين... as question marks and printed its usage (seen on a
+  // Windows runner with an Arabic profile: "Speech engine failed (code 2)").
+  const { engineFiles } = require('../../src/core/winpath');
+  const model = 'C:\\Users\\حسين تجربة\\AppData\\Roaming\\H Clip\\models\\ggml-turbo.bin';
+  const wav = 'C:\\Users\\حسين تجربة\\AppData\\Local\\Temp\\h-clip-pieces-1\\p00000.wav';
+  const f = engineFiles([model, wav], { platform: 'win32', short: () => null });
+  assert.equal(f.cwd, 'C:\\Users\\حسين تجربة\\AppData');
+  assert.equal(f.arg(model), 'Roaming\\H Clip\\models\\ggml-turbo.bin');
+  assert.equal(f.arg(wav), 'Local\\Temp\\h-clip-pieces-1\\p00000.wav');
+  // Plain paths, and other systems, are left alone.
+  assert.equal(engineFiles(['C:\\Users\\sam\\m.bin'], { platform: 'win32' }).cwd, undefined);
+  assert.equal(engineFiles(['/home/حسين/m.bin'], { platform: 'linux' }).arg('/home/حسين/m.bin'), '/home/حسين/m.bin');
+  // Another drive: the short 8.3 name, or a clear message when the disk has none.
+  const other = 'D:\\نماذج\\m.bin';
+  assert.equal(engineFiles([model, other], { platform: 'win32', short: () => 'D:\\9C1F~1\\m.bin' }).arg(other), 'D:\\9C1F~1\\m.bin');
+  assert.throws(() => engineFiles([model, other], { platform: 'win32', short: () => null }).arg(other), /can't be read/);
+});
+
 test('words keep how sure the model was (lowest text token), and edits keep it', () => {
   const { parseWhisperJson, cleanWords } = require('../../src/core/transcript');
   const r = parseWhisperJson({

@@ -382,7 +382,10 @@
       const m = errText(e);
       if (/Cancelled/.test(m)) toast(T.cancelled);
       else if (/DOWNLOAD_STOPPED/.test(m)) toast(T.dlStopped, true);
-      else toast(/speech engine is missing/i.test(m) ? T.noEngine : `${T.failed}: ${m}`, true);
+      else if (/speech engine is missing/i.test(m)) toast(T.noEngine, true);
+      else if (/can't be read by the speech engine/.test(m)) toast(T.pathUnreadable, true);
+      else if (/Speech engine failed/.test(m)) toast(T.engineFailed, true);
+      else toast(`${T.failed}: ${m}`, true);
       go('setup');
     } finally {
       off();
