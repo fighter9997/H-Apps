@@ -32,6 +32,7 @@
     current: 0,
     picked: new Set(),
     style: { on: true, style: 'pulse', position: 'low', size: 1, accent: '#ffd23f' },
+    tab: 'edit',
     task: null,
   };
 
@@ -84,6 +85,14 @@
     const dark = theme === 'dark' || (theme !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
   }
+  // Ranges draw their filled part from --v (0-100%), set on every change.
+  function fillRange(el) {
+    const v = ((Number(el.value) - Number(el.min || 0)) / ((Number(el.max || 100) - Number(el.min || 0)) || 1)) * 100;
+    el.style.setProperty('--v', `${v.toFixed(1)}%`);
+  }
+  document.addEventListener('input', (e) => {
+    if (e.target.classList && e.target.classList.contains('range')) fillRange(e.target);
+  });
   function setCrumb(name) {
     $('#crumb').classList.toggle('hidden', !name);
     $('#crumbName').textContent = name || '';
@@ -118,6 +127,7 @@
             <h2>${esc(T.dropTitle)}</h2>
             <p id="dropS">${esc(T.dropSub)}</p>
             <button type="button" class="btn primary lg" id="chooseBtn" aria-describedby="dropS">${esc(T.choose)}</button>
+            <ol class="how-steps">${T.steps.map((x, i) => `<li><span class="num" aria-hidden="true">${i + 1}</span>${esc(x)}</li>`).join('')}</ol>
           </div>
         </div>
         <div class="section-head"><h2>${esc(T.recent)}</h2></div>
@@ -145,7 +155,7 @@
     const box = $('#recent');
     if (!box) return;
     if (!list.length) {
-      box.innerHTML = `<p class="empty-note">${esc(T.noRecent)}</p>`;
+      box.previousElementSibling.classList.add('hidden');
       return;
     }
     box.innerHTML = list
@@ -439,10 +449,10 @@
     ul.innerHTML = S.project.clips
       .map((c, i) => {
         const reasons = (c.reasons || []).slice(0, 3).map((r) => `<span class="tag">${esc(T.reasons[r] || r)}</span>`).join('');
-        return `<li class="clip ${i === S.current ? 'active' : ''}" data-i="${i}" tabindex="0" aria-current="${i === S.current}">
+        return `<li class="clip ${i === S.current ? 'active' : ''}" data-i="${i}" tabindex="0" aria-current="${i === S.current}" title="${esc(excerpt(c))}">
           <div class="thumb"><img alt="" data-thumb="${i}"><span class="dur num">${fmt(c.end - c.start)}</span></div>
-          <div><h3 dir="auto">${esc(c.title)}</h3><p dir="auto">${esc(excerpt(c))}</p>
-            <span class="score"><span class="meter" aria-hidden="true"><i data-w="${c.score}"></i></span><span class="num">${esc(T.score)} ${c.score}</span></span>
+          <div><h3 dir="auto">${esc(c.title)}</h3>
+            <span class="score ${c.score >= 80 ? 'hi' : ''}"><span class="meter" aria-hidden="true"><i data-w="${c.score}"></i></span><span class="num">${esc(T.score)} ${c.score}</span></span>
             <div class="tags">${reasons}</div></div>
           <label class="pick"><input type="checkbox" data-pick="${c.id}" ${S.picked.has(c.id) ? 'checked' : ''} aria-label="${esc(c.title)}"></label>
         </li>`;
@@ -543,35 +553,33 @@
     }
     const [aw, ah] = (S.setup.shape || '9:16').split(':');
     const st = S.style;
-    const styleChip = (id) => `<label class="style-chip"><input type="radio" name="cstyle" value="${id}" ${st.style === id ? 'checked' : ''}><span data-font="${id}">${esc(T['style' + id[0].toUpperCase() + id.slice(1)])}</span></label>`;
+    const styleChip = (id) => `<label class="style-chip"><input type="radio" name="cstyle" value="${id}" ${st.style === id ? 'checked' : ''}><span data-font="${id}"><i class="smp" data-style="${id}" aria-hidden="true">${esc(T.capSample)}</i></span><b class="lbl">${esc(T['style' + id[0].toUpperCase() + id.slice(1)])}</b></label>`;
     box.innerHTML = `
       <div class="editor">
-        <div>
+        <div class="stage">
           <div class="phone" id="phone" data-framing="${c.framing}">
             <video class="bgv" id="bgv" muted preload="auto" aria-hidden="true"></video>
             <video class="fgv" id="fgv" preload="auto"></video>
             <div class="cap-layer" id="capLayer" data-pos="${st.position}"><span class="cap" id="cap" data-style="${st.style}" dir="auto"></span></div>
-            <div class="player-bar">
-              <button type="button" id="pp" aria-label="${esc(T.play)}">${ICON.play}</button>
-              <input type="range" id="seek" min="0" max="1000" value="0" aria-label="${esc(T.trim)}">
-              <span class="t num" id="tt" dir="ltr">0:00 / ${fmt(c.end - c.start)}</span>
-            </div>
+          </div>
+          <div class="player-bar">
+            <button type="button" id="pp" aria-label="${esc(T.play)}">${ICON.play}</button>
+            <input type="range" class="range" id="seek" min="0" max="1000" value="0" aria-label="${esc(T.trim)}">
+            <span class="t num" id="tt" dir="ltr">0:00 / ${fmt(c.end - c.start)}</span>
           </div>
         </div>
         <div class="panel">
+          <div class="panel-tabs" role="tablist">${['edit', 'captions', 'format'].map((k) => `<button type="button" role="tab" id="tab-${k}" data-tab="${k}" aria-controls="pane-${k}" aria-selected="${S.tab === k}" tabindex="${S.tab === k ? 0 : -1}">${esc(T['tab' + k[0].toUpperCase() + k.slice(1)])}</button>`).join('')}</div>
+          <div class="pane" id="pane-edit" role="tabpanel" aria-labelledby="tab-edit" ${S.tab === 'edit' ? '' : 'hidden'}>
           <div class="card">
             <label class="txt" for="ttl">${esc(T.title)}</label>
             <textarea id="ttl" dir="auto" rows="2" maxlength="120">${esc(c.title)}</textarea>
           </div>
           <div class="card trim">
             <span class="txt">${esc(T.trim)}</span>
-            <div class="trim-row num" dir="ltr"><span id="rng">${fmt(c.start)} → ${fmt(c.end)} (${fmt(c.end - c.start)})</span></div>
-            <div class="trim-row steps">
-              <button class="btn" type="button" data-trim="s-">${esc(T.startEarlier)}</button>
-              <button class="btn" type="button" data-trim="s+">${esc(T.startLater)}</button>
-              <button class="btn" type="button" data-trim="e-">${esc(T.endEarlier)}</button>
-              <button class="btn" type="button" data-trim="e+">${esc(T.endLater)}</button>
-            </div>
+            <span class="len num" id="rng">${fmt(c.end - c.start)}</span>
+            <div class="trim-step"><span>${esc(T.trimStart)}</span><span class="stepper"><button type="button" data-trim="s-" aria-label="${esc(T.startEarlier)}" title="${esc(T.startEarlier)}">−</button><output class="num" dir="ltr">${fmt(c.start)}</output><button type="button" data-trim="s+" aria-label="${esc(T.startLater)}" title="${esc(T.startLater)}">+</button></span></div>
+            <div class="trim-step"><span>${esc(T.trimEnd)}</span><span class="stepper"><button type="button" data-trim="e-" aria-label="${esc(T.endEarlier)}" title="${esc(T.endEarlier)}">−</button><output class="num" dir="ltr">${fmt(c.end)}</output><button type="button" data-trim="e+" aria-label="${esc(T.endLater)}" title="${esc(T.endLater)}">+</button></span></div>
             <p class="muted small">${esc(T.snapHint)}</p>
           </div>
           <div class="card">
@@ -579,6 +587,8 @@
             <div class="review" id="review"></div><span class="sr-only" id="reviewLive" aria-live="polite"></span><div class="review" id="sameFix"></div>
             <div class="words" id="words" dir="auto"></div>
           </div>
+          </div>
+          <div class="pane" id="pane-captions" role="tabpanel" aria-labelledby="tab-captions" ${S.tab === 'captions' ? '' : 'hidden'}>
           <div class="card">
             <label class="switch"><input type="checkbox" id="capOn" ${st.on ? 'checked' : ''}><span class="track"></span><span><b>${esc(T.captions)}</b></span></label>
             <div id="capOpts" class="${st.on ? '' : 'hidden'}">
@@ -592,6 +602,8 @@
               <input class="range" type="range" id="csize" min="0.7" max="1.4" step="0.05" value="${st.size}">
             </div>
           </div>
+          </div>
+          <div class="pane" id="pane-format" role="tabpanel" aria-labelledby="tab-format" ${S.tab === 'format' ? '' : 'hidden'}>
           <div class="card">
             <span class="txt">${esc(T.framing)}</span>
             <div class="seg">${['blur', 'crop', 'fit'].map((f) => `<label><input type="radio" name="framing" value="${f}" ${c.framing === f ? 'checked' : ''}><span>${esc(T['f' + f[0].toUpperCase() + f.slice(1)])}</span></label>`).join('')}</div>
@@ -605,6 +617,7 @@
             <p class="muted small">${esc(T.realPreviewHint)}</p>
             <img id="truePvImg" alt="" class="hidden">
           </div>
+          </div>
         </div>
       </div>`;
     const phone = $('#phone');
@@ -612,10 +625,35 @@
     phone.style.setProperty('--ratio', String(Number(aw) / Number(ah)));
     phone.style.setProperty('--fx', `${c.focusX * 100}%`);
     box.querySelectorAll('.swatch span').forEach((s) => (s.style.background = s.dataset.c));
-    box.querySelectorAll('.style-chip span').forEach((s) => (s.style.fontFamily = `'${STYLE_FONT[s.dataset.font]}'`));
+    box.querySelectorAll('.style-chip .smp').forEach((s) => {
+      s.style.fontFamily = `'${STYLE_FONT[s.dataset.style]}'`;
+      s.style.color = STYLE_ACCENT[s.dataset.style];
+    });
     applyCapStyle();
     renderWords();
     player = makePlayer();
+    const tabs = [...box.querySelectorAll('[role=tab]')];
+    const pick = (b, focus) => {
+      S.tab = b.dataset.tab;
+      tabs.forEach((x) => {
+        const on = x === b;
+        x.setAttribute('aria-selected', String(on));
+        x.tabIndex = on ? 0 : -1;
+        $(`#pane-${x.dataset.tab}`).hidden = !on;
+      });
+      if (focus) b.focus();
+    };
+    tabs.forEach((b, i) => {
+      b.addEventListener('click', () => pick(b));
+      b.addEventListener('keydown', (e) => {
+        const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+        if (!d) return;
+        e.preventDefault();
+        const step = document.documentElement.dir === 'rtl' ? -d : d;
+        pick(tabs[(i + step + tabs.length) % tabs.length], true);
+      });
+    });
+    box.querySelectorAll('.range').forEach(fillRange);
 
     $('#ttl').addEventListener('input', (e) => {
       c.title = e.target.value;
@@ -754,6 +792,7 @@
       if (Math.abs(bg.currentTime - t) > 0.25) bg.currentTime = t;
       drawCaption(t);
       seek.value = String(Math.round((1000 * (t - c.start)) / Math.max(0.1, c.end - c.start)));
+      fillRange(seek);
       $('#tt').textContent = `${fmt(t - c.start)} / ${fmt(c.end - c.start)}`;
       raf = requestAnimationFrame(tick);
     };
@@ -1028,7 +1067,7 @@
       dock = document.createElement('div');
       dock.id = 'dock';
       dock.className = 'dock';
-      document.body.appendChild(dock);
+      $('#barAction').appendChild(dock);
     }
     const n = S.picked.size;
     const left = S.project ? S.project.clips.filter((c) => S.picked.has(c.id)).reduce((m, c) => m + wordsIn(c).filter(isUnsure).length, 0) : 0;
@@ -1147,6 +1186,16 @@
     $('#setClose').focus();
   }
 
+  // Liquid highlight: a soft light follows the pointer across buttons and
+  // the drop zone. Off in the light look (no GPU).
+  document.addEventListener('pointermove', (e) => {
+    if (document.documentElement.classList.contains('lite')) return;
+    const el = e.target.closest && e.target.closest('.btn, .pill-btn, .icon-btn, .drop');
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    el.style.setProperty('--mx', `${Math.round(e.clientX - r.left)}px`);
+    el.style.setProperty('--my', `${Math.round(e.clientY - r.top)}px`);
+  }, { passive: true });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && layer.firstChild && !layer.querySelector('#exCancel')) layer.innerHTML = '';
     if (e.key === ' ' && S.screen === 'studio' && !/INPUT|TEXTAREA|BUTTON/.test(document.activeElement.tagName)) {
@@ -1163,6 +1212,7 @@
     if (s.defaults && s.defaults.setup) S.setup = { ...S.setup, ...s.defaults.setup, smart: false };
     applyLang();
     applyTheme(s.theme || 'system');
+    document.documentElement.classList.toggle('lite', S.info.glass !== 'on');
     window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme((S.info.settings || {}).theme || 'system'));
     $('#langBtn').addEventListener('click', async () => {
       S.lang = S.lang === 'ar' ? 'en' : 'ar';
