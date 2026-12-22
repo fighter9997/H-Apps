@@ -5,6 +5,9 @@ use std::path::Path;
 use std::time::Instant;
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
 
+/// A spoken "شكرا" has about half a second of voice; noise has much less.
+const MIN_VOICE_FOR_FILLER_MS: u32 = 240;
+
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
     #[error("could not load the model: {0}")]
@@ -255,6 +258,13 @@ impl Engine {
         }
         let mut out = text::finalize(&raw, o.spoken_commands);
         if prompt::is_prompt_echo(&out, prompt_text.as_deref()) {
+            out.clear();
+        }
+        // "شكرا" or "thank you" with hardly any voice in the clip is Whisper
+        // inventing it on noise; said for real it has a voice behind it.
+        if text::is_short_filler(&out)
+            && audio::voiced_ms(samples, audio::WHISPER_RATE) < MIN_VOICE_FOR_FILLER_MS
+        {
             out.clear();
         }
         Ok((raw.trim().to_string(), out))

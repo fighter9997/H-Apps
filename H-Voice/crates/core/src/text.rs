@@ -11,16 +11,17 @@ const HALLUCINATIONS: &[&str] = &[
     "شكراً للمشاهدة",
     "شكرا على المشاهدة",
     "شكرا لكم على المشاهدة",
-    "شكرا",
     "موسيقى",
     "thank you for watching",
     "thanks for watching",
     "please subscribe",
     "subtitles by the amara.org community",
-    "you",
-    "thank you",
-    "bye",
 ];
+
+/// Short words Whisper also invents on noise, but that people really say on
+/// their own too ("شكرا" to end a chat). Dropped only when the clip has
+/// almost no voice in it (see `engine`), never just for being the whole text.
+const SHORT_FILLERS: &[&str] = &["شكرا", "شكراً", "you", "thank you", "thanks", "bye"];
 
 /// Remove `[BLANK_AUDIO]`, `(music)`, `♪` and similar markers, collapse
 /// spaces, and drop known invented phrases.
@@ -105,18 +106,25 @@ fn fix_space_before_punct(s: &str) -> String {
     out
 }
 
-/// True when the whole text is one of the phrases Whisper invents.
-pub fn is_hallucination(s: &str) -> bool {
+fn key(s: &str) -> String {
     let k: String = s
         .to_lowercase()
         .chars()
         .filter(|c| !matches!(c, '.' | '!' | '،' | ',' | '?' | '؟' | '…'))
         .collect();
-    let k = k.trim();
-    if k.is_empty() {
-        return true;
-    }
-    HALLUCINATIONS.contains(&k)
+    k.trim().to_string()
+}
+
+/// True when the whole text is one of the phrases Whisper invents.
+pub fn is_hallucination(s: &str) -> bool {
+    let k = key(s);
+    k.is_empty() || HALLUCINATIONS.contains(&k.as_str())
+}
+
+/// True when the whole text is one short word that Whisper often invents on
+/// noise, but that a person may also have said.
+pub fn is_short_filler(s: &str) -> bool {
+    SHORT_FILLERS.contains(&key(s).as_str())
 }
 
 /// Share of letters that are Arabic script.
@@ -143,12 +151,21 @@ pub fn is_arabic(c: char) -> bool {
 }
 
 /// In mostly-Arabic text use Arabic comma, question mark and semicolon.
+/// A comma between two digits is part of a number (1,500) and stays.
 pub fn arabic_punctuation(s: &str) -> String {
     if arabic_ratio(s) < 0.6 {
         return s.to_string();
     }
-    s.chars()
-        .map(|c| match c {
+    let v: Vec<char> = s.chars().collect();
+    v.iter()
+        .enumerate()
+        .map(|(i, &c)| match c {
+            ',' if i > 0
+                && v[i - 1].is_numeric()
+                && v.get(i + 1).is_some_and(|n| n.is_numeric()) =>
+            {
+                ','
+            }
             ',' => '،',
             '?' => '؟',
             ';' => '؛',
@@ -380,7 +397,10 @@ mod tests {
     fn drops_hallucinations() {
         assert_eq!(clean("ترجمة نانسي قنقر"), "");
         assert_eq!(clean(" Thank you for watching!"), "");
-        assert_eq!(clean("شكرا."), "");
+        // Said on its own it may be real: the engine decides from the audio.
+        assert_eq!(clean("شكرا."), "شكرا.");
+        assert!(is_short_filler("شكرا.") && is_short_filler(" Thank you!"));
+        assert!(!is_short_filler("شكرا على المساعدة"));
         assert_eq!(clean("..."), "");
         // Real sentences that contain those words stay.
         assert_eq!(clean("شكرا على المساعدة"), "شكرا على المساعدة");
@@ -399,6 +419,12 @@ mod tests {
     #[test]
     fn arabic_punct_only_for_arabic() {
         assert_eq!(arabic_punctuation("شلونك, اليوم?"), "شلونك، اليوم؟");
+        // Numbers keep their comma, Western or Arabic-Indic digits.
+        assert_eq!(
+            arabic_punctuation("السعر 1,500 دينار, زين"),
+            "السعر 1,500 دينار، زين"
+        );
+        assert_eq!(arabic_punctuation("السعر ١,٥٠٠ دينار"), "السعر ١,٥٠٠ دينار");
         assert_eq!(
             arabic_punctuation("How are you, today?"),
             "How are you, today?"

@@ -178,6 +178,17 @@ pub fn is_silent(samples: &[f32], rate: u32) -> bool {
     loud < noise_floor(samples, rate) * SPEECH_OVER_FLOOR
 }
 
+/// How much of the clip sounds like a voice: milliseconds of 30 ms windows
+/// that stand out from its background (and from digital silence).
+pub fn voiced_ms(samples: &[f32], rate: u32) -> u32 {
+    let above = (noise_floor(samples, rate) * SPEECH_OVER_FLOOR).max(SILENCE_RMS);
+    let n = window_levels(samples, rate)
+        .into_iter()
+        .filter(|&l| l >= above)
+        .count();
+    (n * 30) as u32
+}
+
 /// First and last sample index of windows above `threshold`.
 pub fn speech_bounds(samples: &[f32], rate: u32, threshold: f32) -> Option<(usize, usize)> {
     let win = window(rate);
@@ -273,6 +284,24 @@ mod tests {
         (0..n)
             .map(|i| amp * (2.0 * std::f32::consts::PI * freq * i as f32 / rate as f32).sin())
             .collect()
+    }
+
+    #[test]
+    fn voiced_time_counts_only_what_stands_out() {
+        let r = WHISPER_RATE;
+        // Half a second of a word in two seconds of quiet room noise.
+        let mut v: Vec<f32> = (0..r as usize * 2)
+            .map(|i| 0.0005 * ((i * 7919 % 97) as f32 / 48.0 - 1.0))
+            .collect();
+        let word = sine(220.0, r, 0.5, 0.2);
+        v[r as usize / 2..r as usize / 2 + word.len()].copy_from_slice(&word);
+        let ms = voiced_ms(&v, r);
+        assert!((450..=560).contains(&ms), "{ms}");
+        // A single click is not a voice.
+        let mut c = vec![0.0005f32; r as usize * 2];
+        c[r as usize] = 0.9;
+        assert!(voiced_ms(&c, r) <= 60);
+        assert_eq!(voiced_ms(&vec![0.0; r as usize], r), 0);
     }
 
     #[test]
