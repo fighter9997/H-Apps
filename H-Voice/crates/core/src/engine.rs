@@ -151,10 +151,11 @@ impl Engine {
             .create_state()
             .map_err(|e| EngineError::Run(e.to_string()))?;
         let threads = o.threads.max(1);
-        // Whisper hears 30 seconds at a time. A long dictation is cut at its
-        // pauses into pieces of at most LONG_PIECE_SECS, each heard on its
-        // own; in one go, whole stretches of a two-minute dictation were lost.
-        let pieces = audio::split_long(samples16k, audio::WHISPER_RATE, LONG_PIECE_SECS);
+        // Given speech, a pause and more speech, Whisper often stops at the
+        // pause; in one go, whole stretches of a two-minute dictation were lost.
+        // So a dictation is cut at its pauses (and at most every
+        // LONG_PIECE_SECS), and each piece is heard on its own.
+        let pieces = audio::split_at_pauses(samples16k, audio::WHISPER_RATE, LONG_PIECE_SECS);
         let mut lang: Option<String> = None;
         let (mut raws, mut outs) = (Vec::new(), Vec::new());
         let (mut detect_ms, mut detect_note) = (0, String::new());

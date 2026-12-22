@@ -306,6 +306,49 @@ pub fn split_long(samples: &[f32], rate: u32, max_secs: f32) -> Vec<&[f32]> {
     out
 }
 
+/// A pause at least this long between two stretches of speech ends a piece:
+/// Whisper, given speech, a pause and more speech, often stops at the pause
+/// and drops what comes after it.
+pub const PIECE_PAUSE_MS: usize = 600;
+
+/// Cuts a dictation into pieces at its pauses (one sentence or thought each),
+/// and any piece still longer than `max_secs` at its quietest moments.
+pub fn split_at_pauses(samples: &[f32], rate: u32, max_secs: f32) -> Vec<&[f32]> {
+    let win = window(rate);
+    let levels = window_levels(samples, rate);
+    let floor = noise_floor(samples, rate);
+    let quiet = (speech_level(samples, rate) * TRIM_RELATIVE)
+        .min(floor * SPEECH_OVER_FLOOR)
+        .max(floor * 2.0)
+        .max(SILENCE_RMS / 4.0);
+    let need = (PIECE_PAUSE_MS / 30).max(1);
+    // Cut in the middle of every long enough pause that has speech on both sides.
+    let mut cuts = Vec::new();
+    let mut run_start = None;
+    for (i, &l) in levels.iter().enumerate() {
+        if l < quiet {
+            run_start.get_or_insert(i);
+        } else if let Some(st) = run_start.take() {
+            if i - st >= need && st > 0 {
+                cuts.push(((st + i) / 2) * win);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let mut from = 0;
+    for c in cuts.into_iter().chain(std::iter::once(samples.len())) {
+        let c = c.min(samples.len());
+        if c > from {
+            out.extend(split_long(&samples[from..c], rate, max_secs));
+            from = c;
+        }
+    }
+    if out.is_empty() {
+        out.push(samples);
+    }
+    out
+}
+
 /// Whisper needs at least one second of audio to work well. Pad short
 /// clips with silence at the end.
 pub fn pad_to_min(mut samples: Vec<f32>, rate: u32, min_ms: u32) -> Vec<f32> {
@@ -376,6 +419,36 @@ mod tests {
             "{} s kept",
             t.len() as f32 / r as f32
         );
+    }
+
+    #[test]
+    fn a_dictation_is_cut_at_each_pause_between_sentences() {
+        let r = WHISPER_RATE;
+        let mut s = Vec::new();
+        let mut gaps = Vec::new();
+        for k in 0..5 {
+            s.extend(sine(200.0, r, 3.0 + k as f32, 0.2));
+            // A short breath inside a sentence is not a cut.
+            s.extend(vec![0.0f32; r as usize / 5]);
+            s.extend(sine(200.0, r, 1.0, 0.2));
+            if k < 4 {
+                gaps.push(s.len());
+                s.extend(vec![0.0f32; r as usize * 8 / 10]);
+            }
+        }
+        let parts = split_at_pauses(&s, r, 15.0);
+        assert_eq!(parts.len(), 5);
+        assert_eq!(parts.iter().map(|p| p.len()).sum::<usize>(), s.len());
+        let mut at = 0;
+        for (p, g) in parts.iter().zip(&gaps) {
+            at += p.len();
+            assert!(
+                at > *g && at < g + r as usize * 8 / 10,
+                "cut at {at}, gap at {g}"
+            );
+        }
+        // One sentence with no long pause stays one piece.
+        assert_eq!(split_at_pauses(&s[..r as usize * 4], r, 15.0).len(), 1);
     }
 
     #[test]
