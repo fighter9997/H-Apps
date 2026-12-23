@@ -14,6 +14,8 @@ const path = require('node:path');
 const models = require('./models');
 const { transcribeVideo, transcribeWav, extractAudio } = require('./whisper');
 const { findHighlights, titleOf } = require('./highlights');
+const { fitClip } = require('./edges');
+const { inClip } = require('./transcript');
 
 function sentenceOf(text) {
   const m = /^.*?[.!?؟…](\s|$)/.exec(text);
@@ -84,6 +86,7 @@ async function analyze(opts, { base, onUpdate, signal } = {}) {
 
   // 2. whole video, or reuse a transcript made earlier with the same settings
   let words = opts.words;
+  let level = opts.words ? opts.level : undefined;
   let detected = opts.detectedLanguage || null;
   if (!words) {
     send('listen', 0);
@@ -96,10 +99,11 @@ async function analyze(opts, { base, onUpdate, signal } = {}) {
       onProgress: (p) => send('listen', p),
     });
     words = r.words;
+    level = r.level;
     detected = r.language;
   }
   check();
-  if (!words.length) return { words, language: detected, clips: [], empty: true };
+  if (!words.length) return { words, level, language: detected, clips: [], empty: true };
 
   send('find', 0);
   let clips = findHighlights(words, { ...len, count });
@@ -108,7 +112,8 @@ async function analyze(opts, { base, onUpdate, signal } = {}) {
   check();
 
   // 3. accurate captions for the chosen moments
-  if (captionModel !== findModel && !opts.skipRefine) {
+  const refine = captionModel !== findModel && !opts.skipRefine;
+  if (refine) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'h-clip-refine-'));
     try {
       for (let i = 0; i < clips.length; i++) {
@@ -131,9 +136,11 @@ async function analyze(opts, { base, onUpdate, signal } = {}) {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   }
-  // Clip text and titles from the final words.
-  clips = clips.map((c) => {
-    const ws = words.filter((w) => w.e > c.start + 0.02 && w.s < c.end - 0.02);
+  // Edges in the quiet next to the first and last word, then text and titles,
+  // all from the final words.
+  clips = clips.map((c0) => {
+    const c = fitClip(c0, words, level, info.duration, { exact: !refine });
+    const ws = words.filter((w) => inClip(w, c.start, c.end));
     const text = ws.map((w) => w.w).join(' ');
     return { ...c, text: text || c.text, title: text ? titleOf(sentenceOf(text)) : c.title };
   });
@@ -156,7 +163,7 @@ async function analyze(opts, { base, onUpdate, signal } = {}) {
     send('rank', 1);
   }
   send('done', 1);
-  return { words, language: detected, clips };
+  return { words, level, language: detected, clips };
 }
 
 module.exports = { analyze, LENGTHS, whisperLang, speechPlan };

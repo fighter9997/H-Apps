@@ -185,15 +185,4 @@ function pickRated(cands, count) {
   }));
 }
 
-// Moves a clip's edges to the nearest sentence edges, so a trim never cuts a word.
-function snapToSentences(words, start, end) {
-  const sents = toSentences(words);
-  if (!sents.length) return { start, end };
-  const near = (t, key) => sents.reduce((b, s) => (Math.abs(s[key] - t) < Math.abs(b[key] - t) ? s : b))[key];
-  const s = near(start, 'start');
-  let e = near(end, 'end');
-  if (e <= s) e = end;
-  return { start: s, end: e };
-}
-
-module.exports = { findHighlights, candidatePool, pickRated, snapToSentences, scoreWindow, titleOf, DEFAULTS };
+module.exports = { findHighlights, candidatePool, pickRated, scoreWindow, titleOf, DEFAULTS };

@@ -6,6 +6,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { upgradeProject } = require('./edges');
 
 function projectId(file, size, mtimeMs) {
   return crypto.createHash('sha1').update(`${path.resolve(file)}|${size}|${Math.round(mtimeMs)}`).digest('hex').slice(0, 16);
@@ -66,7 +67,7 @@ function createStore(base, saveOptions = {}) {
       writeJson(file(p.id), { ...p, updatedAt: Date.now() }, saveOptions);
     },
     loadProject(id) {
-      return readJson(file(id), null);
+      return upgradeProject(readJson(file(id), null));
     },
     removeProject(id) {
       fs.rmSync(file(id), { force: true });

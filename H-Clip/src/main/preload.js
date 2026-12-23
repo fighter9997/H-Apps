@@ -22,7 +22,7 @@ contextBridge.exposeInMainWorld('hclip', {
   removeModel: (id) => ipcRenderer.invoke('models:remove', id),
   analyze: (o) => ipcRenderer.invoke('analyze:start', o),
   cancel: () => ipcRenderer.invoke('task:cancel'),
-  snap: (o) => ipcRenderer.invoke('clip:snap', o),
+  nudge: (o) => ipcRenderer.invoke('clip:nudge', o),
   moreClips: (o) => ipcRenderer.invoke('clips:more', o),
   preview: (o) => ipcRenderer.invoke('clip:preview', o),
   pickOutDir: (current) => ipcRenderer.invoke('out:pick', current),
