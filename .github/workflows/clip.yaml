@@ -107,6 +107,10 @@ jobs:
   test-and-build:
     name: ${{ matrix.name }}
     needs: engines
+    # GitHub often has no Apple silicon machine and cancels that engine build;
+    # the other systems are still tested (the Apple silicon row then fails at
+    # its missing engine, and no draft is made).
+    if: ${{ always() && !cancelled() }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
