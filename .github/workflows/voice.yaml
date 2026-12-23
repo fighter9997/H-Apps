@@ -246,7 +246,8 @@ jobs:
         shell: bash
         run: |
           mkdir -p out
-          find H-Voice/target/release/bundle -type f \( -name "*.exe" -o -name "*.dmg" -o -name "*.deb" -o -name "*.AppImage" \) ! -name "linuxdeploy*" -exec cp {} out/ \;
+          # rw.*.dmg is what a failed try of the dmg step leaves; never a build file.
+          find H-Voice/target/release/bundle -type f \( -name "*.exe" -o -name "*.dmg" -o -name "*.deb" -o -name "*.AppImage" \) ! -name "linuxdeploy*" ! -name "rw.*" -exec cp {} out/ \;
           ls -la out
       - uses: actions/upload-artifact@v4
         with: { name: "H-Voice-${{ matrix.name }}", path: out, retention-days: 7 }
@@ -268,7 +269,8 @@ jobs:
       - name: The microphone can be asked for (macOS)
         if: runner.os == 'macOS'
         run: |
-          mnt=$(mktemp -d); hdiutil attach -nobrowse -readonly -mountpoint "$mnt" out/*.dmg >/dev/null
+          dmg=$(ls out/*.dmg | head -1)
+          mnt=$(mktemp -d); hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$dmg" >/dev/null
           app=$(ls -d "$mnt"/*.app | head -1)
           plutil -extract NSMicrophoneUsageDescription raw "$app/Contents/Info.plist" || { echo "::error::Info.plist has no microphone text, so macOS never asks for the mic"; exit 1; }
           flags=$(codesign -dv "$app" 2>&1 | grep -o 'flags=[^ ]*' || true); echo "signature $flags"
