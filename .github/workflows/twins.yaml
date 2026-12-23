@@ -14,6 +14,11 @@ on:
     paths: ["H-Twins/**", ".github/workflows/twins.yaml"]
   workflow_call:
   workflow_dispatch:
+    inputs:
+      print_screens:
+        description: "Also print the test screenshots into the log (base64), for reading where artifacts can't be downloaded"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -105,6 +110,18 @@ jobs:
             H-Twins/dist/*.AppImage
           if-no-files-found: error
           retention-days: 30
+      - name: Print the test screenshots into the log
+        if: always() && inputs.print_screens
+        shell: bash
+        working-directory: H-Twins
+        run: |
+          for f in e2e-results/screens/*.png; do
+            [ -f "$f" ] || continue
+            echo "REC-BEGIN $(basename "$f")"
+            base64 < "$f" | tr -d '\n' | fold -w 76 | sed 's/^/REC:/'
+            echo
+            echo "REC-END"
+          done
       - name: Keep test screenshots and failures
         if: always()
         uses: actions/upload-artifact@v4
