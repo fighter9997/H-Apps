@@ -21,7 +21,7 @@ pactl set-default-source vmic.monitor
 
 mkdir -p "$XDG_CONFIG_HOME/app.h-apps.voice"
 cat > "$XDG_CONFIG_HOME/app.h-apps.voice/settings.json" <<JSON
-{"custom_model_path": "$MODEL", "restore_clipboard": false, "use_gpu": false}
+{"custom_model_path": "$MODEL", "restore_clipboard": false, "use_gpu": false, "ui_language": "en"}
 JSON
 
 python3 "$here/paste_target.py" "$OUT/box.txt" &
@@ -59,10 +59,48 @@ else
   echo "FAIL: started with --background on a desktop without a tray, the window stayed hidden"; fail=1
 fi
 
+# The listening bar: 240x52 (GTK once showed it 240x200), and in the app's language.
+# Called right after the shortcut: it reads the bar's size from the moment it first shows,
+# then again once it is listening.
+first_bar=""
+watch_first_bar() {
+  local i w g
+  for i in $(seq 1 60); do
+    for w in $(xdotool search --onlyvisible --name '^H! Voice$' 2>/dev/null); do
+      g=$(xdotool getwindowgeometry "$w" | sed -n 's/.*Geometry: //p')
+      case "$g" in 240x*) first_bar="$g"; return ;; esac
+    done
+    sleep 0.05
+  done
+}
+check_bar() {
+  local found=0 w g
+  case "$first_bar" in
+    240x52) echo "listening bar 240x52 from its first moment on screen: ok" ;;
+    "") echo "FAIL: the listening bar did not show within 3 s"; fail=1 ;;
+    *) echo "FAIL: the listening bar first showed $first_bar, not 240x52"; fail=1 ;;
+  esac
+  for w in $(xdotool search --onlyvisible --name '^H! Voice$' 2>/dev/null); do
+    g=$(xdotool getwindowgeometry "$w" | sed -n 's/.*Geometry: //p')
+    case "$g" in
+      240x52) found=1; import -window "$w" "$OUT/bar.png" 2>/dev/null ;;
+      240x*) echo "FAIL: the listening bar is $g, not 240x52"; fail=1 ;;
+    esac
+  done
+  if [ $found = 1 ]; then echo "listening bar 240x52: ok"; else echo "FAIL: no 240x52 listening bar on screen"; fail=1; fi
+  if grep -qE "h-voice: (starting|listening) .*\[en\]" "$OUT/app.log"; then echo "bar told the app is in English: ok"
+  else echo "FAIL: the bar was not told the app's language (English)"; fail=1; fi
+  if [ -f "$OUT/bar.png" ]; then
+    echo "REC-BEGIN bar-en.png"; base64 < "$OUT/bar.png" | tr -d '\n' | fold -w 76 | sed 's/^/REC:/'; echo; echo "REC-END"
+  fi
+}
+
 echo "== 1. hold the shortcut while speaking"
 focus_box; b=$(size)
 xdotool keydown ctrl+shift+space
+watch_first_bar
 sleep 2.5
+check_bar
 paplay "$WAV"
 sleep 0.6
 xdotool keyup space; xdotool keyup shift ctrl

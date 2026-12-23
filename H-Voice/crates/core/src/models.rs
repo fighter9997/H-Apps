@@ -42,7 +42,7 @@ pub const MODELS: &[ModelInfo] = &[
         sha256: "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898",
         name_ar: "سريع (صغير)",
         name_en: "Fast (small)",
-        note_ar: "سريع جداً على أي حاسبة، بس العربي بي أخطاء هواية. زين للإنكليزي.",
+        note_ar: "سريع جداً على أي حاسبة، بس العربي بيه أخطاء هواية. زين للإنكليزي.",
         note_en: "Very fast on any computer. English is fine, Arabic has many mistakes.",
     },
     ModelInfo {

@@ -221,15 +221,20 @@ impl AppState {
 struct OverlayMsg {
     state: &'static str,
     text: String,
+    // The bar follows the app's language as it is now, not as it was when the bar was made.
+    lang: String,
 }
 
 fn overlay(app: &AppHandle, state: &'static str, text: impl Into<String>) {
     let st = app.state::<AppState>();
-    let show = st.settings.lock().unwrap().show_overlay;
+    let (show, lang) = {
+        let s = st.settings.lock().unwrap();
+        (s.show_overlay, s.ui_language.clone())
+    };
     let text = text.into();
     // Status only (never the words spoken), so a problem can be traced.
-    eprintln!("h-voice: {state} {text}");
-    let _ = app.emit("overlay", OverlayMsg { state, text });
+    eprintln!("h-voice: {state} {text} [{lang}]");
+    let _ = app.emit("overlay", OverlayMsg { state, text, lang });
     let _ = app.emit("phase", format!("{:?}", *st.phase.lock().unwrap()));
     let Some(w) = app.get_webview_window("overlay") else {
         return;
@@ -242,6 +247,9 @@ fn overlay(app: &AppHandle, state: &'static str, text: impl Into<String>) {
         let size = m.size();
         let pos = m.position();
         let scale = m.scale_factor();
+        // The bar is made resizable in tauri.conf.json: on Linux GTK gives a window that can't
+        // be resized its natural size (200 px high) and ignores this. Its min and max size hold
+        // it at 240x52, and it has no frame to drag.
         let _ = w.set_size(tauri::LogicalSize::new(240.0, 52.0));
         let ws = tauri::PhysicalSize::new((240.0 * scale) as u32, (52.0 * scale) as u32);
         let x = pos.x + (size.width as i32 - ws.width as i32) / 2;
