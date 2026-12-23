@@ -12,7 +12,7 @@
 const { sentences, END_PUNCT } = require('./transcript');
 
 const FRAME = 0.02; // seconds per loudness value
-const LEAD = 0.5; // how far before the first word a start may move
+const LEAD = 0.8; // how far before the first word a start may move
 const TAIL = 0.5; // how far after the last word an end may move
 const FALLBACK = 0.2; // the margin used when the loudness is not known
 const SLACK = 0.15; // how far into a neighbour word's timed end or start a cut
@@ -45,14 +45,12 @@ function decodeLevel(level) {
   return level.length ? level : null;
 }
 
-// A cut point between a and b (seconds) where the sound is quiet, or null
-// when nothing there is clearly quieter than the speech (ref, the word's
-// loudest moment, in dB): then the words run into each other and the word
-// times are the best guide. Of the quiet spots (within 3 dB of the quietest
-// 60 ms), the one closest to the word: nearWord 'end' (a start cut, the word
-// is at b) or 'start' (an end cut, the word is at a).
-const QUIETER = 10; // dB below the word's loudest that counts as a gap
-function quietSpot(lv, a, b, nearWord, ref) {
+// The quietest moment of the sound between a and b (seconds), or null when
+// the stretch is too short to measure. Of the quiet spots (within 3 dB of
+// the quietest 60 ms) the one closest to the word wins: nearWord 'end' (a
+// start cut, the word is at b) or 'start' (an end cut, the word is at a).
+// Even where words run into each other, the dip between them is the place.
+function quietSpot(lv, a, b, nearWord) {
   if (!lv || !(b > a)) return null;
   const fa = Math.max(0, Math.ceil(a / FRAME));
   const fb = Math.min(lv.length, Math.floor(b / FRAME));
@@ -65,19 +63,10 @@ function quietSpot(lv, a, b, nearWord, ref) {
     avg.push(sum / width);
   }
   const min = Math.min(...avg);
-  if (!(min <= ref - QUIETER)) return null;
   const order = avg.map((_, k) => k);
   if (nearWord === 'end') order.reverse();
   const k = order.find((x) => avg[x] <= min + 3);
   return (fa + k + width / 2) * FRAME;
-}
-
-// The loudest moment of a word, in dB.
-function peak(lv, w) {
-  if (!lv) return 0;
-  let p = 0;
-  for (let f = Math.floor(w.s / FRAME); f < Math.ceil(w.e / FRAME) && f < lv.length; f++) p = Math.max(p, lv[f]);
-  return p;
 }
 
 const mid = (w) => (w.s + w.e) / 2;
@@ -122,9 +111,9 @@ function cutBefore(words, lv, i) {
   const prev = words[i - 1];
   const bound = prev ? Math.max(mid(prev), Math.min(prev.e, w.s) - SLACK) : 0;
   const lo = Math.max(0, w.s - LEAD, bound);
-  const q = quietSpot(lv, lo, w.s, 'end', peak(lv, w));
+  const q = quietSpot(lv, lo, w.s, 'end');
   if (q !== null) return round(q);
-  // No gap to hear (or no loudness kept): a small margin, but never into the
+  // No loudness kept (older projects): a small margin, but never into the
   // word before as it is timed.
   const floor = prev ? Math.max(lo, Math.min(prev.e, w.s)) : lo;
   return round(Math.min(w.s, Math.max(floor, w.s - FALLBACK)));
@@ -137,7 +126,7 @@ function cutAfter(words, lv, j, duration) {
   const next = words[j + 1];
   const bound = next ? Math.min(mid(next), Math.max(next.s, w.e) + SLACK) : Infinity;
   const hi = Math.max(w.e, Math.min(duration || Infinity, w.e + TAIL, bound));
-  const q = quietSpot(lv, w.e, hi, 'start', peak(lv, w));
+  const q = quietSpot(lv, w.e, hi, 'start');
   if (q !== null) return round(q);
   const ceil = next ? Math.min(hi, Math.max(next.s, w.e)) : hi;
   return round(Math.max(w.e, Math.min(ceil, w.e + FALLBACK)));

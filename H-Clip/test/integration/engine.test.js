@@ -68,15 +68,16 @@ const { measureLevel, fitClip, FRAME } = require('../../src/core/edges');
 const { sentences } = require('../../src/core/transcript');
 const { readWav } = require('../../src/core/whisper');
 
-// The cut at t sits between words: its 40 ms are within 3 dB of the quietest
-// 40 ms within 0.15 s of it, or 10 dB below the loudest sound within 0.3 s.
+// The cut at t sits between words: the 60 ms around it are within 3 dB of the
+// quietest 60 ms within 0.15 s of it, or 10 dB below the loudest sound within
+// 0.3 s.
 function atDip(lv, t) {
-  const f = Math.round(t / FRAME);
-  const at = (k) => (lv[k] + lv[k + 1]) / 2;
-  if (f < 0 || f + 1 >= lv.length) return true;
+  const f = Math.floor(t / FRAME);
+  const at = (k) => (lv[k - 1] + lv[k] + lv[k + 1]) / 3;
+  if (f < 1 || f + 1 >= lv.length) return true;
   let low = Infinity;
   let high = 0;
-  for (let k = Math.max(0, f - 7); k <= Math.min(lv.length - 2, f + 7); k++) low = Math.min(low, at(k));
+  for (let k = Math.max(1, f - 7); k <= Math.min(lv.length - 2, f + 7); k++) low = Math.min(low, at(k));
   for (let k = Math.max(0, f - 15); k <= Math.min(lv.length - 1, f + 15); k++) high = Math.max(high, lv[k]);
   return at(f) <= low + 3 || at(f) <= high - 10;
 }
@@ -140,6 +141,10 @@ for (const [lang, env] of [['en', 'H_CLIP_TEST_FLEURS_EN'], ['ar', 'H_CLIP_TEST_
         if (!atDip(lv, t)) {
           newBad++;
           bad.push(`${t.toFixed(2)} (${s.text.slice(0, 40)})`);
+          const near = res.words.filter((w) => w.e > t - 1.5 && w.s < t + 1.5).map((w) => `${w.w}[${w.s}-${w.e}]`).join(' ');
+          const f = Math.round(t / FRAME);
+          const dB = Array.from(lv.subarray(Math.max(0, f - 50), f + 50)).join(',');
+          console.log(`[edges ${lang}] inside sound at ${t}: ${near}\n  dB from ${((f - 50) * FRAME).toFixed(2)} s: ${dB}`);
         }
       }
     }
@@ -162,7 +167,7 @@ for (const [lang, env] of [['en', 'H_CLIP_TEST_FLEURS_EN'], ['ar', 'H_CLIP_TEST_
     assert.ok(done.every((d) => d.ok), JSON.stringify(done));
     for (const d of done.filter((x) => x.output.endsWith('.mp4'))) {
       const cl = levelOfFile(d.output, work);
-      assert.ok(atDip(cl, 0.02) && atDip(cl, cl.length * FRAME - 0.04), `${path.basename(d.output)}: starts or ends inside sound`);
+      assert.ok(atDip(cl, 0.03) && atDip(cl, cl.length * FRAME - 0.05), `${path.basename(d.output)}: starts or ends inside sound`);
     }
     fs.rmSync(work, { recursive: true, force: true });
   });
