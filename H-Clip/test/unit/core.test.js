@@ -7,7 +7,7 @@ const path = require('node:path');
 
 const { parseWhisperJson, sentences, wordsBetween, isHallucination } = require('../../src/core/transcript');
 const cap = require('../../src/core/captions');
-const { findHighlights, snapToSentences, titleOf } = require('../../src/core/highlights');
+const { findHighlights, titleOf } = require('../../src/core/highlights');
 const { planClip, planClips, SHAPES, safeName } = require('../../src/core/clips');
 const { createStore, projectId } = require('../../src/core/store');
 const { whisperLang, speechPlan } = require('../../src/core/pipeline');
@@ -116,13 +116,6 @@ test('highlights: picks hooks, never overlaps, respects length', () => {
 test('highlights: a video shorter than one clip gives one clip, empty gives none', () => {
   assert.equal(findHighlights(words('short talk here.'), { min: 20, target: 30, max: 40 }).length, 1);
   assert.deepEqual(findHighlights([]), []);
-});
-
-test('snap moves edges to sentence edges', () => {
-  const ws = words('One two. Three four. Five six.', 0, 1);
-  const r = snapToSentences(ws, 1.6, 4.1);
-  assert.equal(r.start, 2);
-  assert.ok(Math.abs(r.end - 3.85) < 1e-9);
 });
 
 test('titles are cut at a word', () => {

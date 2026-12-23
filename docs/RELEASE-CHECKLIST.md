@@ -29,7 +29,8 @@ installed app. The release gate (`release_gate.yaml`) runs it too.
 - [ ] 2 GB of memory for the app (Linux: a memory limit on the app's process group). The app must not be killed.
 - [ ] Small screen: 1366×768.
 - [ ] The window shows within 20 seconds and is never blank (checked on a real screenshot of the window, not on the page code).
-- [ ] The window never freezes: the longest pause of the window is under 2.5 seconds, during the whole job.
+- [ ] The window never freezes: the longest pause of the window is under 2.5 seconds, during the whole job. When it does, the gate prints when each long pause came and how far the work was (`release-gate/firstrun/watch.js`). A freeze is a fail even when a rerun passes: report both, with both videos.
+- [ ] Old processors without AVX or AVX2 (the gate's "Old processors" job): each app's engine works, and H! Voice turns the 11 s JFK recording into the right text in a time near the last release (a slowdown fails, as one did when every pause cut the audio into pieces).
 
 ## 3. Arabic names / أسماء عربية
 
@@ -57,6 +58,8 @@ installed app. The release gate (`release_gate.yaml`) runs it too.
 - [ ] Cancel works in the middle and leaves no half files.
 - [ ] A broken input file gives a clear message in the app's language, not a code error, and the app keeps working.
 - [ ] The job finishes and the result is checked (file count, size, length, or the text).
+- [ ] H! Clip: on **real speech** (FLEURS readings, Arabic and English, `test/integration/engine.test.js`), no clip edge is inside sound: each start and end sits at a quiet dip of the video's own audio, within 0.15 s of the words as timed and never past a word's middle; every exported clip starts and ends in quiet. Runs on every H! Clip push (`clip.yaml`).
+- [ ] H! Voice: the listening bar is **240×52 from its first frame** on every system, shows the app's language (English mode too), and the dots sit after the Arabic words (`tools/ci/e2e_linux.sh` checks the first frame on Linux).
 - [ ] H! Voice: a **two-minute dictation with a knock or a cough** near the microphone keeps its end (Linux smoke: `tools/ci/long_dictation.py` makes a 110 s English and Arabic recording and checks the whole text, the start and the end; runs on every H! Voice push).
 
 ## 6. Video of the real test / فيديو الفحص الحقيقي

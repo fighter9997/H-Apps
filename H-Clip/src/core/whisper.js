@@ -9,6 +9,7 @@ const { spawn } = require('node:child_process');
 const { runFfmpeg } = require('./ffmpeg');
 const { whisperPath } = require('./engines');
 const { parseWhisperJson } = require('./transcript');
+const { measureLevel } = require('./edges');
 const { engineFiles } = require('./winpath');
 
 function threads() {
@@ -267,7 +268,11 @@ async function transcribeVideo(input, { model, language, greedy, duration, onPro
   const wav = path.join(dir, 'audio.wav');
   try {
     await extractAudio(input, wav, { signal, duration, onProgress: (p) => onProgress && onProgress(0.05 * p, 'audio') });
-    return await transcribeLong(wav, { model, language, greedy, signal, onProgress: (p) => onProgress && onProgress(0.05 + 0.95 * p, 'speech') });
+    // The loudness, kept with the project, sets clip edges in the quiet between words.
+    const { rate, pcm } = readWav(wav);
+    const level = measureLevel(pcm, rate);
+    const r = await transcribeLong(wav, { model, language, greedy, signal, onProgress: (p) => onProgress && onProgress(0.05 + 0.95 * p, 'speech') });
+    return { ...r, level };
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

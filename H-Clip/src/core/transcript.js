@@ -111,10 +111,18 @@ function isArabic(text) {
   return ARABIC.test(String(text));
 }
 
-// Words that fall inside [start, end), with times made relative to start.
+// A word is in a clip when its middle is. Every list of a clip's words (its
+// text, captions, subtitles) uses this one rule; edges.js cuts clips in the
+// quiet between words, so a word is never half in.
+function inClip(w, start, end) {
+  const m = (w.s + w.e) / 2;
+  return m >= start && m <= end;
+}
+
+// A clip's words, with times made relative to its start.
 function wordsBetween(words, start, end) {
   return words
-    .filter((w) => w.e > start + 0.02 && w.s < end - 0.02)
+    .filter((w) => inClip(w, start, end))
     .map((w) => ({ w: w.w, s: round(Math.max(0, w.s - start)), e: round(Math.min(end - start, w.e - start)) }));
 }
 
@@ -122,4 +130,4 @@ function plainText(words) {
   return words.map((w) => w.w).join(' ');
 }
 
-module.exports = { parseWhisperJson, cleanWords, sentences, isArabic, wordsBetween, plainText, isHallucination, END_PUNCT };
+module.exports = { parseWhisperJson, cleanWords, sentences, inClip, isArabic, wordsBetween, plainText, isHallucination, END_PUNCT };

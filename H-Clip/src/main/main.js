@@ -10,7 +10,8 @@ const { planClips, planClipPreview, SHAPES } = require('../core/clips');
 const { runAll, runJob, exportOutcome } = require('../core/runner');
 const { menuTemplate, zoomKey, zoomLevel, closePrompt } = require('./menu');
 const { STYLE_IDS, STYLES } = require('../core/captions');
-const { snapToSentences, findHighlights } = require('../core/highlights');
+const { findHighlights } = require('../core/highlights');
+const { fitClip, nudgeClip, EDGES } = require('../core/edges');
 const { analyze, LENGTHS } = require('../core/pipeline');
 const models = require('../core/models');
 const engines = require('../core/engines');
@@ -265,12 +266,13 @@ ipcMain.handle('analyze:start', async (_e, o) => {
         smart: Boolean(o.smart),
         llmModel: o.smart ? o.llmModel : undefined,
         words: reuse ? reuse.words : undefined,
+        level: reuse ? reuse.level : undefined,
         detectedLanguage: reuse ? reuse.language : undefined,
         skipRefine: Boolean(reuse && reuse.refined),
       },
       { base: base(), signal, onUpdate: (u) => send('task:update', u) },
     );
-    const project = { id, path: o.path, name: path.basename(o.path), size: st.size, duration: info.duration, languageSetting: language, language: r.language, words: r.words, clips: r.clips, refined: true, createdAt: (saved && saved.createdAt) || Date.now() };
+    const project = { id, path: o.path, name: path.basename(o.path), size: st.size, duration: info.duration, languageSetting: language, language: r.language, words: r.words, level: r.level, edges: EDGES, clips: r.clips, refined: true, createdAt: (saved && saved.createdAt) || Date.now() };
     store.saveProject(project);
     return { ...project, empty: Boolean(r.empty) };
   } finally {
@@ -302,10 +304,14 @@ ipcMain.handle('task:cancel', () => {
   return true;
 });
 
-ipcMain.handle('clip:snap', (_e, { id, start, end }) => {
+// Moves one edge of a clip by a sentence; the new edge sits in the quiet
+// next to its word (edges.js).
+ipcMain.handle('clip:nudge', (_e, { id, clip, which }) => {
   const p = store.loadProject(String(id));
   if (!p) throw new Error('Unknown project');
-  return snapToSentences(p.words, Number(start), Number(end));
+  if (!['s-', 's+', 'e-', 'e+'].includes(which)) throw new Error('Bad edge');
+  const { start, end } = nudgeClip({ start: Number(clip.start), end: Number(clip.end) }, p.words, p.level, p.duration, which);
+  return { start, end };
 });
 
 ipcMain.handle('clips:more', (_e, { id, length, count, exclude }) => {
@@ -313,7 +319,10 @@ ipcMain.handle('clips:more', (_e, { id, length, count, exclude }) => {
   if (!p) throw new Error('Unknown project');
   const taken = Array.isArray(exclude) ? exclude : [];
   const found = findHighlights(p.words, { ...(LENGTHS[length] || LENGTHS.medium), count: Math.min(30, (Number(count) || 3) + taken.length + 5) });
-  return found.filter((c) => !taken.some((t) => !(c.end <= t.start || c.start >= t.end))).slice(0, Number(count) || 3);
+  return found
+    .map((c) => fitClip(c, p.words, p.level, p.duration))
+    .filter((c) => !taken.some((t) => !(c.end <= t.start || c.start >= t.end)))
+    .slice(0, Number(count) || 3);
 });
 
 let previewSeq = 0;

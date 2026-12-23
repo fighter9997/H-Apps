@@ -421,7 +421,8 @@
     saveTimer = setTimeout(() => api.saveProject({ id: S.project.id, clips: S.project.clips, words: S.project.words, style: S.style }).catch(() => {}), 500);
   }
   const clip = () => S.project.clips[S.current];
-  const wordsIn = (c) => S.project.words.filter((w) => w.e > c.start + 0.02 && w.s < c.end - 0.02);
+  // A word is in a clip when its middle is (the same rule as core/transcript.js inClip).
+  const wordsIn = (c) => S.project.words.filter((w) => (w.s + w.e) / 2 >= c.start && (w.s + w.e) / 2 <= c.end);
   // A word the speech model was not sure of, that nobody has checked yet.
   // Line measured on held-out speech (eval parts confidence and confidence2):
   // below 0.8 marks 50-73% of the wrong words on 6 of 7 test sets, English and
@@ -665,7 +666,7 @@
       if (h) h.textContent = c.title;
       persist();
     });
-    box.querySelectorAll('[data-trim]').forEach((b) => b.addEventListener('click', () => nudge(b.dataset.trim)));
+    box.querySelectorAll('[data-trim]').forEach((b) => b.addEventListener('click', () => nudge(b.dataset.trim).catch((e) => toast(e.message, true))));
     $('#capOn').addEventListener('change', (e) => {
       st.on = e.target.checked;
       $('#capOpts').classList.toggle('hidden', !st.on);
@@ -997,23 +998,13 @@
     inp.addEventListener('blur', () => commit('blur'));
   }
 
-  // Moves an edge by one sentence, so a word is never cut in half.
-  function nudge(which) {
+  // Moves an edge by one sentence. The new edge sits in the quiet next to its
+  // word (core/edges.js), so a word is never cut in half.
+  async function nudge(which) {
     const c = clip();
-    const ends = [];
-    const starts = [];
-    const W = S.project.words;
-    for (let i = 0; i < W.length; i++) {
-      const prev = W[i - 1];
-      if (!prev || /[.!?؟…]$/.test(prev.w) || W[i].s - prev.e > 1.2) starts.push(W[i].s);
-      if (!W[i + 1] || /[.!?؟…]$/.test(W[i].w) || W[i + 1].s - W[i].e > 1.2) ends.push(W[i].e);
-    }
-    const eps = 0.05;
-    if (which === 's-') c.start = Math.max(...starts.filter((s) => s < c.start - eps), 0);
-    if (which === 's+') c.start = Math.min(...starts.filter((s) => s > c.start + eps && s < c.end - 3), c.start);
-    if (which === 'e-') c.end = Math.max(...ends.filter((e) => e < c.end - eps && e > c.start + 3), c.start + 3);
-    if (which === 'e+') c.end = Math.min(...ends.filter((e) => e > c.end + eps), S.video.info.duration);
-    if (!Number.isFinite(c.start)) c.start = 0;
+    const r = await api.nudge({ id: S.project.id, clip: { start: c.start, end: c.end }, which });
+    c.start = r.start;
+    c.end = r.end;
     const ws = wordsIn(c);
     c.text = ws.map((w) => w.w).join(' ');
     persist();

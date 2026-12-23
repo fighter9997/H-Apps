@@ -67,7 +67,7 @@ jobs:
         include:
           - { name: Linux, os: ubuntu-24.04, key: linux-x64 }
           - { name: Windows, os: windows-latest, key: win32-x64 }
-          - { name: macOS Apple silicon, os: macos-latest, key: darwin-arm64 }
+          - { name: macOS Apple silicon, os: macos-15, key: darwin-arm64 }
           - { name: macOS Intel, os: macos-15-intel, key: darwin-x64 }
     steps:
       - uses: actions/checkout@v4
@@ -107,6 +107,10 @@ jobs:
   test-and-build:
     name: ${{ matrix.name }}
     needs: engines
+    # GitHub often has no Apple silicon machine and cancels that engine build;
+    # the other systems are still tested (the Apple silicon row then fails at
+    # its missing engine, and no draft is made).
+    if: ${{ always() && !cancelled() }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
@@ -126,7 +130,7 @@ jobs:
             exe: dist/win-unpacked/H! Clip.exe
             wrap: ""
           - name: macOS Apple silicon
-            os: macos-latest
+            os: macos-15 # macos-latest (macOS 26) often has no free Apple silicon machine
             key: darwin-arm64
             dist: dist:mac
             exe: dist/mac-arm64/H! Clip.app/Contents/MacOS/H! Clip
@@ -163,7 +167,15 @@ jobs:
         run: |
           curl -sSfL --retry 8 --retry-all-errors --retry-delay 20 -o "$RUNNER_TEMP/tiny.bin" "$HF/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin"
           curl -sSfL --retry 5 -o "$RUNNER_TEMP/jfk.wav" "https://raw.githubusercontent.com/ggml-org/whisper.cpp/$WHISPER_TAG/samples/jfk.wav"
-          H_CLIP_TEST_MODEL="$RUNNER_TEMP/tiny.bin" H_CLIP_TEST_SPEECH="$RUNNER_TEMP/jfk.wav" npm run test:integration 2>&1 | tee it.log
+          # Real people reading, Arabic and English (FLEURS, CC-BY-4.0): clip
+          # edges are checked on them.
+          py=$(command -v python3 || command -v python)
+          for i in 1 2 3; do "$py" ../H-Voice/tools/ci/fleurs.py ar_eg "$RUNNER_TEMP/fleurs-ar" 12 && break; sleep 20; done
+          for i in 1 2 3; do "$py" ../H-Voice/tools/ci/fleurs.py en_us "$RUNNER_TEMP/fleurs-en" 12 && break; sleep 20; done
+          H_CLIP_TEST_MODEL="$RUNNER_TEMP/tiny.bin" H_CLIP_TEST_SPEECH="$RUNNER_TEMP/jfk.wav" \
+            H_CLIP_TEST_FLEURS_AR="$RUNNER_TEMP/fleurs-ar" H_CLIP_TEST_FLEURS_EN="$RUNNER_TEMP/fleurs-en" \
+            npm run test:integration 2>&1 | tee it.log
+          grep "\[edges " it.log | tee -a "$GITHUB_STEP_SUMMARY"
           grep -q "^# skipped 0" it.log
       - name: App tests (from source)
         shell: bash
