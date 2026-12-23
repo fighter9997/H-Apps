@@ -167,7 +167,10 @@ for (const [lang, env] of [['en', 'H_CLIP_TEST_FLEURS_EN'], ['ar', 'H_CLIP_TEST_
     assert.ok(done.every((d) => d.ok), JSON.stringify(done));
     for (const d of done.filter((x) => x.output.endsWith('.mp4'))) {
       const cl = levelOfFile(d.output, work);
-      assert.ok(atDip(cl, 0.03) && atDip(cl, cl.length * FRAME - 0.05), `${path.basename(d.output)}: starts or ends inside sound`);
+      const head = Array.from(cl.subarray(0, 25)).join(',');
+      const tail = Array.from(cl.subarray(Math.max(0, cl.length - 25))).join(',');
+      assert.ok(atDip(cl, 0.03), `${path.basename(d.output)}: starts inside sound; first 0.5 s in dB: ${head}`);
+      assert.ok(atDip(cl, cl.length * FRAME - 0.05), `${path.basename(d.output)}: ends inside sound; last 0.5 s in dB: ${tail}`);
     }
     fs.rmSync(work, { recursive: true, force: true });
   });

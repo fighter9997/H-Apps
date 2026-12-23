@@ -15,9 +15,9 @@ const FRAME = 0.02; // seconds per loudness value
 const LEAD = 0.8; // how far before the first word a start may move
 const TAIL = 0.5; // how far after the last word an end may move
 const FALLBACK = 0.2; // the margin used when the loudness is not known
-const SLACK = 0.15; // how far into a neighbour word's timed end or start a cut
-// may go: the engine often times a word longer than it is spoken. Never past
-// the neighbour's middle, so the neighbour stays out of the clip.
+const SLACK = 0.15; // how far into a word's timed start or end a cut may go:
+// the engine's times can be early or late by this much. Never past the
+// word's middle, so it stays in (or out of) the clip it belongs to.
 
 // Loudness of 16-bit mono PCM, one value per 20 ms, in dB (0..96), kept with a
 // project as base64 so the edges of later clips can be set from it too.
@@ -104,14 +104,15 @@ function lastWordAt(words, t, exact) {
   return -1;
 }
 
-// The start cut for a clip whose first word is words[i]: never after the
-// word's start.
+// The start cut for a clip whose first word is words[i]: in the quiet before
+// it, or where the sound dips between it and the word before.
 function cutBefore(words, lv, i) {
   const w = words[i];
   const prev = words[i - 1];
   const bound = prev ? Math.max(mid(prev), Math.min(prev.e, w.s) - SLACK) : 0;
   const lo = Math.max(0, w.s - LEAD, bound);
-  const q = quietSpot(lv, lo, w.s, 'end');
+  const hi = Math.max(lo, Math.min(w.s + SLACK, mid(w)));
+  const q = quietSpot(lv, lo, hi, 'end');
   if (q !== null) return round(q);
   // No loudness kept (older projects): a small margin, but never into the
   // word before as it is timed.
@@ -119,14 +120,15 @@ function cutBefore(words, lv, i) {
   return round(Math.min(w.s, Math.max(floor, w.s - FALLBACK)));
 }
 
-// The end cut for a clip whose last word is words[j]: never before the
-// word's end.
+// The end cut for a clip whose last word is words[j]: in the quiet after it,
+// or where the sound dips between it and the word after.
 function cutAfter(words, lv, j, duration) {
   const w = words[j];
   const next = words[j + 1];
   const bound = next ? Math.min(mid(next), Math.max(next.s, w.e) + SLACK) : Infinity;
   const hi = Math.max(w.e, Math.min(duration || Infinity, w.e + TAIL, bound));
-  const q = quietSpot(lv, w.e, hi, 'start');
+  const lo = Math.min(w.e, Math.max(w.e - SLACK, mid(w)));
+  const q = quietSpot(lv, lo, hi, 'start');
   if (q !== null) return round(q);
   const ceil = next ? Math.min(hi, Math.max(next.s, w.e)) : hi;
   return round(Math.max(w.e, Math.min(ceil, w.e + FALLBACK)));

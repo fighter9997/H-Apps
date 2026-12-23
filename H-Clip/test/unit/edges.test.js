@@ -109,11 +109,14 @@ test('random speech: no fitted clip starts or ends inside a word, its words are 
     const b = a + 3 + Math.floor(rnd() * 15);
     for (const lv of [level, null]) {
       const c = fitClip({ start: ws[a].s, end: ws[b].e }, ws, lv, dur);
-      for (const w of ws) {
-        assert.ok(!inside(c.start, w) || c.start >= (w.s + w.e) / 2, `run ${run}: start ${c.start} inside ${JSON.stringify(w)}`);
-        assert.ok(!inside(c.end, w) || c.end <= (w.s + w.e) / 2, `run ${run}: end ${c.end} inside ${JSON.stringify(w)}`);
-      }
-      assert.ok(c.start <= ws[a].s && c.end >= ws[b].e, `run ${run}: first or last word cut`);
+      // An edge may go up to 0.15 s into a word's timed start or end (the
+      // engine's times are that loose) but never to its middle, and only
+      // where the sound is quietest.
+      const m = (w) => (w.s + w.e) / 2;
+      assert.ok(c.start < m(ws[a]) && c.start <= ws[a].s + 0.15 + 1e-9, `run ${run}: first word cut at ${c.start}`);
+      assert.ok(c.end > m(ws[b]) && c.end >= ws[b].e - 0.15 - 1e-9, `run ${run}: last word cut at ${c.end}`);
+      if (a > 0) assert.ok(c.start >= m(ws[a - 1]), `run ${run}: word before in the clip`);
+      if (ws[b + 1]) assert.ok(c.end <= m(ws[b + 1]), `run ${run}: word after in the clip`);
       const got = wordsBetween(ws, c.start, c.end);
       assert.equal(got.length, b - a + 1, `run ${run}`);
     }
