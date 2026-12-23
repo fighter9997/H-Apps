@@ -24,7 +24,7 @@ async function hookRenderer(page) {
       const gap = now - w.last;
       w.last = now;
       if (gap > w.maxGap) w.maxGap = gap;
-      if (gap > 1000) w.gaps.push(Math.round(gap));
+      if (gap > 1000) w.gaps.push({ ms: Math.round(gap), at: Math.round(performance.timeOrigin + now) });
     }, 100);
   });
 }
@@ -67,7 +67,7 @@ function machine() {
 }
 
 async function start(app, page, { name = 'app' } = {}) {
-  const state = { name, roundTrips: [], maxRoundTrip: 0, unresponsive: 0, stopped: false, blankChecks: [], progress: [] };
+  const state = { name, t0: Date.now(), roundTrips: [], maxRoundTrip: 0, unresponsive: 0, stopped: false, blankChecks: [], progress: [] };
   await app.evaluate(({ BrowserWindow }) => {
     globalThis.__hUnresponsive = 0;
     for (const w of BrowserWindow.getAllWindows()) w.on('unresponsive', () => { globalThis.__hUnresponsive += 1; });
@@ -90,6 +90,7 @@ async function start(app, page, { name = 'app' } = {}) {
       }
       const dt = Date.now() - t0;
       state.roundTrips.push(dt);
+      if (dt > 1000) (state.slowRoundTrips = state.slowRoundTrips || []).push({ ms: dt, at: t0 });
       if (dt > state.maxRoundTrip) state.maxRoundTrip = dt;
       await new Promise((r) => setTimeout(r, 500));
     }
@@ -133,6 +134,7 @@ async function start(app, page, { name = 'app' } = {}) {
         rendererMaxGapMs: r.maxGap,
         rendererLongGapsMs: r.gaps,
         mainMaxRoundTripMs: state.maxRoundTrip,
+        mainSlowRoundTrips: state.slowRoundTrips || [],
         unresponsiveEvents: state.unresponsive,
         blankChecks: state.blankChecks,
         progressSteps: state.progress.length,
@@ -143,6 +145,16 @@ async function start(app, page, { name = 'app' } = {}) {
       if (state.unresponsive > 0) problems.push(`Electron reported the window unresponsive ${state.unresponsive} time(s)`);
       const back = state.progress.findIndex((p, i) => i > 0 && p.v < state.progress[i - 1].v - 1e-9);
       if (back > 0) problems.push(`progress went back from ${state.progress[back - 1].v} to ${state.progress[back].v}`);
+      // When the long pauses came, and how far the work on screen was then.
+      if (problems.length) {
+        const when = (p) => {
+          const seen = state.progress.filter((x) => x.t <= p.at).pop();
+          return `${p.ms} ms at +${Math.round((p.at - state.t0) / 1000)} s${seen ? ` (progress ${seen.v})` : ''}`;
+        };
+        const longs = [...r.gaps.map((g) => ({ ...g, kind: 'window' })), ...(state.slowRoundTrips || []).map((g) => ({ ...g, kind: 'main' }))]
+          .filter((g) => typeof g === 'object' && g.at).sort((a, b) => a.at - b.at).slice(0, 12);
+        if (longs.length) problems.push(`long pauses: ${longs.map((g) => `${g.kind} ${when(g)}`).join(', ')}`);
+      }
       report.problems = problems;
       return report;
     },
