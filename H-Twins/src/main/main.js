@@ -51,7 +51,23 @@ function createWindow() {
   });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
+  // If the window's page dies (out of memory on a weak PC, a GPU fault), it would stay
+  // an empty frame. Stop the running scan and load the page again: nothing was moved.
+  win.webContents.on('render-process-gone', (_e, d) => {
+    console.error('H! Twins: window page stopped:', d.reason);
+    if (scanCtrl) scanCtrl.abort();
+    if (d.reason !== 'clean-exit' && win && !win.isDestroyed()) setTimeout(() => win && !win.isDestroyed() && win.webContents.reload(), 500);
+  });
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+}
+
+function macMenu(l) {
+  const ar = l === 'ar';
+  return [
+    { role: 'appMenu' },
+    { label: ar ? 'تعديل' : 'Edit', submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] },
+    { label: ar ? 'النافذة' : 'Window', submenu: [{ role: 'minimize' }, { role: 'zoom' }, { role: 'close' }, { type: 'separator' }, { role: 'front' }] },
+  ];
 }
 
 function lang() {
@@ -133,6 +149,7 @@ ipcMain.handle('scan:start', async (e, o) => {
       roots: r.roots,
       scanned: r.scanned,
       capped: r.capped,
+      cloudOnly: r.cloudOnly,
       errors: r.errors.length,
       groups: r.groups.map((g) => ({ id: g.id, kind: g.kind, extra: g.extra, members: g.members.map(memberView) })),
     };
@@ -242,7 +259,11 @@ ipcMain.handle('trash', async (_e, ids) => {
 });
 
 app.whenReady().then(() => {
+  // Windows and Linux: no menu bar. macOS always shows one: keep only what a person uses
+  // (About, Hide, Quit, copy and paste, the window), without Reload, which would throw
+  // away a finished scan, or the developer tools.
   if (process.platform !== 'darwin') Menu.setApplicationMenu(null);
+  else Menu.setApplicationMenu(Menu.buildFromTemplate(macMenu(lang())));
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

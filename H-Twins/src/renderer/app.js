@@ -227,10 +227,10 @@
     const extraSize = groups.reduce((s, g) => s + extraOf(g), 0);
     if (!groups.length) {
       $('sumText').textContent = state.gone.size ? t('sumClean') : t('sumNone');
-      $('sumSub').textContent = t('sumNoneSub', r.scanned);
+      $('sumSub').textContent = t('sumNoneSub', r.scanned) + (r.cloudOnly ? ` ${t('cloudOnly', r.cloudOnly)}` : '');
     } else {
       $('sumText').textContent = t('sum', groups.length, extraCount, fmtSize(extraSize));
-      $('sumSub').textContent = t('sumSub', r.scanned, r.errors) + (r.capped ? ` ${t('capped')}` : '');
+      $('sumSub').textContent = t('sumSub', r.scanned, r.errors) + (r.capped ? ` ${t('capped')}` : '') + (r.cloudOnly ? ` ${t('cloudOnly', r.cloudOnly)}` : '');
     }
     for (const id of ['autoMark', 'clearMarks', 'rule']) $(id).disabled = !groups.length || state.busy;
     renderGroups();
