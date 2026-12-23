@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const os = require('node:os');
 const { videoFilter, clamp01 } = require('../../src/core/filters');
-const { parseSubtitles, shiftCues, captionsToAss, titleToAss, cuesToSrt, assTime } = require('../../src/core/captions');
+const { parseSubtitles, shiftCues, captionsToAss, titleToAss, cuesToSrt, assTime, decodeSubtitleFile, cutText } = require('../../src/core/captions');
 const { PLATFORMS, getPlatform, captionLayout } = require('../../src/core/presets');
 const { planExport, planPreview, splitRange, safeName } = require('../../src/core/jobs');
 const { summarize, unpacked } = require('../../src/core/ffmpeg');
@@ -102,8 +102,8 @@ test('ASS output escapes braces and keeps Arabic text', () => {
   const ass = captionsToAss([{ start: 0, end: 1.234, text: 'نص {bad}\\N\nسطر' }], p);
   assert.match(ass, /PlayResX: 1080/);
   assert.match(ass, /PlayResY: 1920/);
-  assert.match(ass, /Dialogue: 0,0:00:00.00,0:00:01.23,Cap,,0,0,0,,نص ｛bad｝⧵N\\Nسطر/);
-  assert.match(titleToAss('عنوان', getPlatform('youtube')), /Title,,0,0,0,,عنوان/);
+  assert.match(ass, /Dialogue: 0,0:00:00.00,0:00:01.23,Cap,,0,0,0,,\u200Fنص ｛bad｝⧵N\\N\u200Fسطر/);
+  assert.match(titleToAss('عنوان', getPlatform('youtube')), /Title,,0,0,0,,\u200Fعنوان/);
   assert.equal(assTime(3725.5), '1:02:05.50');
   assert.equal(cuesToSrt([{ start: 1, end: 2.5, text: 'x' }]), '1\n00:00:01,000 --> 00:00:02,500\nx\n');
   const big = captionsToAss([], p, { size: 'large' });
@@ -183,4 +183,30 @@ test('probe summary handles rotated phone video and missing audio', () => {
   assert.throws(() => summarize({ streams: [{ codec_type: 'audio' }] }), /No video/);
   assert.equal(unpacked('/a/app.asar/node_modules/x'), '/a/app.asar.unpacked/node_modules/x');
   assert.equal(unpacked('C:\\a\\app.asar\\x'), 'C:\\a\\app.asar.unpacked\\x');
+});
+
+test('an Arabic subtitle file saved as Windows-1256 or UTF-16 reads as Arabic, not broken letters', () => {
+  const ar1256 = Buffer.from([0xC7, 0xE1, 0xD3, 0xE1, 0xC7, 0xE3]);
+  assert.equal(decodeSubtitleFile(ar1256), 'السلام');
+  const u16 = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('مرحبا', 'utf16le')]);
+  assert.equal(decodeSubtitleFile(u16), 'مرحبا');
+  assert.equal(decodeSubtitleFile(Buffer.from('\uFEFFهلا', 'utf8')), 'هلا');
+  assert.equal(decodeSubtitleFile(Buffer.from([0x63, 0x61, 0x66, 0xE9])), 'café');
+});
+
+test('Arabic caption lines start right to left, and libass finds each line direction', () => {
+  const p = require('../../src/core/presets').PLATFORMS[0];
+  const ass = captionsToAss([{ start: 0, end: 1, text: 'YouTube اليوم،\nHello' }], p);
+  const style = ass.split('\n').find((l) => l.startsWith('Style: Cap'));
+  assert.ok(style.endsWith(',-1'), style);
+  const dlg = ass.split('\n').find((l) => l.startsWith('Dialogue'));
+  assert.ok(dlg.endsWith(',,\u200FYouTube اليوم،\\NHello'), dlg);
+  const title = titleToAss('عنوان 2026!', p).split('\n').find((l) => l.startsWith('Dialogue'));
+  assert.ok(title.endsWith(',,\u200Fعنوان 2026!'), title);
+});
+
+test('cutting a long name or caption never splits an emoji', () => {
+  assert.equal(cutText('ab😀c', 3), 'ab😀');
+  assert.equal(safeName('x'.repeat(79) + '😀😀'), 'x'.repeat(79) + '😀');
+  assert.ok(!/[\uD800-\uDFFF]/.test(safeName('y'.repeat(79) + '😀').replace(/😀/g, '')));
 });

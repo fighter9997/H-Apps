@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { getPlatform } = require('./presets');
 const { videoFilter } = require('./filters');
-const { captionsToAss, shiftCues, titleToAss, cuesToSrt } = require('./captions');
+const { captionsToAss, shiftCues, titleToAss, cuesToSrt, cutText } = require('./captions');
 
 const FONTS_DIR = path.join(__dirname, '..', '..', 'assets', 'fonts');
 
@@ -14,7 +14,7 @@ function safeName(name) {
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/[. ]+$/, '');
-  return (cleaned || 'video').slice(0, 80);
+  return cutText(cleaned || 'video', 80).replace(/[. ]+$/, '') || 'video';
 }
 
 function uniquePath(dir, base, ext, taken) {
