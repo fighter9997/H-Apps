@@ -4,8 +4,7 @@
   const pill = document.getElementById("pill");
   const label = document.getElementById("label");
   const bars = Array.from(document.querySelectorAll(".bars i"));
-  const ar = (localStorage.getItem("ui") || "ar") === "ar";
-  const words = {
+  const text = (ar) => ({
     starting: ar ? "دا أشغّل المايك…" : "Starting mic…",
     listening: ar ? "دا أسمعك…" : "Listening…",
     working: ar ? "دا أكتب…" : "Writing…",
@@ -18,16 +17,21 @@
     mic: ar ? "المايك ما اشتغل" : "Microphone problem",
     mic_blocked: ar ? "اسمح بالمايك من الإعدادات" : "Allow the mic in Settings",
     error: ar ? "صار خطأ" : "Something went wrong",
-  };
+  });
   listen("overlay", (e) => {
-    const { state, text } = e.payload;
+    const { state, text: detail, lang } = e.payload;
+    // The language comes with each message, so a change in the app reaches the bar at once.
+    const ar = (lang || "ar") !== "en";
+    const words = text(ar);
+    document.documentElement.lang = ar ? "ar" : "en";
+    label.dir = ar ? "rtl" : "ltr";
     pill.className = "pill " + state;
     let key = state;
-    if (state === "done") key = text;
+    if (state === "done") key = detail;
     if (state === "error") {
-      if (text === "no_model") key = "no_model";
-      else if (text === "mic:blocked") key = "mic_blocked";
-      else key = text.startsWith("mic:") ? "mic" : "error";
+      if (detail === "no_model") key = "no_model";
+      else if (detail === "mic:blocked") key = "mic_blocked";
+      else key = detail.startsWith("mic:") ? "mic" : "error";
     }
     label.textContent = words[key] || "";
   });
