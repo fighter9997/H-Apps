@@ -67,7 +67,7 @@ jobs:
         include:
           - { name: Linux, os: ubuntu-24.04, key: linux-x64 }
           - { name: Windows, os: windows-latest, key: win32-x64 }
-          - { name: macOS Apple silicon, os: macos-latest, key: darwin-arm64 }
+          - { name: macOS Apple silicon, os: macos-15, key: darwin-arm64 }
           - { name: macOS Intel, os: macos-15-intel, key: darwin-x64 }
     steps:
       - uses: actions/checkout@v4
@@ -130,7 +130,7 @@ jobs:
             exe: dist/win-unpacked/H! Clip.exe
             wrap: ""
           - name: macOS Apple silicon
-            os: macos-latest
+            os: macos-15 # macos-latest (macOS 26) often has no free Apple silicon machine
             key: darwin-arm64
             dist: dist:mac
             exe: dist/mac-arm64/H! Clip.app/Contents/MacOS/H! Clip

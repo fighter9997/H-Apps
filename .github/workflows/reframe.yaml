@@ -51,7 +51,7 @@ jobs:
             exe: dist/win-unpacked/H! Reframe.exe
             wrap: ""
           - name: macOS Apple silicon
-            os: macos-latest
+            os: macos-15 # macos-latest (macOS 26) often has no free Apple silicon machine
             dist: dist:mac
             exe: dist/mac-arm64/H! Reframe.app/Contents/MacOS/H! Reframe
             wrap: ""

@@ -165,7 +165,7 @@ jobs:
         env:
           MSG: ${{ github.event.head_commit.message }}
         run: |
-          all='[{"os":"windows-latest","name":"windows"},{"os":"macos-latest","name":"macos-arm64"},{"os":"macos-15-intel","name":"macos-x64"},{"os":"ubuntu-22.04","name":"linux"}]'
+          all='[{"os":"windows-latest","name":"windows"},{"os":"macos-15","name":"macos-arm64"},{"os":"macos-15-intel","name":"macos-x64"},{"os":"ubuntu-22.04","name":"linux"}]'
           if [ "$GITHUB_REF" != refs/heads/main ] && printf '%s' "$MSG" | grep -qi '\[skip apple silicon\]'; then
             all='[{"os":"windows-latest","name":"windows"},{"os":"macos-15-intel","name":"macos-x64"},{"os":"ubuntu-22.04","name":"linux"}]'
           fi
