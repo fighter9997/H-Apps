@@ -247,10 +247,6 @@ fn overlay(app: &AppHandle, state: &'static str, text: impl Into<String>) {
         let size = m.size();
         let pos = m.position();
         let scale = m.scale_factor();
-        // On Linux, GTK gives a window that can't be resized its natural size (200 px high)
-        // and ignores set_size. Its min and max size still hold it at 240x52 with no frame to drag.
-        #[cfg(target_os = "linux")]
-        let _ = w.set_resizable(true);
         let _ = w.set_size(tauri::LogicalSize::new(240.0, 52.0));
         let ws = tauri::PhysicalSize::new((240.0 * scale) as u32, (52.0 * scale) as u32);
         let x = pos.x + (size.width as i32 - ws.width as i32) / 2;
@@ -922,6 +918,14 @@ pub fn run() {
             test_click
         ])
         .setup(|app| {
+            // On Linux, GTK gives a window that can't be resized its natural size (200 px high)
+            // and ignores set_size, so the bar first showed 240x200. Made resizable here, before it
+            // is ever shown; its min and max size still hold it at 240x52, with no frame to drag.
+            #[cfg(target_os = "linux")]
+            if let Some(bar) = app.get_webview_window("overlay") {
+                let _ = bar.set_resizable(true);
+                let _ = bar.set_size(tauri::LogicalSize::new(240.0, 52.0));
+            }
             let cfg = app.path().app_config_dir()?;
             let data = app.path().app_data_dir()?;
             std::fs::create_dir_all(&cfg)?;
