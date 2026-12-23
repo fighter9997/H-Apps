@@ -320,10 +320,22 @@ pub fn split_long(samples: &[f32], rate: u32, max_secs: f32) -> Vec<&[f32]> {
 /// and drops what comes after it.
 pub const PIECE_PAUSE_MS: usize = 600;
 
-/// Cuts a dictation into pieces at its pauses (one sentence or thought each),
-/// and any piece still longer than `max_secs` at its quietest moments.
+/// The shortest piece a long dictation is cut into. Alone, a phrase of a
+/// second or two ("ask not") is misheard and can loop ("As not. As not."),
+/// and every piece costs Whisper a full window: on old processors, cutting
+/// an 11-second speech at each pause made it five times slower than in one go.
+pub const MIN_PIECE_SECS: f32 = 4.0;
+
+/// A dictation of up to `max_secs` is heard in one go, as Whisper hears best.
+/// A longer one is cut at its pauses into pieces of at least MIN_PIECE_SECS
+/// (a sentence or a few), and any piece still longer than `max_secs` at its
+/// quietest moments.
 pub fn split_at_pauses(samples: &[f32], rate: u32, max_secs: f32) -> Vec<&[f32]> {
+    if samples.len() as f32 <= max_secs * rate as f32 {
+        return vec![samples];
+    }
     let win = window(rate);
+    let min_piece = (MIN_PIECE_SECS * rate as f32) as usize;
     let levels = window_levels(samples, rate);
     let floor = noise_floor(samples, rate);
     let quiet = (speech_level(samples, rate) * TRIM_RELATIVE)
@@ -331,16 +343,24 @@ pub fn split_at_pauses(samples: &[f32], rate: u32, max_secs: f32) -> Vec<&[f32]>
         .max(floor * 2.0)
         .max(SILENCE_RMS / 4.0);
     let need = (PIECE_PAUSE_MS / 30).max(1);
-    // Cut in the middle of every long enough pause that has speech on both sides.
-    let mut cuts = Vec::new();
+    // Cut in the middle of every long enough pause that has speech on both
+    // sides, once the piece before it is long enough.
+    let mut cuts: Vec<usize> = Vec::new();
     let mut run_start = None;
     for (i, &l) in levels.iter().enumerate() {
         if l < quiet {
             run_start.get_or_insert(i);
         } else if let Some(st) = run_start.take() {
-            if i - st >= need && st > 0 {
-                cuts.push(((st + i) / 2) * win);
+            let cut = ((st + i) / 2) * win;
+            if i - st >= need && st > 0 && cut - cuts.last().copied().unwrap_or(0) >= min_piece {
+                cuts.push(cut);
             }
+        }
+    }
+    // A short last stretch joins the piece before it.
+    if let Some(&last) = cuts.last() {
+        if samples.len() - last.min(samples.len()) < min_piece {
+            cuts.pop();
         }
     }
     let mut out = Vec::new();
@@ -473,6 +493,40 @@ mod tests {
         }
         // One sentence with no long pause stays one piece.
         assert_eq!(split_at_pauses(&s[..r as usize * 4], r, 15.0).len(), 1);
+    }
+
+    #[test]
+    fn a_usual_dictation_with_pauses_is_heard_in_one_go() {
+        // Like the 11-second JFK sample: four phrases, pauses of 0.8 s.
+        let r = WHISPER_RATE;
+        let mut s = Vec::new();
+        for (k, secs) in [2.5f32, 1.0, 2.0, 3.0].iter().enumerate() {
+            if k > 0 {
+                s.extend(vec![0.0f32; r as usize * 8 / 10]);
+            }
+            s.extend(sine(200.0, r, *secs, 0.2));
+        }
+        assert_eq!(split_at_pauses(&s, r, 15.0).len(), 1);
+    }
+
+    #[test]
+    fn a_long_dictation_has_no_piece_shorter_than_four_seconds() {
+        let r = WHISPER_RATE;
+        let mut s = Vec::new();
+        for k in 0..16 {
+            if k > 0 {
+                s.extend(vec![0.0f32; r as usize * 8 / 10]);
+            }
+            // short phrases and longer sentences, as people speak
+            s.extend(sine(200.0, r, if k % 3 == 1 { 1.0 } else { 3.0 }, 0.2));
+        }
+        let parts = split_at_pauses(&s, r, 15.0);
+        assert!(parts.len() > 1);
+        assert_eq!(parts.iter().map(|p| p.len()).sum::<usize>(), s.len());
+        for p in &parts {
+            let secs = p.len() as f32 / r as f32;
+            assert!((MIN_PIECE_SECS..=15.0).contains(&secs), "piece of {secs} s");
+        }
     }
 
     #[test]
