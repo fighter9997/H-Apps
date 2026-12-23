@@ -153,12 +153,16 @@ for (const [lang, env] of [['en', 'H_CLIP_TEST_FLEURS_EN'], ['ar', 'H_CLIP_TEST_
 
     // The clips themselves, exported: no word cut at either end.
     assert.ok(res.clips.length >= 1, 'found clips');
+    // The engine's word times can be 0.15 s off, so a cut may sit up to that
+    // far into a word as timed (where the sound shows the real pause), never
+    // past its middle; the exported files below are checked on the sound.
     for (const c of res.clips) {
       for (const w of res.words) {
         const m = (w.s + w.e) / 2;
-        assert.ok(!(w.s < c.start && m >= c.start), `clip ${c.start}: starts inside "${w.w}" ${w.s}-${w.e}`);
-        assert.ok(!(w.e > c.end && m <= c.end), `clip ${c.end}: ends inside "${w.w}" ${w.s}-${w.e}`);
+        assert.ok(!(w.s + 0.151 < c.start && m >= c.start), `clip ${c.start}: starts inside "${w.w}" ${w.s}-${w.e}`);
+        assert.ok(!(w.e - 0.151 > c.end && m <= c.end), `clip ${c.end}: ends inside "${w.w}" ${w.s}-${w.e}`);
       }
+      assert.ok(atDip(lv, c.start) && atDip(lv, c.end), `clip ${c.start}-${c.end}: an edge is inside sound`);
     }
     const out = path.join(work, 'out');
     fs.mkdirSync(out);

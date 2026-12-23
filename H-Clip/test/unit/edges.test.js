@@ -123,6 +123,33 @@ test('random speech: no fitted clip starts or ends inside a word, its words are 
   }
 });
 
+// Found on a real English reading (FLEURS): the engine timed "2." to end at
+// 84.64 s, but the sound goes on until the pause at 85.3 s.
+test('the engine timed a sentence\'s last word early: the end moves on to the real pause', () => {
+  const dB = [67,67,64,64,64,60,58,50,44,45,43,44,47,47,45,44,55,65,69,71,72,72,72,72,72,69,61,44,35,35,47,52,50,65,64,54,39,28,46,53,57,57,57,56,64,68,68,65,65,63,64,63,62,63,62,61,60,62,63,65,65,67,68,70,71,71,70,68,68,67,66,65,64,61,63,62,60,56,59,66,62,61,61,58,47,37,41,50,54,57,58,61,62,63,58,57,59,64,66,66];
+  const n = Math.ceil(90 / FRAME);
+  const b = Buffer.alloc(n, 65);
+  const f0 = Math.round(83.62 / FRAME);
+  dB.forEach((v, k) => { b[f0 + k] = v; });
+  for (let f = f0 + dB.length; f < Math.round(86.2 / FRAME); f++) b[f] = 5;
+  const ws = [W('therefore', 82.64, 83.35), W('said', 83.35, 83.66), W('to', 83.66, 83.95), W('be', 83.95, 83.99),
+    W('3', 83.96, 84.28), W('to', 84.28, 84.41), W('2.', 84.41, 84.64), W('Next', 86.2, 86.6)];
+  const c = fitClip({ start: 82.64, end: 84.64 }, ws, b.toString('base64'), 90);
+  const at = b[Math.round(c.end / FRAME)];
+  assert.ok(c.end > 85.1 && c.end < 86.2, `end ${c.end}`);
+  assert.ok(at <= 50, `end ${c.end} is in sound (${at} dB)`);
+});
+
+// Found on a real Arabic reading: its first word is timed from 0 s.
+test('a clip that starts with the video\'s first word starts in the quiet before it', () => {
+  const b = Buffer.alloc(Math.ceil(3 / FRAME), 70);
+  for (let f = 0; f < Math.round(0.3 / FRAME); f++) b[f] = 3;
+  const ws = [W('تشكلت', 0, 0.47), W('الأرض.', 0.5, 1.2), W('ثم', 2, 2.4)];
+  const c = fitClip({ start: 0, end: 1.2 }, ws, b.toString('base64'), 3);
+  assert.ok(c.start <= 0.15, `start ${c.start}`);
+  assert.ok(b[Math.floor(c.start / FRAME)] <= 10, `start ${c.start} is in sound`);
+});
+
 test('loudness: speech is loud, silence quiet, one value per 20 ms', () => {
   const rate = 16000;
   const pcm = Buffer.alloc(rate * 2);

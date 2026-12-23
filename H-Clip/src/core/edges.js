@@ -18,6 +18,10 @@ const FALLBACK = 0.2; // the margin used when the loudness is not known
 const SLACK = 0.15; // how far into a word's timed start or end a cut may go:
 // the engine's times can be early or late by this much. Never past the
 // word's middle, so it stays in (or out of) the clip it belongs to.
+const REACH = 1.5; // how far a cut may move to find a real pause when there is
+// none close by: the engine can time a sentence's last word half a second
+// before it is said. Never past the middle of the word before or after.
+const DIP = 15; // a real pause is this many dB below the word's own sound
 
 // Loudness of 16-bit mono PCM, one value per 20 ms, in dB (0..96), kept with a
 // project as base64 so the edges of later clips can be set from it too.
@@ -50,7 +54,9 @@ function decodeLevel(level) {
 // the quietest 60 ms) the one closest to the word wins: nearWord 'end' (a
 // start cut, the word is at b) or 'start' (an end cut, the word is at a).
 // Even where words run into each other, the dip between them is the place.
-function quietSpot(lv, a, b, nearWord) {
+// It also says whether that spot is a real pause: DIP dB below the loudest
+// sound of the word w and the stretch.
+function quietSpot(lv, a, b, nearWord, w) {
   if (!lv || !(b > a)) return null;
   const fa = Math.max(0, Math.ceil(a / FRAME));
   const fb = Math.min(lv.length, Math.floor(b / FRAME));
@@ -66,7 +72,22 @@ function quietSpot(lv, a, b, nearWord) {
   const order = avg.map((_, k) => k);
   if (nearWord === 'end') order.reverse();
   const k = order.find((x) => avg[x] <= min + 3);
-  return (fa + k + width / 2) * FRAME;
+  let loud = Math.max(...avg);
+  for (let f = Math.max(0, Math.floor(w.s / FRAME)); f < Math.min(lv.length, Math.ceil(w.e / FRAME)); f++) loud = Math.max(loud, lv[f]);
+  return { t: (fa + k + width / 2) * FRAME, pause: avg[k] <= loud - DIP };
+}
+
+// The cut in the first of these stretches that holds a real pause; else the
+// quietest spot of the last one that could be measured.
+function bestCut(lv, spans, nearWord, w) {
+  let last = null;
+  for (const [a, b] of spans) {
+    const q = quietSpot(lv, a, b, nearWord, w);
+    if (!q) continue;
+    if (q.pause) return q.t;
+    last = q;
+  }
+  return last ? last.t : null;
 }
 
 const mid = (w) => (w.s + w.e) / 2;
@@ -112,7 +133,10 @@ function cutBefore(words, lv, i) {
   const bound = prev ? Math.max(mid(prev), Math.min(prev.e, w.s) - SLACK) : 0;
   const lo = Math.max(0, w.s - LEAD, bound);
   const hi = Math.max(lo, Math.min(w.s + SLACK, mid(w)));
-  const q = quietSpot(lv, lo, hi, 'end');
+  // A pause before the word as timed; else one a little into it; else
+  // further back.
+  const far = Math.max(0, w.s - REACH, bound);
+  const q = bestCut(lv, [[lo, Math.min(w.s, hi)], [lo, hi], [far, hi]], 'end', w);
   if (q !== null) return round(q);
   // No loudness kept (older projects): a small margin, but never into the
   // word before as it is timed.
@@ -128,7 +152,8 @@ function cutAfter(words, lv, j, duration) {
   const bound = next ? Math.min(mid(next), Math.max(next.s, w.e) + SLACK) : Infinity;
   const hi = Math.max(w.e, Math.min(duration || Infinity, w.e + TAIL, bound));
   const lo = Math.min(w.e, Math.max(w.e - SLACK, mid(w)));
-  const q = quietSpot(lv, lo, hi, 'start');
+  const far = Math.max(w.e, Math.min(duration || Infinity, w.e + REACH, bound));
+  const q = bestCut(lv, [[Math.max(lo, w.e), hi], [lo, hi], [lo, far]], 'start', w);
   if (q !== null) return round(q);
   const ceil = next ? Math.min(hi, Math.max(next.s, w.e)) : hi;
   return round(Math.max(w.e, Math.min(ceil, w.e + FALLBACK)));
