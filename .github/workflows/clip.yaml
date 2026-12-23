@@ -16,7 +16,7 @@ on:
   workflow_dispatch:
     inputs:
       print_recording:
-        description: "Also print the first-run screen recordings into the log (base64), for reading where artifacts can't be downloaded"
+        description: "Also print the first-run screen recordings and test screenshots into the log (base64), for reading where artifacts can't be downloaded"
         type: boolean
         default: false
 
@@ -185,7 +185,7 @@ jobs:
         if: always() && inputs.print_recording
         shell: bash
         run: |
-          for f in e2e-results/recordings/*.mp4; do
+          for f in e2e-results/recordings/*.mp4 e2e-results/screens/*.png; do
             [ -f "$f" ] || continue
             echo "REC-BEGIN $(basename "$f")"
             base64 -w 76 "$f" | sed 's/^/REC:/'
