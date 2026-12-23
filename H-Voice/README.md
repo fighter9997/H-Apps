@@ -5,8 +5,7 @@
 Hold a key, speak, and your words are typed into any app. Arabic and English. Free, no ads, and your voice never leaves your computer.
 
 <p>
-  <img src="screenshots/settings-ar.png" width="360" alt="H! Voice settings in Arabic">
-  <img src="screenshots/settings-en.png" width="360" alt="H! Voice settings in English">
+  <img src="screenshots/settings-ar.png" width="420" alt="H! Voice settings in Arabic, on Windows">
 </p>
 
 ## شنو يسوي
