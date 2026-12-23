@@ -188,7 +188,8 @@ jobs:
           for f in e2e-results/recordings/*.mp4 e2e-results/screens/*.png; do
             [ -f "$f" ] || continue
             echo "REC-BEGIN $(basename "$f")"
-            base64 -w 76 "$f" | sed 's/^/REC:/'
+            base64 < "$f" | tr -d '\n' | fold -w 76 | sed 's/^/REC:/'
+            echo
             echo "REC-END"
           done
       - name: The built app carries working engines
