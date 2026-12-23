@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { getPlatform } = require('./presets');
 const { videoFilter } = require('./filters');
-const { captionsToAss, shiftCues, titleToAss, cuesToSrt } = require('./captions');
+const { captionsToAss, shiftCues, titleToAss, cuesToSrt, cutText } = require('./captions');
 
 const FONTS_DIR = path.join(__dirname, '..', '..', 'assets', 'fonts');
 
@@ -14,7 +14,7 @@ function safeName(name) {
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/[. ]+$/, '');
-  return (cleaned || 'video').slice(0, 80);
+  return cutText(cleaned || 'video', 80).replace(/[. ]+$/, '') || 'video';
 }
 
 function uniquePath(dir, base, ext, taken) {
@@ -46,8 +46,12 @@ function encodeArgs(info, preset = 'medium') {
   return a;
 }
 
+// Over 60 fps is made 60. A rate measured from the frames (browser recordings,
+// whose header says 1000) is set as it is, or ffmpeg would fill 1000 fps.
 function outFps(info) {
-  return info.fps > 60.5 ? 60 : undefined;
+  if (info.fps > 60.5) return 60;
+  if (info.fpsMeasured && info.fps > 0) return Math.max(1, Math.round(info.fps));
+  return undefined;
 }
 
 // Builds the list of ffmpeg runs for one export. Nothing runs here.
@@ -74,7 +78,7 @@ function planExport(opts) {
       const len = part.end - part.start;
       const label = p.file + (parts.length > 1 ? ` part ${i + 1}` : '');
       const output = uniquePath(outDir, safeName(`${base} - ${label}`), '.mp4', taken);
-      let filter = videoFilter({ width: p.width, height: p.height, framing: opts.framing, focusX: opts.focusX, focusY: opts.focusY, fps: outFps(info) });
+      let filter = videoFilter({ width: p.width, height: p.height, framing: opts.framing, focusX: opts.focusX, focusY: opts.focusY, fps: outFps(info), hdr: info.toSdr, colors: info.colors });
       const files = {};
       const cues = opts.cues && opts.cues.length ? shiftCues(opts.cues, part.start, len) : [];
       if (cues.length) {
@@ -97,7 +101,7 @@ function planExport(opts) {
       seen.add(p.ratio);
       const shape = p.ratio === '16:9' ? { ...p, width: 1280, height: 720 } : p;
       const output = uniquePath(outDir, `${base} - thumbnail ${p.ratio.replace(':', 'x')}`, '.jpg', taken);
-      let filter = videoFilter({ width: shape.width, height: shape.height, framing: opts.framing, focusX: opts.focusX, focusY: opts.focusY });
+      let filter = videoFilter({ width: shape.width, height: shape.height, framing: opts.framing, focusX: opts.focusX, focusY: opts.focusY, hdr: info.toSdr, colors: info.colors });
       const files = {};
       if (opts.thumbnail.title && opts.thumbnail.title.trim()) {
         files['title.ass'] = titleToAss(opts.thumbnail.title.trim(), shape);
@@ -114,7 +118,7 @@ function planExport(opts) {
 function planPreview({ input, info, platform, framing, focusX, focusY, time, cues, captionSize, output }) {
   const p = getPlatform(platform);
   const half = { ...p, width: 2 * Math.round(p.width / 4), height: 2 * Math.round(p.height / 4) };
-  let filter = videoFilter({ width: half.width, height: half.height, framing, focusX, focusY });
+  let filter = videoFilter({ width: half.width, height: half.height, framing, focusX, focusY, hdr: info.toSdr, colors: info.colors });
   const files = {};
   const t = Math.min(Math.max(0, Number(time) || 0), Math.max(0, info.duration - 0.05));
   const near = (cues || []).filter((c) => c.end > t).slice(0, 1);

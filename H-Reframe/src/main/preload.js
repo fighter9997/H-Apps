@@ -14,6 +14,11 @@ contextBridge.exposeInMainWorld('reframe', {
   cancelExport: () => ipcRenderer.invoke('export:cancel'),
   openFolder: (p) => ipcRenderer.invoke('open:folder', p),
   showItem: (p) => ipcRenderer.invoke('open:item', p),
+  onMeasuring: (fn) => {
+    const h = (_e, u) => fn(u);
+    ipcRenderer.on('video:measuring', h);
+    return () => ipcRenderer.removeListener('video:measuring', h);
+  },
   onExportUpdate: (fn) => {
     const h = (_e, u) => fn(u);
     ipcRenderer.on('export:update', h);

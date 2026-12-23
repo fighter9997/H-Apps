@@ -136,11 +136,19 @@
     el.className = `msg${kind ? ` ${kind}` : ''}`;
   }
 
+  // Only the last video picked counts: a long recording still being read
+  // must not replace one picked after it.
+  let loadSeq = 0;
+  let loadingPath = null;
   async function loadVideo(p) {
     if (!p || state.running) return;
+    const seq = ++loadSeq;
+    loadingPath = p;
     msg('videoMsg', t('loading'));
     try {
       const v = await api.probeVideo(p);
+      if (seq !== loadSeq) return;
+      loadingPath = null;
       state.video = v;
       $('drop').classList.add('hidden');
       $('videoBox').classList.remove('hidden');
@@ -157,6 +165,8 @@
       msg('exportMsg', '');
       schedulePreview();
     } catch (e) {
+      if (seq !== loadSeq) return;
+      loadingPath = null;
       msg('videoMsg', t('notVideo'), 'err');
     }
   }
@@ -333,6 +343,9 @@
     $('cancelBtn').addEventListener('click', () => api.cancelExport());
     $('openOut').addEventListener('click', () => state.lastOut && api.openFolder(state.lastOut));
     api.onExportUpdate(onUpdate);
+    api.onMeasuring((u) => {
+      if (u && u.path === loadingPath) msg('videoMsg', t('measuring', fmtTime(Math.floor(u.seconds))));
+    });
   }
 
   async function init() {

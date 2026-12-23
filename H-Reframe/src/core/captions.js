@@ -2,6 +2,29 @@
 
 const { captionLayout } = require('./presets');
 
+// Subtitle files are not always UTF-8: Arabic ones made on Windows are often
+// Windows-1256, and some tools save UTF-16. Reads the bytes into text.
+function decodeSubtitleFile(buf) {
+  const b = Buffer.isBuffer(buf) ? buf : Buffer.from(buf);
+  if (b[0] === 0xff && b[1] === 0xfe) return new TextDecoder('utf-16le').decode(b.subarray(2));
+  if (b[0] === 0xfe && b[1] === 0xff) return new TextDecoder('utf-16be').decode(b.subarray(2));
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(b);
+  } catch {
+    // Not UTF-8: Arabic Windows first, then Western Windows.
+    const ar = new TextDecoder('windows-1256').decode(b);
+    if (/[\u0600-\u06FF]/.test(ar)) return ar;
+    return new TextDecoder('windows-1252').decode(b);
+  }
+}
+
+// Cuts text to at most `n` letters without splitting an emoji or another
+// two-part character, which would leave a broken character behind.
+function cutText(s, n) {
+  const chars = Array.from(String(s));
+  return chars.length > n ? chars.slice(0, n).join('') : String(s);
+}
+
 // Reads SRT or WebVTT text into cues: { start, end, text } in seconds.
 function parseTime(t) {
   const m = /^(?:(\d+):)?(\d{1,2}):(\d{1,2})[.,](\d{1,3})$/.exec(t.trim());
@@ -60,6 +83,16 @@ function assEscape(t) {
 }
 
 const FONT_NAME = 'Noto Sans Arabic';
+const RLM = '\u200F';
+const RTL = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/;
+
+// libass takes each line's direction from its first strong letter, so a line
+// like "YouTube اليوم،" was drawn left to right, with the words swapped and the
+// comma on the wrong side. Every line that holds Arabic (or Hebrew) starts with
+// a right-to-left mark; English-only lines are left alone.
+function rtlLines(escaped) {
+  return escaped.split('\\N').map((l) => (RTL.test(l) ? RLM + l : l)).join('\\N');
+}
 
 function header(width, height, styles) {
   return [
@@ -84,10 +117,10 @@ function captionsToAss(cues, platform, { size = 'medium' } = {}) {
   const l = captionLayout(platform);
   const scale = size === 'small' ? 0.8 : size === 'large' ? 1.25 : 1;
   const fs = Math.round(l.fontSize * scale);
-  const style = `Style: Cap,${FONT_NAME},${fs},&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,${Math.max(2, Math.round(fs / 16))},${Math.max(1, Math.round(fs / 30))},2,${l.marginH},${l.marginH},${l.marginV},1`;
+  const style = `Style: Cap,${FONT_NAME},${fs},&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,${Math.max(2, Math.round(fs / 16))},${Math.max(1, Math.round(fs / 30))},2,${l.marginH},${l.marginH},${l.marginV},-1`;
   const lines = header(platform.width, platform.height, [style]);
   for (const c of cues) {
-    lines.push(`Dialogue: 0,${assTime(c.start)},${assTime(c.end)},Cap,,0,0,0,,${assEscape(c.text)}`);
+    lines.push(`Dialogue: 0,${assTime(c.start)},${assTime(c.end)},Cap,,0,0,0,,${rtlLines(assEscape(c.text))}`);
   }
   return lines.join('\n') + '\n';
 }
@@ -97,9 +130,9 @@ function titleToAss(title, platform) {
   const fs = Math.round(Math.min(platform.width, platform.height) * 0.14);
   const mh = Math.round(platform.width * 0.07);
   const mv = Math.round(platform.height * 0.08);
-  const style = `Style: Title,${FONT_NAME},${fs},&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,-1,0,0,0,100,100,0,0,1,${Math.max(3, Math.round(fs / 12))},${Math.max(2, Math.round(fs / 20))},8,${mh},${mh},${mv},1`;
+  const style = `Style: Title,${FONT_NAME},${fs},&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,-1,0,0,0,100,100,0,0,1,${Math.max(3, Math.round(fs / 12))},${Math.max(2, Math.round(fs / 20))},8,${mh},${mh},${mv},-1`;
   const lines = header(platform.width, platform.height, [style]);
-  lines.push(`Dialogue: 0,0:00:00.00,9:59:59.00,Title,,0,0,0,,${assEscape(title)}`);
+  lines.push(`Dialogue: 0,0:00:00.00,9:59:59.00,Title,,0,0,0,,${rtlLines(assEscape(title))}`);
   return lines.join('\n') + '\n';
 }
 
@@ -114,4 +147,4 @@ function cuesToSrt(cues) {
   return cues.map((c, i) => `${i + 1}\n${t(c.start)} --> ${t(c.end)}\n${c.text}\n`).join('\n');
 }
 
-module.exports = { parseSubtitles, shiftCues, captionsToAss, titleToAss, cuesToSrt, assTime, FONT_NAME };
+module.exports = { decodeSubtitleFile, cutText, rtlLines, parseSubtitles, shiftCues, captionsToAss, titleToAss, cuesToSrt, assTime, FONT_NAME };

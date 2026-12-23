@@ -8,7 +8,7 @@ const { pathToFileURL } = require('node:url');
 const { probe } = require('../core/ffmpeg');
 const { planExport, planPreview } = require('../core/jobs');
 const { runAll, runJob } = require('../core/runner');
-const { parseSubtitles } = require('../core/captions');
+const { parseSubtitles, decodeSubtitleFile, cutText } = require('../core/captions');
 const { PLATFORMS } = require('../core/presets');
 
 const VIDEO_EXT = ['mp4', 'mov', 'm4v', 'mkv', 'webm', 'avi', 'mts', 'm2ts', '3gp', 'wmv', 'flv', 'mpg', 'mpeg', 'ts'];
@@ -16,6 +16,7 @@ const SUB_EXT = ['srt', 'vtt'];
 
 let win = null;
 let exportCtrl = null;
+let probeCtrl = null; // the video being read; a newer pick stops it
 const allowedOpen = new Set(); // folders and files the app made or the user picked
 
 // Lets tests start each run with fresh settings.
@@ -48,7 +49,27 @@ function createWindow() {
   });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
+  // If the window's page dies (out of memory on a weak PC, a GPU fault), it would stay
+  // an empty frame. Stop the running export and load the page again.
+  win.webContents.on('render-process-gone', (_e, d) => {
+    console.error('H! Reframe: window page stopped:', d.reason);
+    if (exportCtrl) exportCtrl.abort();
+    if (probeCtrl) probeCtrl.abort();
+    if (d.reason !== 'clean-exit' && win && !win.isDestroyed()) setTimeout(() => win && !win.isDestroyed() && win.webContents.reload(), 500);
+  });
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+}
+
+// macOS always shows a menu: keep only what a person uses (About, Hide, Quit, copy
+// and paste, the window), without Reload, which would throw away the work on screen,
+// or the developer tools.
+function macMenu() {
+  const ar = String(app.getLocale() || '').toLowerCase().startsWith('ar');
+  return [
+    { role: 'appMenu' },
+    { label: ar ? 'تعديل' : 'Edit', submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] },
+    { label: ar ? 'النافذة' : 'Window', submenu: [{ role: 'minimize' }, { role: 'zoom' }, { role: 'close' }, { type: 'separator' }, { role: 'front' }] },
+  ];
 }
 
 function checkFile(p, exts) {
@@ -83,10 +104,23 @@ ipcMain.handle('video:pick', async () => {
   return r.filePaths[0];
 });
 
-ipcMain.handle('video:probe', async (_e, p) => {
+ipcMain.handle('video:probe', async (e, p) => {
   checkFile(p, VIDEO_EXT);
-  const info = await probe(p);
-  return { path: p, url: pathToFileURL(p).href, name: path.basename(p), size: fs.statSync(p).size, info };
+  // A long screen recording with no length in its header is read through
+  // once. Picking another video stops that, and the reading shows how far
+  // it has got so the window never looks stuck.
+  if (probeCtrl) probeCtrl.abort();
+  const ctrl = new AbortController();
+  probeCtrl = ctrl;
+  try {
+    const onMeasure = (seconds) => {
+      if (!e.sender.isDestroyed()) e.sender.send('video:measuring', { path: p, seconds });
+    };
+    const info = await probe(p, { signal: ctrl.signal, onMeasure });
+    return { path: p, url: pathToFileURL(p).href, name: path.basename(p), size: fs.statSync(p).size, info };
+  } finally {
+    if (probeCtrl === ctrl) probeCtrl = null;
+  }
 });
 
 ipcMain.handle('subs:pick', async () => {
@@ -94,7 +128,7 @@ ipcMain.handle('subs:pick', async () => {
   if (r.canceled || !r.filePaths.length) return null;
   const p = checkFile(r.filePaths[0], SUB_EXT);
   if (fs.statSync(p).size > 5 * 1024 * 1024) throw new Error('Subtitle file is too big');
-  const cues = parseSubtitles(fs.readFileSync(p, 'utf8'));
+  const cues = parseSubtitles(decodeSubtitleFile(fs.readFileSync(p)));
   return { name: path.basename(p), cues };
 });
 
@@ -114,10 +148,10 @@ function cleanOpts(o) {
     focusY: Number(o.focusY),
     trimStart: Number(o.trimStart) || 0,
     trimEnd: Number(o.trimEnd) || 0,
-    cues: Array.isArray(o.cues) ? o.cues.slice(0, 20000).map((c) => ({ start: Number(c.start), end: Number(c.end), text: String(c.text).slice(0, 500) })) : null,
+    cues: Array.isArray(o.cues) ? o.cues.slice(0, 20000).map((c) => ({ start: Number(c.start), end: Number(c.end), text: cutText(c.text, 500) })) : null,
     captionSize: ['small', 'medium', 'large'].includes(o.captionSize) ? o.captionSize : 'medium',
     writeSrt: Boolean(o.writeSrt),
-    thumbnail: o.thumbnail ? { time: Number(o.thumbnail.time) || 0, title: String(o.thumbnail.title || '').slice(0, 120) } : null,
+    thumbnail: o.thumbnail ? { time: Number(o.thumbnail.time) || 0, title: cutText(o.thumbnail.title || '', 120) } : null,
     outDir: o.outDir ? String(o.outDir) : '',
     baseName: o.baseName ? String(o.baseName) : undefined,
   };
@@ -182,6 +216,7 @@ ipcMain.handle('open:item', (_e, p) => {
 
 app.whenReady().then(() => {
   if (process.platform !== 'darwin') Menu.setApplicationMenu(null);
+  else Menu.setApplicationMenu(Menu.buildFromTemplate(macMenu()));
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
@@ -190,5 +225,6 @@ app.whenReady().then(() => {
 
 app.on('window-all-closed', () => {
   if (exportCtrl) exportCtrl.abort();
+  if (probeCtrl) probeCtrl.abort();
   if (process.platform !== 'darwin') app.quit();
 });

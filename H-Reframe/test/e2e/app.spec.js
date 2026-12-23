@@ -154,3 +154,59 @@ test('English, dark mode and stopping an export', async () => {
   expect(errors).toEqual([]);
   await app.close();
 });
+
+// A long screen recording with no length in its header is read through once.
+// The window says how far it has got, and a video picked while that runs is
+// the one that stays: before, the long one finished later and replaced it.
+test('a long recording shows its length being measured, and a newer pick wins', async () => {
+  test.skip(process.platform === 'win32', 'the slow-ffmpeg stand-in is a shell script');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'h-reframe-e2e-long-'));
+  const piece = path.join(dir, 'piece.webm');
+  const vp8 = ['-c:v', 'libvpx', '-deadline', 'realtime', '-cpu-used', '8', '-c:a', 'libopus', '-f', 'webm'];
+  const r = spawnSync(ffmpegPath(), ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=320x240:r=30:d=2', '-f', 'lavfi', '-i', 'sine=d=2', '-shortest', ...vp8, 'pipe:1'], { maxBuffer: 1 << 26 });
+  fs.writeFileSync(piece, r.stdout);
+  fs.writeFileSync(path.join(dir, 'list.txt'), Array(150).fill("file 'piece.webm'").join('\n'));
+  const long = path.join(dir, 'تسجيل الشاشة.webm');
+  const c = spawnSync(ffmpegPath(), ['-hide_banner', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', path.join(dir, 'list.txt'), '-c', 'copy', '-f', 'webm', 'pipe:1'], { maxBuffer: 1 << 28 });
+  fs.writeFileSync(long, c.stdout);
+  // Stands in for a slow disk: the pass that reads the whole file waits 3 s first.
+  const slow = path.join(dir, 'slow-ffmpeg.sh');
+  fs.writeFileSync(slow, `#!/bin/sh\nfor a in "$@"; do case "$a" in framecrc|null) sleep 3;; esac; done\nexec "${ffmpegPath()}" "$@"\n`);
+  fs.chmodSync(slow, 0o755);
+  process.env.H_REFRAME_FFMPEG = slow;
+  let session;
+  try {
+    session = await launch('en');
+  } finally {
+    delete process.env.H_REFRAME_FFMPEG;
+  }
+  const { app, page, errors } = session;
+  await page.evaluate(() => {
+    window.__msgs = [];
+    const el = document.getElementById('videoMsg');
+    new MutationObserver(() => window.__msgs.push(el.textContent)).observe(el, { childList: true, characterData: true, subtree: true });
+  });
+
+  // Picked while the long one is still being read: this one must stay.
+  await stubOpen(app, long);
+  await page.click('#pickVideo');
+  await expect(page.locator('#videoMsg')).toHaveText('Reading the video...');
+  await stubOpen(app, video);
+  await page.click('#pickVideo');
+  await expect(page.locator('#videoName')).toHaveText('مقطع العيد.mp4', { timeout: 30000 });
+  await page.waitForTimeout(5000);
+  await expect(page.locator('#videoName')).toHaveText('مقطع العيد.mp4');
+  await expect(page.locator('#fLen')).toHaveText('0:06');
+
+  // Read to the end: the length is found and the window showed it moving.
+  await stubOpen(app, long);
+  await page.click('#changeVideo');
+  await expect(page.locator('#videoName')).toHaveText('تسجيل الشاشة.webm', { timeout: 60000 });
+  await expect(page.locator('#fLen')).toHaveText(/^(5:0\d|4:5\d)/);
+  const msgs = await page.evaluate(() => window.__msgs);
+  expect(msgs.some((m) => /^Measuring the video's length\.\.\. \d+:\d\d so far$/.test(m)), JSON.stringify(msgs)).toBe(true);
+  await expect(page.locator('#videoMsg')).toHaveText('');
+  expect(errors).toEqual([]);
+  await app.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
