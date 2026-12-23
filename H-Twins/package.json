@@ -1,7 +1,7 @@
 {
   "name": "h-twins",
   "productName": "H! Twins",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Find duplicate and look-alike photos on your computer and clean them up safely. Free, offline, no ads.",
   "main": "src/main/main.js",
   "author": "H!",
@@ -90,7 +90,11 @@
       "category": "Graphics",
       "icon": "resources/icon.png"
     },
-    "publish": null
+    "publish": null,
+    "toolsets": {
+      "appimage": "1.0.3"
+    },
+    "afterPack": "scripts/linux-launcher.js"
   },
   "desktopName": "h-twins.desktop"
 }

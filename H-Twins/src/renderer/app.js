@@ -227,10 +227,10 @@
     const extraSize = groups.reduce((s, g) => s + extraOf(g), 0);
     if (!groups.length) {
       $('sumText').textContent = state.gone.size ? t('sumClean') : t('sumNone');
-      $('sumSub').textContent = t('sumNoneSub', r.scanned);
+      $('sumSub').textContent = t('sumNoneSub', r.scanned) + (r.cloudOnly ? ` ${t('cloudOnly', r.cloudOnly)}` : '');
     } else {
       $('sumText').textContent = t('sum', groups.length, extraCount, fmtSize(extraSize));
-      $('sumSub').textContent = t('sumSub', r.scanned, r.errors) + (r.capped ? ` ${t('capped')}` : '');
+      $('sumSub').textContent = t('sumSub', r.scanned, r.errors) + (r.capped ? ` ${t('capped')}` : '') + (r.cloudOnly ? ` ${t('cloudOnly', r.cloudOnly)}` : '');
     }
     for (const id of ['autoMark', 'clearMarks', 'rule']) $(id).disabled = !groups.length || state.busy;
     renderGroups();
@@ -435,7 +435,8 @@
         const ul = el('ul');
         const reasons = t('reason');
         for (const f of r.failed) {
-          const li = el('li', '', `${f.name}: ${reasons[f.reason] || f.reason}`);
+          // The folder too: copies on a memory card often share a name like IMG_0001.jpg.
+          const li = el('li', '', `${f.dir ? `${f.dir}${f.dir.includes('\\') ? '\\' : '/'}` : ''}${f.name}: ${reasons[f.reason] || f.reason}`);
           li.dir = 'auto';
           ul.append(li);
         }

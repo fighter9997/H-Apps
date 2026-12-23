@@ -162,5 +162,9 @@ jobs:
           Finds duplicate and look-alike photos on your computer; you choose what goes to the Trash. Free, no ads, works offline. The app isn't signed with a paid certificate, so Windows and macOS ask you to confirm the first time you open it.
           NOTES
           sed -i 's/^          //' notes.md
+          # What changed in this version, when release-notes/<version>.md says.
+          if [ -f "release-notes/$version.md" ]; then
+            { cat "release-notes/$version.md"; echo; cat notes.md; } > notes2.md && mv notes2.md notes.md
+          fi
           gh release create "twins-v$version" out/* --draft --target "$GITHUB_SHA" \
             --title "$title" --notes-file notes.md

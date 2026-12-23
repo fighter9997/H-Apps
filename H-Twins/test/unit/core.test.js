@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { isInside, skipDir, normalizeRoots, isImage, walk } = require('../../src/core/scan');
+const { isInside, skipDir, normalizeRoots, isImage, walk, isCloudOnly } = require('../../src/core/scan');
 const { distance, dhashFromGrey } = require('../../src/core/hash');
 const { exactGroups, similarGroups, pickKeeper } = require('../../src/core/group');
 const { checkRequest } = require('../../src/core/trash');
@@ -167,4 +167,11 @@ test('fast grouping gives the same groups as a plain one, and is quick', () => {
   const t0 = Date.now();
   similarGroups(many, 'loose');
   assert.ok(Date.now() - t0 < 15000, `20,000 photos took ${Date.now() - t0} ms`);
+});
+
+test('a photo kept only in iCloud (size but no blocks on a Mac) is left out, not downloaded', () => {
+  assert.equal(isCloudOnly({ size: 2400000, blocks: 0 }, 'darwin'), true);
+  assert.equal(isCloudOnly({ size: 2400000, blocks: 4688 }, 'darwin'), false);
+  assert.equal(isCloudOnly({ size: 2400000, blocks: 0 }, 'win32'), false);
+  assert.equal(isCloudOnly({ size: 0, blocks: 0 }, 'darwin'), false);
 });

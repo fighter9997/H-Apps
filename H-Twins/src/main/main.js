@@ -3,8 +3,9 @@
 const { app, BrowserWindow, ipcMain, dialog, shell, Menu } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
+const { execFile } = require('node:child_process');
 const { findDuplicates } = require('../core/finder');
-const { moveToTrash, checkRequest } = require('../core/trash');
+const { moveToTrash, checkRequest, volumeHasTrash } = require('../core/trash');
 const { thumbnail } = require('../core/hash');
 const { heicToJpeg, canDecodeHeic } = require('../core/heic');
 const { loadCache, saveCache } = require('../core/cache');
@@ -50,7 +51,23 @@ function createWindow() {
   });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
+  // If the window's page dies (out of memory on a weak PC, a GPU fault), it would stay
+  // an empty frame. Stop the running scan and load the page again: nothing was moved.
+  win.webContents.on('render-process-gone', (_e, d) => {
+    console.error('H! Twins: window page stopped:', d.reason);
+    if (scanCtrl) scanCtrl.abort();
+    if (d.reason !== 'clean-exit' && win && !win.isDestroyed()) setTimeout(() => win && !win.isDestroyed() && win.webContents.reload(), 500);
+  });
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+}
+
+function macMenu(l) {
+  const ar = l === 'ar';
+  return [
+    { role: 'appMenu' },
+    { label: ar ? 'تعديل' : 'Edit', submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] },
+    { label: ar ? 'النافذة' : 'Window', submenu: [{ role: 'minimize' }, { role: 'zoom' }, { role: 'close' }, { type: 'separator' }, { role: 'front' }] },
+  ];
 }
 
 function lang() {
@@ -132,6 +149,7 @@ ipcMain.handle('scan:start', async (e, o) => {
       roots: r.roots,
       scanned: r.scanned,
       capped: r.capped,
+      cloudOnly: r.cloudOnly,
       errors: r.errors.length,
       groups: r.groups.map((g) => ({ id: g.id, kind: g.kind, extra: g.extra, members: g.members.map(memberView) })),
     };
@@ -189,6 +207,24 @@ ipcMain.handle('keepers', (_e, rule) => {
   return out;
 });
 
+// Windows only: what kind of drive a path is on (Fixed, Removable, Network...).
+// Asked once per drive letter for each move, whether or not the drive has a
+// $RECYCLE.BIN folder: Windows goes by the kind of drive. Only "Fixed" counts;
+// if PowerShell can't answer, an existing $RECYCLE.BIN folder is the fallback.
+function driveTypeAsker() {
+  const seen = new Map();
+  return (root) => {
+    const letter = String(root).slice(0, 1).toUpperCase();
+    if (!/^[A-Z]$/.test(letter)) return Promise.resolve('Unknown');
+    if (!seen.has(letter)) {
+      seen.set(letter, new Promise((resolve) => {
+        execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `([System.IO.DriveInfo]'${letter}:').DriveType`], { timeout: 15000, windowsHide: true }, (err, out) => resolve(err ? 'Unknown' : String(out).trim()));
+      }));
+    }
+    return seen.get(letter);
+  };
+}
+
 ipcMain.handle('trash', async (_e, ids) => {
   if (!last) throw new Error('No scan');
   if (scanCtrl || busyTrash) throw new Error('Busy');
@@ -211,10 +247,11 @@ ipcMain.handle('trash', async (_e, ids) => {
       noLink: true,
     });
     if (answer.response !== 1) return { cancelled: true };
-    const res = await moveToTrash(list, last, (p) => shell.trashItem(p));
+    const driveType = driveTypeAsker();
+    const res = await moveToTrash(list, last, (p) => shell.trashItem(p), { canTrash: (p) => volumeHasTrash(p, { driveType }) });
     return {
       moved: res.moved.map((m) => ({ id: m.id, size: m.size })),
-      failed: res.failed.map((f) => ({ id: f.id, name: path.basename(f.path), reason: f.reason })),
+      failed: res.failed.map((f) => ({ id: f.id, name: path.basename(f.path), dir: path.dirname(f.path), reason: f.reason })),
     };
   } finally {
     busyTrash = false;
@@ -222,7 +259,11 @@ ipcMain.handle('trash', async (_e, ids) => {
 });
 
 app.whenReady().then(() => {
+  // Windows and Linux: no menu bar. macOS always shows one: keep only what a person uses
+  // (About, Hide, Quit, copy and paste, the window), without Reload, which would throw
+  // away a finished scan, or the developer tools.
   if (process.platform !== 'darwin') Menu.setApplicationMenu(null);
+  else Menu.setApplicationMenu(Menu.buildFromTemplate(macMenu(lang())));
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

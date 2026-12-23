@@ -71,6 +71,7 @@ async function walk(roots, { signal, onProgress, maxFiles = 500000 } = {}) {
   const files = [];
   let dirs = 0;
   let skipped = 0;
+  let cloudOnly = 0;
   const stack = [...roots];
   let last = 0;
   while (stack.length) {
@@ -100,8 +101,15 @@ async function walk(roots, { signal, onProgress, maxFiles = 500000 } = {}) {
         continue;
       }
       if (!st.isFile() || st.size === 0) continue;
+      // macOS "Optimize Mac Storage": a photo kept only in iCloud has a size but no
+      // blocks on disk. Reading it would download it (slow, or stuck with no internet),
+      // so it is left out and counted.
+      if (isCloudOnly(st)) {
+        cloudOnly++;
+        continue;
+      }
       files.push({ path: full, name: ent.name, ext: extOf(ent.name), size: st.size, mtimeMs: Math.round(st.mtimeMs) });
-      if (files.length >= maxFiles) return { files, dirs, skipped, capped: true };
+      if (files.length >= maxFiles) return { files, dirs, skipped, cloudOnly, capped: true };
     }
     const now = Date.now();
     if (onProgress && now - last > 150) {
@@ -110,7 +118,11 @@ async function walk(roots, { signal, onProgress, maxFiles = 500000 } = {}) {
     }
   }
   if (onProgress) onProgress({ phase: 'list', files: files.length, dirs });
-  return { files, dirs, skipped, capped: false };
+  return { files, dirs, skipped, cloudOnly, capped: false };
 }
 
-module.exports = { walk, normalizeRoots, isInside, isImage, skipDir, extOf, IMAGE_EXT, DECODABLE, HEIC, RAW };
+function isCloudOnly(st, platform = process.platform) {
+  return platform === 'darwin' && st.blocks === 0 && st.size > 0;
+}
+
+module.exports = { walk, isCloudOnly, normalizeRoots, isInside, isImage, skipDir, extOf, IMAGE_EXT, DECODABLE, HEIC, RAW };

@@ -104,7 +104,7 @@ async function findDuplicates(opts) {
   });
   groups.sort((a, b) => b.extra - a.extra || a.id - b.id);
   groups.forEach((g, i) => { g.id = i + 1; });
-  return { roots, files, groups, scanned: files.length, errors, capped: listed.capped };
+  return { roots, files, groups, scanned: files.length, errors, capped: listed.capped, cloudOnly: listed.cloudOnly || 0 };
 }
 
 module.exports = { findDuplicates, cacheKey };
