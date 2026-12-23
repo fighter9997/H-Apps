@@ -15,5 +15,7 @@ openmp = ["hvoice-core/openmp"]
 
 [dependencies]
 hvoice-core = { path = "../core" }
+hvoice-fetch = { path = "../fetch" }
+tokio = { version = "1", features = ["rt", "time"] }
 hound = "3.5"
 serde_json = "1"

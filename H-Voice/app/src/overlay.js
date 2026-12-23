@@ -16,6 +16,7 @@
     cancelled: ar ? "انلغى" : "Cancelled",
     no_model: ar ? "نزّل النموذج أول" : "Download a model first",
     mic: ar ? "المايك ما اشتغل" : "Microphone problem",
+    mic_blocked: ar ? "اسمح بالمايك من الإعدادات" : "Allow the mic in Settings",
     error: ar ? "صار خطأ" : "Something went wrong",
   };
   listen("overlay", (e) => {
@@ -23,7 +24,11 @@
     pill.className = "pill " + state;
     let key = state;
     if (state === "done") key = text;
-    if (state === "error") key = text === "no_model" ? "no_model" : text.startsWith("mic:") ? "mic" : "error";
+    if (state === "error") {
+      if (text === "no_model") key = "no_model";
+      else if (text === "mic:blocked") key = "mic_blocked";
+      else key = text.startsWith("mic:") ? "mic" : "error";
+    }
     label.textContent = words[key] || "";
   });
   listen("level", (e) => {

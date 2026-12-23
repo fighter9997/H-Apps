@@ -18,6 +18,12 @@ st load-cpu load --model "$MODEL" --cpu || fail=1
 st en transcribe --model "$MODEL" --wav "$EN" --lang auto || fail=1
 st ar transcribe --model "$MODEL" --wav "$AR" --lang auto || fail=1
 grep -q '"language": "ar"' "$OUT/ar.json" || { echo "FAIL: Arabic not detected"; fail=1; }
+if [ -x "$OUT/H! Voice.app/Contents/MacOS/hvoice-engine" ]; then
+  echo "== engine for processors without AVX2 (Intel Mac)"
+  H_VOICE_TEST_OLD_CPU=1 st en-old transcribe --model "$MODEL" --wav "$EN" --lang auto || fail=1
+elif [ "$(uname -m)" = x86_64 ]; then
+  echo "FAIL: the Intel Mac app has no engine for processors without AVX2"; fail=1
+fi
 st en-full transcribe --model "$MODEL" --wav "$EN" --lang auto --full-window || true
 st ar-full transcribe --model "$MODEL" --wav "$AR" --lang auto --full-window || true
 

@@ -11,6 +11,9 @@ name: H! release gate
 # For H-Twins it runs twins.yaml the same way, with real photos.
 # For H-Clip it runs clip.yaml: speech engines built per system, unit, real
 # speech and app tests (with accessibility checks), then the installers.
+# For H-Reframe, H-Twins, H-Clip and H-Voice it also runs firstrun.yaml: a new
+# user's first run from the real installer on a weak computer (no GPU, 2 cores,
+# Arabic names, slow internet cut in the middle), with the screen recorded.
 # The verdict job passes only when every part passed. Nothing is published:
 # built files go to draft releases that only the repo owner sees.
 
@@ -20,7 +23,7 @@ on:
       app:
         description: "App to check"
         type: choice
-        options: [H-Plainsy, H-Reframe, H-Twins, H-Clip]
+        options: [H-Plainsy, H-Reframe, H-Twins, H-Clip, H-Voice]
         default: H-Plainsy
 
 permissions:
@@ -53,9 +56,20 @@ jobs:
     if: inputs.app == 'H-Clip'
     uses: ./.github/workflows/clip.yaml
 
+  voice:
+    if: inputs.app == 'H-Voice'
+    uses: ./.github/workflows/voice.yaml
+
+  first-run:
+    if: inputs.app != 'H-Plainsy'
+    uses: ./.github/workflows/firstrun.yaml
+    with:
+      app: ${{ inputs.app }}
+      source: build
+
   verdict:
     if: always()
-    needs: [plainsy-build-and-web, plainsy-devices, reframe, twins, clip]
+    needs: [plainsy-build-and-web, plainsy-devices, reframe, twins, clip, voice, first-run]
     runs-on: ubuntu-24.04
     steps:
       - name: Decide
@@ -65,10 +79,15 @@ jobs:
           REFRAME: ${{ needs.reframe.result }}
           TWINS: ${{ needs.twins.result }}
           CLIP: ${{ needs.clip.result }}
+          VOICE: ${{ needs.voice.result }}
+          FIRST: ${{ needs['first-run'].result }}
           APP: ${{ inputs.app }}
         run: |
           echo "## Release gate: $APP" >> "$GITHUB_STEP_SUMMARY"
-          if [ "$APP" = H-Clip ]; then
+          if [ "$APP" = H-Voice ]; then
+            echo "- Tests and installers: $VOICE" >> "$GITHUB_STEP_SUMMARY"
+            ok=$([ "$VOICE" = success ] && echo yes || echo no)
+          elif [ "$APP" = H-Clip ]; then
             echo "- Engines, tests and installers on Linux, Windows, macOS Apple silicon and Intel: $CLIP" >> "$GITHUB_STEP_SUMMARY"
             ok=$([ "$CLIP" = success ] && echo yes || echo no)
           elif [ "$APP" = H-Twins ]; then
@@ -83,6 +102,10 @@ jobs:
               echo "- Android emulator and iPhone simulator: $DEVICES"
             } >> "$GITHUB_STEP_SUMMARY"
             ok=$([ "$BUILD" = success ] && [ "$DEVICES" = success ] && echo yes || echo no)
+          fi
+          if [ "$APP" != H-Plainsy ]; then
+            echo "- First run like a new user on a weak computer, with screen videos: $FIRST" >> "$GITHUB_STEP_SUMMARY"
+            [ "$FIRST" = success ] || ok=no
           fi
           if [ "$ok" = yes ]; then
             echo "Result: PASS. Ready to ask the owner to publish." >> "$GITHUB_STEP_SUMMARY"

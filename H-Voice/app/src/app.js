@@ -17,11 +17,16 @@
       modelHint: "ينزل مرة وحدة بس، وبعدها كلشي يشتغل بدون إنترنت. صوتك ما يطلع من حاسبتك أبداً.",
       download: "تنزيل",
       cancel: "إلغاء",
+      oneAtATime: "دا ينزّل نموذج ثاني هسه. انتظره يخلص أو ألغيه.",
       remove: "حذف",
       installed: "منزّل",
       checking: "دا أتأكد من الملف…",
       dlError: "ما گدرت أنزله: ",
-      noNet: "ما گدرت أوصل للإنترنت. تأكد من النت وجرب مرة ثانية.",
+      dlDiskFull: "ما بقت مساحة على الجهاز. فضّي شوية مساحة ودوس تنزيل مرة ثانية، يكمل من وين وگف.",
+      dlCantWrite: "ما أگدر أكتب بمجلد التطبيق. تأكد إنه مو للقراءة فقط ودوس تنزيل مرة ثانية.",
+      dlWebPage: "النت فتح صفحة بدل الملف (يمكن صفحة تسجيل دخول للواي فاي). افتح المتصفح وسجّل، وبعدين دوس تنزيل مرة ثانية.",
+      noNet: "ما گدرت أوصل للإنترنت. تأكد من النت ودوس تنزيل مرة ثانية، يكمل من وين وگف.",
+      retrying: (a, n) => `انقطع النت. جاي أحاول مرة ثانية (${a} من ${n})، ويكمل من وين وگف…`,
       settingsTitle: "الإعدادات",
       language: "لغة الكلام",
       shortcut: "الاختصار",
@@ -82,11 +87,16 @@
       modelHint: "Downloaded once; after that everything works offline. Your voice never leaves this computer.",
       download: "Download",
       cancel: "Cancel",
+      oneAtATime: "Another model is downloading. Wait for it or cancel it.",
       remove: "Remove",
       installed: "Installed",
       checking: "Checking the file…",
       dlError: "Download failed: ",
-      noNet: "Could not reach the internet. Check your connection and try again.",
+      dlDiskFull: "The disk is full. Free some space and press Download again; it goes on from where it stopped.",
+      dlCantWrite: "The app cannot write to its folder. Check that it is not read-only and press Download again.",
+      dlWebPage: "The internet showed a web page instead of the file (maybe a Wi-Fi sign-in page). Open your browser, sign in, then press Download again.",
+      noNet: "Could not reach the internet. Check your connection and press Download again; it goes on from where it stopped.",
+      retrying: (a, n) => `The connection dropped. Trying again (${a} of ${n}); it goes on from where it stopped…`,
       settingsTitle: "Settings",
       language: "Spoken language",
       shortcut: "Shortcut",
@@ -202,7 +212,7 @@
       name.textContent = ui === "ar" ? m.name_ar : m.name_en;
       const note = document.createElement("div");
       note.className = "size";
-      note.textContent = `${ui === "ar" ? m.note_ar : m.note_en} · ${m.size_mb} MB`;
+      note.textContent = `${ui === "ar" ? m.note_ar : m.note_en} · \u2066${m.size_mb} MB\u2069`;
       info.append(name, note);
       const btn = document.createElement("button");
       btn.type = "button";
@@ -214,10 +224,20 @@
           await invoke("delete_model", { id: m.id });
           await refresh();
         };
+      } else if (downloading === m.id) {
+        btn.textContent = t("cancel");
+        btn.className = "ghost";
+        btn.onclick = () => startDownload(m.id);
       } else {
         btn.textContent = t("download");
         btn.className = "primary";
-        btn.onclick = () => startDownload(m.id, btn);
+        // One download at a time. Pressing another model's Download used to stop
+        // the one running, with no word why, and start nothing.
+        if (downloading) {
+          btn.disabled = true;
+          btn.title = t("oneAtATime");
+        }
+        btn.onclick = () => startDownload(m.id);
       }
       const prog = document.createElement("div");
       prog.className = "progress";
@@ -227,27 +247,43 @@
       msg.className = "hint";
       msg.id = "msg-" + m.id;
       msg.style.gridColumn = "1 / -1";
-      if (dlErrors[m.id]) {
+      if (downloading === m.id) {
+        // Drawn again mid-download (for example after picking another model): keep showing it.
+        prog.style.display = "block";
+        prog.firstChild.style.width = (dlLast[m.id]?.pct || 0) + "%";
+        msg.textContent = dlLast[m.id]?.msg || "";
+      } else if (dlErrors[m.id]) {
         const e = dlErrors[m.id];
-        msg.textContent = /sending request|dns|connect|timed out/i.test(e) ? t("noNet") : t("dlError") + e;
+        msg.textContent = dlMessage(e);
       }
       row.append(radio, info, btn, prog, msg);
       box.append(row);
     }
   }
 
+  function dlMessage(e) {
+    if (e === "DISK_FULL") return t("dlDiskFull");
+    if (e.startsWith("CANT_WRITE")) return t("dlCantWrite");
+    if (/web page instead/i.test(e)) return t("dlWebPage");
+    if (/sending request|dns|connect|timed out|no data|no answer|line closed|error decoding|connection|another part|did not name|other than the whole|could not go on/i.test(e)) return t("noNet");
+    return t("dlError") + e;
+  }
+
   let downloading = null;
+  let dlAwaiting = false; // this page started the download and waits for it
   const dlErrors = {}; // model id -> last download error, kept across redraws
-  async function startDownload(id, btn) {
-    if (downloading) {
+  const dlLast = {}; // model id -> { pct, msg } of the download running, kept across redraws
+  async function startDownload(id) {
+    if (downloading === id) {
       await invoke("cancel_download");
       return;
     }
+    if (downloading) return; // another one is running; its button cancels it
     downloading = id;
-    btn.textContent = t("cancel");
-    btn.className = "ghost";
-    $("prog-" + id).style.display = "block";
+    dlAwaiting = true;
     delete dlErrors[id];
+    delete dlLast[id];
+    renderModels();
     try {
       await invoke("download_model", { id });
       if (!state.model_ready || !state.models.find((m) => m.id === state.settings.model)?.installed) {
@@ -255,8 +291,16 @@
         await save();
       }
     } catch (e) {
-      if (String(e) !== "cancelled") dlErrors[id] = String(e);
+      const err = String(e);
+      if (err.startsWith("busy:")) {
+        // Already downloading (started before this page was reloaded): show that one.
+        dlAwaiting = false;
+        downloading = err.slice(5);
+        return refresh();
+      }
+      if (err !== "cancelled") dlErrors[id] = err;
     }
+    dlAwaiting = false;
     downloading = null;
     await refresh();
   }
@@ -325,13 +369,18 @@
       clearTimeout(saveTimer);
       saveTimer = setTimeout(() => ($("saveMsg").textContent = ""), 1500);
     } catch (e) {
-      $("saveMsg").textContent = String(e);
+      const err = String(e);
+      $("saveMsg").textContent = err.startsWith("shortcut:") ? t("shortcutBusy", s.shortcut) : err;
     }
     await refresh(false);
+    // A shortcut that could not be set is not kept: show the one in use, not the rejected one.
+    if (document.activeElement !== $("shortcut")) $("shortcut").value = state.settings.shortcut;
   }
 
   async function refresh(full = true) {
     state = await invoke("get_state");
+    // After a reload mid-download, the app is still downloading: show it.
+    if (!dlAwaiting) downloading = state.downloading || null;
     renderStatus();
     if (full) {
       renderModels();
@@ -341,6 +390,11 @@
   }
 
   function bind() {
+    // F5 or Ctrl+R (Cmd+R) would reload the window, which is never wanted here.
+    document.addEventListener("keydown", (e) => {
+      const k = e.key.toLowerCase();
+      if (e.key === "F5" || ((e.ctrlKey || e.metaKey) && k === "r")) e.preventDefault();
+    });
     for (const id of ["language", "mode", "output", "quality"]) {
       $(id).onchange = () => {
         state.settings[id] = $(id).value;
@@ -404,18 +458,40 @@
     };
     listen("download", (e) => {
       const p = e.payload;
+      if (!dlAwaiting) {
+        // A download this page did not start (it began before a reload).
+        if (p.state === "done" || p.state === "error") {
+          if (p.id === downloading) {
+            if (p.state === "error" && p.error && p.error !== "cancelled") dlErrors[p.id] = p.error;
+            downloading = null;
+            refresh();
+          }
+          return;
+        }
+        if (downloading !== p.id) {
+          downloading = p.id;
+          renderModels();
+        }
+      }
       const bar = document.querySelector(`#prog-${p.id} div`);
       const msg = $("msg-" + p.id);
-      if (bar && p.total) bar.style.width = Math.round((p.done / p.total) * 100) + "%";
-      if (msg && p.state === "downloading" && p.total) {
-        msg.textContent = `${(p.done / 1048576).toFixed(0)} / ${(p.total / 1048576).toFixed(0)} MB`;
+      const last = (dlLast[p.id] ||= { pct: 0, msg: "" });
+      if (p.total) last.pct = Math.round((p.done / p.total) * 100);
+      if (p.state === "downloading" && p.total) {
+        // The numbers stay left to right inside the Arabic line ("56 / 57 MB", not "MB 57 / 56").
+        last.msg = `\u2066${(p.done / 1048576).toFixed(0)} / ${(p.total / 1048576).toFixed(0)} MB\u2069`;
       }
-      if (msg && p.state === "checking") msg.textContent = t("checking");
+      if (p.state === "checking") last.msg = t("checking");
+      if (p.state === "retrying") last.msg = t("retrying", p.attempt, p.attempts);
+      if (bar && p.total) bar.style.width = last.pct + "%";
+      if (msg && p.id === downloading) msg.textContent = last.msg;
     });
     listen("level", (e) => {
       $("meterBar").style.width = Math.min(100, Math.round((e.payload || 0) * 1200)) + "%";
     });
     listen("history", () => renderHistory());
+    // The microphone list came late (a Mac waits for its microphone question).
+    listen("devices", () => refresh());
   }
 
   // Build a shortcut string the app understands, e.g. "Ctrl+Shift+Space".
@@ -437,8 +513,40 @@
     return [...mods, key].join("+");
   }
 
+  // On a slow computer the window can load before the app has finished
+  // starting; then the app isn't ready to answer yet. Ask again for a while
+  // instead of showing a broken window.
+  async function firstState() {
+    for (let i = 0; ; i++) {
+      try {
+        return await invoke("get_state");
+      } catch (e) {
+        if (!/not managed/i.test(String(e)) || i >= 300) throw e;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    }
+  }
+
+  // Only the Mac first-run test sets this (see test_click in lib.rs): press the
+  // model's Download as a person would, and again (up to 3 times) when it stopped
+  // with a message.
+  async function testClick() {
+    const id = await invoke("test_click").catch(() => null);
+    if (!id) return;
+    let presses = 0;
+    const timer = setInterval(() => {
+      const b = document.getElementById(id);
+      if (!b || b.disabled || !/^(تنزيل|Download)$/.test(b.textContent.trim())) return;
+      const m = document.getElementById("msg-" + id.slice(4));
+      if (presses > 0 && !(m && m.textContent.trim())) return;
+      if (presses >= 3) return clearInterval(timer);
+      presses += 1;
+      b.click();
+    }, 1000);
+  }
+
   bind();
-  invoke("get_state")
+  firstState()
     .then((st) => {
       // First run on this computer: follow the saved setting.
       if (!localStorage.getItem("ui") && st.settings.ui_language) {
@@ -448,5 +556,6 @@
       applyText();
       return refresh();
     })
+    .then(testClick)
     .catch((e) => ($("statusText").textContent = String(e)));
 })();

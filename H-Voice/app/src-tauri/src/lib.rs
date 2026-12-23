@@ -6,8 +6,9 @@ mod output;
 mod recorder;
 pub mod selftest;
 
-use hvoice_core::engine::{Engine, Options};
+use hvoice_core::engine::{Engine, EngineError, Options, Transcript};
 use hvoice_core::models::{self, ModelInfo};
+use hvoice_core::serve::Remote;
 use hvoice_core::session::{self, Action, Event, Phase};
 use hvoice_core::settings::{Mode, Settings};
 use output::ClipboardKeeper;
@@ -41,20 +42,87 @@ pub struct Paths {
 /// A model file as (path, size, last modified).
 type ModelKey = (PathBuf, u64, Option<std::time::SystemTime>);
 
+/// The speech engine: inside the app, or, on processors without AVX2, the
+/// copy built for any processor running as a child (see hvoice_core::serve).
+pub enum Speech {
+    Local(Engine),
+    Child(Remote),
+}
+
+impl Speech {
+    fn transcribe(&self, samples: &[f32], o: &Options) -> Result<Transcript, EngineError> {
+        match self {
+            Speech::Local(e) => e.transcribe(samples, o),
+            Speech::Child(r) => r.transcribe(samples, o),
+        }
+    }
+    fn usable(&self) -> bool {
+        match self {
+            Speech::Local(_) => true,
+            Speech::Child(r) => r.alive(),
+        }
+    }
+}
+
+/// The engine built for any processor, shipped next to the app on Windows
+/// and Linux. None when this build has no such file.
+pub fn compat_engine() -> Option<PathBuf> {
+    let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
+    let p = dir.join(format!("hvoice-engine{}", std::env::consts::EXE_SUFFIX));
+    p.is_file().then_some(p)
+}
+
+/// True when this computer can run speech recognition, one way or the other.
+pub fn speech_possible() -> bool {
+    selftest::cpu_supported() || compat_engine().is_some()
+}
+
 pub struct AppState {
     settings: Mutex<Settings>,
     phase: Mutex<Phase>,
     pressed_at: Mutex<Option<Instant>>,
     session_id: AtomicU64,
     recorder: Recorder,
-    engine: Mutex<Option<(PathBuf, bool, Arc<Engine>)>>,
+    engine: Mutex<Option<(PathBuf, bool, Arc<Speech>)>>,
     clipboard: ClipboardKeeper,
     history: Mutex<Vec<HistoryItem>>,
     paths: Paths,
     download_cancel: Mutex<Option<Arc<AtomicBool>>>,
+    /// The model being downloaded. The window can be reloaded mid-download
+    /// (F5, or a WebView2 restart); it asks for this to show the download
+    /// again, and a second download of the same file is refused.
+    download_running: Mutex<Option<String>>,
+    /// The microphones last listed. On a Mac the first listing waits until the
+    /// person answers macOS's microphone question; the window must not wait
+    /// with it (it stayed blank behind the question), so it gets this list
+    /// and a "devices" event when the new one is ready.
+    devices: Arc<Mutex<Vec<String>>>,
+    listing_devices: Arc<AtomicBool>,
     shortcut_error: Mutex<Option<String>>,
-    /// Model files already checked in a separate process: (path, size, modified) -> GPU works.
-    checked: Mutex<std::collections::HashMap<ModelKey, Result<bool, String>>>,
+    /// Model files that passed the check in a separate process:
+    /// ((path, size, modified), GPU wanted) -> GPU works.
+    checked: Mutex<std::collections::HashMap<(ModelKey, bool), bool>>,
+    /// Whether a tray icon is on screen to bring the window back.
+    tray_shown: AtomicBool,
+}
+
+/// Runs `check` once for a model file and GPU choice and remembers it, but
+/// only when it passed. A failed check can come from something that passes
+/// (little free memory, an antivirus stopping the check for a moment), and
+/// remembering it made every dictation fail until the app was restarted. The
+/// GPU choice is part of the key: a check made with the GPU off said nothing
+/// about the GPU, and kept it off after the user turned it on.
+fn checked_once<K: std::hash::Hash + Eq>(
+    cache: &Mutex<std::collections::HashMap<K, bool>>,
+    key: K,
+    check: impl FnOnce() -> Result<bool, String>,
+) -> Result<bool, String> {
+    if let Some(gpu) = cache.lock().unwrap().get(&key) {
+        return Ok(*gpu);
+    }
+    let gpu = check()?;
+    cache.lock().unwrap().insert(key, gpu);
+    Ok(gpu)
 }
 
 /// Try loading the model in a child process. Returns whether the GPU can be
@@ -100,24 +168,29 @@ impl AppState {
         p.exists().then_some(p)
     }
 
-    fn engine(&self) -> Result<Arc<Engine>, String> {
-        if !selftest::cpu_supported() {
-            return Err("cpu".into());
-        }
+    fn engine(&self) -> Result<Arc<Speech>, String> {
         let path = self.model_file().ok_or("no model")?;
-        let want_gpu = self.settings.lock().unwrap().use_gpu;
-        let mut g = self.engine.lock().unwrap();
-        let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
-        let key = (path.clone(), meta.len(), meta.modified().ok());
-        let cached = self.checked.lock().unwrap().get(&key).cloned();
-        let gpu = match cached {
-            Some(r) => r?,
-            None => {
-                let r = check_model_in_child(&path, want_gpu);
-                self.checked.lock().unwrap().insert(key, r.clone());
-                r?
+        if !selftest::cpu_supported() {
+            // This processor has no AVX2: use the engine built for any processor.
+            let exe = compat_engine().ok_or("cpu")?;
+            let mut g = lock_or_reset(&self.engine);
+            if let Some((p, _, e)) = g.as_ref() {
+                if *p == path && e.usable() {
+                    return Ok(e.clone());
+                }
             }
-        } && want_gpu;
+            *g = None;
+            let r = Remote::start(&exe, &path).map_err(|e| e.to_string())?;
+            let e = Arc::new(Speech::Child(r));
+            *g = Some((path, false, e.clone()));
+            return Ok(e);
+        }
+        let want_gpu = self.settings.lock().unwrap().use_gpu;
+        let mut g = lock_or_reset(&self.engine);
+        let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
+        let key = ((path.clone(), meta.len(), meta.modified().ok()), want_gpu);
+        let gpu =
+            checked_once(&self.checked, key, || check_model_in_child(&path, want_gpu))? && want_gpu;
         if let Some((p, gg, e)) = g.as_ref() {
             if *p == path && *gg == gpu {
                 return Ok(e.clone());
@@ -125,7 +198,7 @@ impl AppState {
         }
         *g = None;
         let e = Engine::load(&path, gpu).map_err(|e| e.to_string())?;
-        let e = Arc::new(e);
+        let e = Arc::new(Speech::Local(e));
         *g = Some((path, gpu, e.clone()));
         Ok(e)
     }
@@ -278,6 +351,28 @@ pub fn dispatch(app: &AppHandle, ev: Event, mode_override: Option<Mode>) {
     let _ = tx.lock().unwrap().send((ev, mode_override));
 }
 
+/// Locks the loaded engine. A panic while it was held (loading a model, also
+/// in the early load that starts with the recording) "poisons" the lock, and
+/// every later dictation then stopped at it with an internal error until the
+/// app was restarted. Drop what was loaded and go on.
+fn lock_or_reset<T>(m: &Mutex<Option<T>>) -> std::sync::MutexGuard<'_, Option<T>> {
+    match m.lock() {
+        Ok(g) => g,
+        Err(poisoned) => {
+            let mut g = poisoned.into_inner();
+            *g = None;
+            m.clear_poison();
+            g
+        }
+    }
+}
+
+/// Runs `work`, then `after` with whether it finished, also when it panicked.
+fn run_then(work: impl FnOnce(), after: impl FnOnce(bool)) {
+    let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).is_ok();
+    after(ok);
+}
+
 pub fn handle(app: &AppHandle, ev: Event, mode_override: Option<Mode>) {
     let st = app.state::<AppState>();
     let mode = mode_override.unwrap_or(st.settings.lock().unwrap().mode);
@@ -306,8 +401,21 @@ pub fn handle(app: &AppHandle, ev: Event, mode_override: Option<Mode>) {
             overlay(app, "working", "");
             let app2 = app.clone();
             std::thread::spawn(move || {
-                transcribe_and_deliver(&app2, rec);
-                handle(&app2, Event::Finished, None);
+                // Whatever happens while turning speech into text, the app must
+                // go back to ready, or every later dictation would be ignored.
+                run_then(
+                    || transcribe_and_deliver(&app2, rec),
+                    |ok| {
+                        if !ok {
+                            // Load the model afresh next time, in case it was left broken.
+                            let st = app2.state::<AppState>();
+                            *lock_or_reset(&st.engine) = None;
+                            overlay(&app2, "error", "run:internal error");
+                            hide_overlay_later(&app2, 3000);
+                        }
+                        handle(&app2, Event::Finished, None);
+                    },
+                );
             });
         }
         Action::Discard => {
@@ -398,6 +506,11 @@ fn transcribe_and_deliver(app: &AppHandle, rec: Option<recorder::Recording>) {
         hide_overlay_later(app, 2000);
         return;
     };
+    if hvoice_core::audio::is_blocked_mic(&rec.samples, rec.channels as usize, rec.rate) {
+        overlay(app, "error", "mic:blocked");
+        hide_overlay_later(app, 5000);
+        return;
+    }
     let Some(samples) =
         hvoice_core::audio::prepare_for_whisper(&rec.samples, rec.channels as usize, rec.rate)
     else {
@@ -431,7 +544,16 @@ fn transcribe_and_deliver(app: &AppHandle, rec: Option<recorder::Recording>) {
         return;
     }
     match output::deliver(&t.text, output_mode, restore, &st.clipboard) {
-        Ok(how) => {
+        Ok((how, put_back)) => {
+            if let Some(ticket) = put_back {
+                let app3 = app.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(output::PUT_BACK_AFTER);
+                    app3.state::<AppState>()
+                        .clipboard
+                        .put_back_after_paste(ticket);
+                });
+            }
             let label = match how {
                 output::Delivered::Pasted => "pasted",
                 output::Delivered::Copied => "copied",
@@ -494,6 +616,24 @@ fn register_shortcut(app: &AppHandle) -> Result<(), String> {
     r
 }
 
+/// Whether the desktop shows tray icons. GNOME shows none unless an extension
+/// adds them (Fedora, Debian): the icon is made but never seen, and an app
+/// started at login stayed invisible with no way to open its window.
+#[cfg(target_os = "linux")]
+fn desktop_has_tray() -> bool {
+    let has = || -> zbus::Result<bool> {
+        let c = zbus::blocking::Connection::session()?;
+        let p = zbus::blocking::fdo::DBusProxy::new(&c)?;
+        Ok(p.name_has_owner("org.kde.StatusNotifierWatcher".try_into()?)?)
+    };
+    has().unwrap_or(false)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn desktop_has_tray() -> bool {
+    true
+}
+
 fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
@@ -528,10 +668,33 @@ struct StateView {
     version: &'static str,
     models_dir: String,
     cpu_supported: bool,
+    downloading: Option<String>,
+}
+
+/// The microphones, waiting at most a moment for the system to list them.
+fn devices_now(app: &AppHandle, st: &AppState) -> Vec<String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    if !st.listing_devices.swap(true, Ordering::SeqCst) {
+        let (cache, busy, app) = (st.devices.clone(), st.listing_devices.clone(), app.clone());
+        std::thread::spawn(move || {
+            let list = recorder::input_devices();
+            let changed = *cache.lock().unwrap() != list;
+            *cache.lock().unwrap() = list.clone();
+            busy.store(false, Ordering::SeqCst);
+            // The window already has its answer when this took long: tell it.
+            if tx.send(list).is_err() && changed {
+                let _ = app.emit("devices", ());
+            }
+        });
+    } else {
+        drop(tx);
+    }
+    rx.recv_timeout(Duration::from_millis(400))
+        .unwrap_or_else(|_| st.devices.lock().unwrap().clone())
 }
 
 #[tauri::command]
-fn get_state(state: tauri::State<AppState>) -> StateView {
+fn get_state(app: AppHandle, state: tauri::State<AppState>) -> StateView {
     let settings = state.settings.lock().unwrap().clone();
     let models = models::MODELS
         .iter()
@@ -550,13 +713,14 @@ fn get_state(state: tauri::State<AppState>) -> StateView {
         settings,
         models,
         languages: hvoice_core::settings::SUPPORTED_LANGUAGES.to_vec(),
-        devices: recorder::input_devices(),
+        devices: devices_now(&app, &state),
         model_ready: state.model_file().is_some(),
         shortcut_error: state.shortcut_error.lock().unwrap().clone(),
         os: std::env::consts::OS,
         version: env!("CARGO_PKG_VERSION"),
         models_dir: state.paths.models.display().to_string(),
-        cpu_supported: selftest::cpu_supported(),
+        cpu_supported: speech_possible(),
+        downloading: state.download_running.lock().unwrap().clone(),
     }
 }
 
@@ -602,6 +766,14 @@ fn save_settings(app: AppHandle, settings: Settings) -> Result<(), String> {
 async fn download_model(app: AppHandle, id: String) -> Result<(), String> {
     let m = models::find(&id).ok_or("unknown model")?;
     let st = app.state::<AppState>();
+    {
+        let mut running = st.download_running.lock().unwrap();
+        if let Some(other) = running.as_ref() {
+            // Two downloads would write the same file at once.
+            return Err(format!("busy:{other}"));
+        }
+        *running = Some(id.clone());
+    }
     let cancel = Arc::new(AtomicBool::new(false));
     *st.download_cancel.lock().unwrap() = Some(cancel.clone());
     let dir = st.paths.models.clone();
@@ -610,6 +782,7 @@ async fn download_model(app: AppHandle, id: String) -> Result<(), String> {
         let _ = app2.emit("download", p);
     })
     .await;
+    *app.state::<AppState>().download_running.lock().unwrap() = None;
     let (state, error) = match &r {
         Ok(_) => ("done", None),
         Err(e) => ("error", Some(e.clone())),
@@ -622,9 +795,21 @@ async fn download_model(app: AppHandle, id: String) -> Result<(), String> {
             total: 0,
             state,
             error,
+            attempt: 0,
+            attempts: 0,
         },
     );
     r.map(|_| ())
+}
+
+/// For the first-run test on a Mac whose window shows nothing to the
+/// Accessibility API: the id of the button the window presses by itself, as a
+/// person would, set only by the test (H_VOICE_TEST_CLICK). Unset for everyone else.
+#[tauri::command]
+fn test_click() -> Option<String> {
+    std::env::var("H_VOICE_TEST_CLICK")
+        .ok()
+        .filter(|id| id.starts_with("btn-") && id.len() < 40)
 }
 
 #[tauri::command]
@@ -637,7 +822,7 @@ fn cancel_download(state: tauri::State<AppState>) {
 #[tauri::command]
 fn delete_model(state: tauri::State<AppState>, id: String) -> Result<(), String> {
     let m = models::find(&id).ok_or("unknown model")?;
-    *state.engine.lock().unwrap() = None;
+    *lock_or_reset(&state.engine) = None;
     let p = download::model_path(&state.paths.models, m);
     if p.exists() {
         std::fs::remove_file(p).map_err(|e| e.to_string())?;
@@ -680,8 +865,17 @@ async fn test_mic(app: AppHandle) -> Result<f32, String> {
         peak = peak.max(l);
         let _ = app.emit("level", l);
     }
-    let _ = st.recorder.stop();
+    if mic_test_may_stop(*st.phase.lock().unwrap()) {
+        let _ = st.recorder.stop();
+    }
     Ok(peak)
+}
+
+/// A dictation started with the shortcut during the 3-second mic test takes
+/// the microphone over. Stopping it then threw that dictation's audio away
+/// ("no audio"), so the test stops the microphone only when nothing else uses it.
+fn mic_test_may_stop(phase: Phase) -> bool {
+    phase == Phase::Idle
 }
 
 #[tauri::command]
@@ -715,7 +909,8 @@ pub fn run() {
             clear_history,
             copy_text,
             test_mic,
-            toggle_dictation
+            toggle_dictation,
+            test_click
         ])
         .setup(|app| {
             let cfg = app.path().app_config_dir()?;
@@ -747,8 +942,12 @@ pub fn run() {
                 history: Mutex::new(history),
                 paths,
                 download_cancel: Mutex::new(None),
+                download_running: Mutex::new(None),
+                devices: Arc::new(Mutex::new(Vec::new())),
+                listing_devices: Arc::new(AtomicBool::new(false)),
                 shortcut_error: Mutex::new(None),
                 checked: Mutex::new(Default::default()),
+                tray_shown: AtomicBool::new(false),
             });
             let ah = app.handle().clone();
             if let Err(e) = register_shortcut(&ah) {
@@ -774,11 +973,27 @@ pub fn run() {
             if let Some(icon) = app.default_window_icon() {
                 tray = tray.icon(icon.clone());
             }
-            tray.build(app)?;
+            // A desktop without a tray must not stop the app from starting
+            // (on Linux a missing tray library panics), and the window is then
+            // the only way in, so it is shown even when started at login.
+            let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| tray.build(app)));
+            let tray_shown = match built {
+                Ok(Ok(_)) => desktop_has_tray(),
+                Ok(Err(e)) => {
+                    eprintln!("h-voice: no tray icon: {e}");
+                    false
+                }
+                Err(_) => {
+                    eprintln!("h-voice: no tray icon: the tray library is missing");
+                    false
+                }
+            };
+            let st = app.state::<AppState>();
+            st.tray_shown.store(tray_shown, Ordering::SeqCst);
 
             let background = std::env::args().any(|a| a == "--background");
-            let st = app.state::<AppState>();
             if !background
+                || !tray_shown
                 || st.model_file().is_none()
                 || st.shortcut_error.lock().unwrap().is_some()
             {
@@ -789,13 +1004,86 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             // Closing the settings window keeps H! Voice running in the tray.
+            // With no tray icon, it goes down to the taskbar instead, so the
+            // user can still find it.
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "main" {
                     api.prevent_close();
-                    let _ = window.hide();
+                    let tray = window
+                        .app_handle()
+                        .state::<AppState>()
+                        .tray_shown
+                        .load(Ordering::SeqCst);
+                    let _ = if tray {
+                        window.hide()
+                    } else {
+                        window.minimize()
+                    };
                 }
             }
         })
         .run(tauri::generate_context!())
         .expect("error while running H! Voice");
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_mic_test_leaves_a_dictation_that_started_meanwhile_alone() {
+        use hvoice_core::session::Phase;
+        assert!(super::mic_test_may_stop(Phase::Idle));
+        for p in [Phase::Recording, Phase::HandsFree, Phase::Working] {
+            assert!(!super::mic_test_may_stop(p), "{p:?}");
+        }
+    }
+
+    #[test]
+    fn a_failed_model_check_is_tried_again_and_the_gpu_choice_counts() {
+        let cache = std::sync::Mutex::new(std::collections::HashMap::new());
+        let mut runs = 0;
+        let r = super::checked_once(&cache, ("m", false), || {
+            runs += 1;
+            Err("child stopped".to_string())
+        });
+        assert!(r.is_err());
+        // The next dictation checks again instead of failing until a restart.
+        let r = super::checked_once(&cache, ("m", false), || {
+            runs += 1;
+            Ok(false)
+        });
+        assert_eq!(r, Ok(false));
+        assert_eq!(runs, 2);
+        // A good result is remembered...
+        let r = super::checked_once(&cache, ("m", false), || panic!("checked again"));
+        assert_eq!(r, Ok(false));
+        // ...but turning the GPU on checks the GPU.
+        let r = super::checked_once(&cache, ("m", true), || Ok(true));
+        assert_eq!(r, Ok(true));
+    }
+
+    #[test]
+    fn a_panic_while_the_engine_was_held_does_not_stop_every_later_dictation() {
+        let m = std::sync::Arc::new(std::sync::Mutex::new(Some(1)));
+        let m2 = m.clone();
+        let _ = std::thread::spawn(move || {
+            let _g = m2.lock().unwrap();
+            panic!("loading the model fell over");
+        })
+        .join();
+        assert!(m.is_poisoned());
+        assert_eq!(*super::lock_or_reset(&m), None);
+        // The next dictation locks it normally and loads the model afresh.
+        assert!(!m.is_poisoned());
+        *m.lock().unwrap() = Some(2);
+        assert_eq!(*super::lock_or_reset(&m), Some(2));
+    }
+
+    #[test]
+    fn after_a_panic_the_app_still_goes_back_to_ready() {
+        let mut finished = None;
+        super::run_then(|| panic!("whisper fell over"), |ok| finished = Some(ok));
+        assert_eq!(finished, Some(false));
+        super::run_then(|| {}, |ok| finished = Some(ok));
+        assert_eq!(finished, Some(true));
+    }
 }

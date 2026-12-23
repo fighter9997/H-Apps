@@ -71,7 +71,7 @@ jobs:
                       "macOS Intel": ("*mac-x64.dmg", "dist:mac"), "Linux": ("*.AppImage", "dist:linux")}
           e = [{"app": a, "name": n, "os": o, "asset": electron[n][0], "dist": electron[n][1]}
                for a in ("H-Reframe", "H-Twins", "H-Clip") for n, osn, o in systems if wanted(a, n, osn)]
-          voice = {"Windows": "*x64-setup.exe", "macOS Apple silicon": "*aarch64.dmg"}
+          voice = {"Windows": "*x64-setup.exe", "macOS Apple silicon": "*aarch64.dmg", "macOS Intel": "*x64.dmg"}
           v = [{"name": n, "os": o, "asset": voice[n]} for n, osn, o in systems if n in voice and wanted("H-Voice", n, osn)]
           print("electron=" + json.dumps(e))
           print("voice=" + json.dumps(v))
@@ -587,14 +587,19 @@ jobs:
       - name: Windows compiler flags
         if: steps.want.outputs.go == '1' && (inputs.source || 'build') == 'build' && runner.os == 'Windows'
         run: |
-          echo "CMAKE_C_FLAGS_RELEASE=-MD -O2 -Ob2 -DNDEBUG" >> $GITHUB_ENV
-          echo "CMAKE_CXX_FLAGS_RELEASE=-MD -O2 -Ob2 -DNDEBUG -utf-8" >> $GITHUB_ENV
+          # -MT and crt-static: the C/C++ runtime goes inside the program, so a new
+          # PC without the Visual C++ runtime installed can start it (see H-Voice/.cargo).
+          echo "CMAKE_C_FLAGS_RELEASE=-MT -O2 -Ob2 -DNDEBUG" >> $GITHUB_ENV
+          echo "CMAKE_CXX_FLAGS_RELEASE=-MT -O2 -Ob2 -DNDEBUG -utf-8" >> $GITHUB_ENV
+          echo "CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded" >> $GITHUB_ENV
+          echo "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS=-C target-feature=+crt-static" >> $GITHUB_ENV
       - name: Build the installer from this branch
         if: steps.want.outputs.go == '1' && (inputs.source || 'build') == 'build'
         run: |
           extra=
-          if [ "$RUNNER_OS" != macOS ]; then
-            # Same as voice.yaml: the engine for processors without AVX2 ships next to the app.
+          if [ "$RUNNER_OS" != macOS ] || [ "$(uname -m)" = x86_64 ]; then
+            # Same as voice.yaml: the engine for processors without AVX2 ships next to the app
+            # (also on Intel Macs: a 2013 Mac Pro and some others have no AVX2).
             GGML_AVX=OFF GGML_AVX2=OFF GGML_FMA=OFF GGML_F16C=OFF GGML_BMI2=OFF GGML_SSE42=OFF GGML_AVX512=OFF GGML_AVX_VNNI=OFF \
               cargo build --release -p hvoice-cli --manifest-path H-Voice/Cargo.toml --target-dir H-Voice/target/compat
             triple=$(rustc -vV | sed -n 's/^host: //p'); ext=; [ "$RUNNER_OS" = Windows ] && ext=.exe
@@ -602,7 +607,11 @@ jobs:
             cp "H-Voice/target/compat/release/hvoice-cli$ext" "H-Voice/app/src-tauri/binaries/hvoice-engine-$triple$ext"
             extra='{"bundle":{"externalBin":["binaries/hvoice-engine"]}}'
           fi
-          (cd H-Voice/app && (npm ci || npm install) && if [ -n "$extra" ]; then npx tauri build --config "$extra"; else npx tauri build; fi)
+          # On GitHub's Macs, Spotlight sometimes holds the new disk image ("couldn't eject ...
+          # Resource busy"): indexing off, and one more try of the build.
+          if [ "$RUNNER_OS" = macOS ]; then sudo mdutil -a -i off >/dev/null 2>&1 || true; fi
+          build() { (cd H-Voice/app && (npm ci || npm install) && if [ -n "$extra" ]; then npx tauri build --config "$extra"; else npx tauri build; fi); }
+          build || { [ "$RUNNER_OS" = macOS ] && echo "::warning::dmg step failed once (runner disk busy); trying again" && sleep 20 && build; }
           find H-Voice/target/release/bundle -type f -name '${{ matrix.asset }}' -exec cp {} "$RUNNER_TEMP/inst/" \;
           ls -l "$RUNNER_TEMP/inst"
           echo "WHAT=H-Voice built from ${GITHUB_REF_NAME} $(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
@@ -635,6 +644,8 @@ jobs:
       - name: First run, model download, the line cut for 4 minutes in the middle (recorded)
         id: run
         if: steps.want.outputs.go == '1'
+        env:
+          TINY_MODEL: https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny.bin
         run: |
           mkdir -p out
           bash release-gate/firstrun/record.sh start "$PWD/out/screen-H-Voice-${RUNNER_OS}.mkv"
@@ -645,7 +656,7 @@ jobs:
             cutf="$RUNNER_TEMP/line-dead"; rm -f "$cutf"
             python release-gate/firstrun/slowproxy.py 8899 250000 "$cutf" > out/slowproxy.log 2>&1 &
             sleep 2
-            mbit=$(curl -sL -p -x http://127.0.0.1:8899 -o /dev/null -r 0-3999999 -w '%{speed_download}' "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin" | awk '{printf "%.1f", $1*8/1e6}')
+            mbit=$(curl -sL -p -x http://127.0.0.1:8899 -o /dev/null -r 0-3999999 -w '%{speed_download}' "$TINY_MODEL" | awk '{printf "%.1f", $1*8/1e6}')
             cond="Windows Server (runner), no GPU, Arabic AppData, installed into C:\\برامج تجربة, the app's line through a local proxy measured at $mbit Mbit/s, dead (no answer at all) for 4 min at 20%"
             echo "COND=$cond" >> "$GITHUB_ENV"
             export HTTPS_PROXY=http://127.0.0.1:8899 https_proxy=http://127.0.0.1:8899
@@ -654,13 +665,16 @@ jobs:
             export H_NET_CUT_S=240
             pwsh -NoProfile -File release-gate/firstrun/voice-firstrun-win.ps1 -App "$APP_EXE" -Report out/voice-firstrun.txt; code=$?
           else
-            net=release-gate/firstrun/net-mac.sh
-            if sudo bash $net on 2; then line="line to the model host measured at $(sudo bash $net measure) Mbit/s, cut for 4 min at 20%"
-              export H_NET_CUT="sudo bash $PWD/$net cut" H_NET_RESTORE="sudo bash $PWD/$net back" H_NET_CUT_S=240
-            else line="could not slow the line: full-speed internet"; fi
-            echo "COND=$(sw_vers -productName) $(sw_vers -productVersion) $(uname -m), $(sysctl -n hw.ncpu) cores, installed from the .dmg, $line" >> "$GITHUB_ENV"
+            # Same local proxy as on Windows: slowing the model hosts with pf missed the
+            # CDN addresses the app really used (a 57 MB model came down in seconds).
+            cutf="$RUNNER_TEMP/line-dead"; rm -f "$cutf"
+            python3 release-gate/firstrun/slowproxy.py 8899 250000 "$cutf" > out/slowproxy.log 2>&1 &
+            sleep 2
+            mbit=$(curl -sL -p -x http://127.0.0.1:8899 -o /dev/null -r 0-3999999 -w '%{speed_download}' "$TINY_MODEL" | awk '{printf "%.1f", $1*8/1e6}')
+            echo "COND=$(sw_vers -productName) $(sw_vers -productVersion) $(uname -m), $(sysctl -n hw.ncpu) cores, installed from the .dmg, the app's line through a local proxy measured at $mbit Mbit/s, dead (no answer at all) for 4 min at 20%" >> "$GITHUB_ENV"
+            export HTTPS_PROXY=http://127.0.0.1:8899 https_proxy=http://127.0.0.1:8899
+            export H_NET_CUT="touch '$cutf'" H_NET_RESTORE="rm -f '$cutf'" H_NET_CUT_S=240 H_SLOW_MIN_S=60
             bash release-gate/firstrun/voice-firstrun-mac.sh "$APP_BUNDLE" out/voice-firstrun.txt; code=$?
-            sudo bash $net off
           fi
           exit $code
       - name: Stop recording and report

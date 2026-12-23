@@ -21,7 +21,15 @@ pub struct ModelInfo {
     pub note_en: &'static str,
 }
 
-pub const BASE_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/";
+/// A fixed version of the model repository, so a change there never changes
+/// what a user downloads (with "main", a replaced file would fail its
+/// checksum below for everyone). CI checks each file's size and SHA-256 here.
+pub const MODEL_REV: &str = "5359861c739e955e79d9a303bcbc70fb988958b1";
+pub const BASE_URL: &str = concat!(
+    "https://huggingface.co/ggerganov/whisper.cpp/resolve/",
+    "5359861c739e955e79d9a303bcbc70fb988958b1",
+    "/"
+);
 
 // Sizes and SHA-256 of the files as downloaded from Hugging Face by CI
 // (`hvoice-cli hash`, run 2026-12-20). A download is kept only if it matches.
@@ -153,6 +161,10 @@ mod tests {
         assert_eq!(ids.len(), MODELS.len(), "ids unique");
         for m in MODELS {
             assert!(url(m).starts_with("https://huggingface.co/"));
+            assert!(
+                url(m).contains(MODEL_REV),
+                "model links stay on the fixed version"
+            );
             assert!(m.file.ends_with(".bin"));
             assert!(m.sha256.is_empty() || m.sha256.len() == 64);
             if m.bytes != 0 {

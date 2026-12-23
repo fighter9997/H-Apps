@@ -13,6 +13,8 @@ const out = process.argv[2] || 'voice-firstrun.json';
 const CUT_S = Number(process.env.H_NET_CUT_S || 240);
 const ID = process.env.H_VOICE_MODEL || 'base';
 const LIMIT_MIN = Number(process.env.H_FIRSTRUN_JOB_MIN || 40);
+// Reload the window at this share of the download (0 = never), as F5 or a WebView2 restart would.
+const RELOAD_AT = Number(process.env.H_RELOAD_AT ?? 10);
 const CODE_ERROR = /error sending request|reqwest|hyper|tcp|os error|decoding|status code|\bat .*\.rs/i;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
@@ -30,6 +32,7 @@ const report = { app: 'H! Voice', model: ID, steps: [], problems: [], messages: 
 let sid;
 let cut = null;
 let restored = false;
+let reloaded = false;
 try {
   for (let i = 0; i < 60; i++) { try { await wd('GET', '/status'); break; } catch { await sleep(1000); } }
   const t0 = Date.now();
@@ -85,6 +88,26 @@ try {
     if (st.msg && !report.messages.includes(st.msg)) report.messages.push(st.msg);
     if (/^(حذف|Remove)$/.test(st.btn)) { log('installed'); break; }
     if (st.width > best) best = st.width;
+    if (RELOAD_AT > 0 && !reloaded && st.width >= RELOAD_AT && st.width < 100) {
+      reloaded = true;
+      log(`reloading the window at ${st.width}%`);
+      await run('setTimeout(() => location.reload(), 50); return true;');
+      await sleep(3000);
+      let after = null;
+      for (let i = 0; i < 30; i++) {
+        try { after = await read(); } catch { after = null; }
+        if (after && /^(إلغاء|Cancel)$/.test(after.btn)) break;
+        await sleep(500);
+      }
+      log('after reload:', after && after.btn, after && `${after.width}%`);
+      if (!after || !/^(إلغاء|Cancel)$/.test(after.btn)) report.problems.push(`after reloading the window mid-download, it no longer showed the download (button "${after && after.btn}")`);
+      // One download at a time: the other models' Download buttons stay off.
+      const others = await run(`return [...document.querySelectorAll('[id^="btn-"]')].filter((b) => b.id !== 'btn-${ID}' && /^(تنزيل|Download)$/.test(b.textContent.trim())).map((b) => b.disabled)`);
+      if (others.some((d) => !d)) report.problems.push('another model could be downloaded at the same time');
+      report.reload = { at: st.width, after };
+      lastChange = Date.now();
+      continue;
+    }
     if (!cut && process.env.H_NET_CUT && st.width >= 20) { hook('H_NET_CUT'); cut = Date.now(); log(`network cut at ${st.width}%`); }
     if (cut && !restored && Date.now() - cut > CUT_S * 1000) { hook('H_NET_RESTORE'); restored = true; lastChange = Date.now(); log('network back'); }
     // Stopped with a message and the button says Download again: a person presses it again.

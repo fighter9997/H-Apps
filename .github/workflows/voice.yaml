@@ -9,6 +9,7 @@ on:
     paths: ["H-Voice/**", ".github/workflows/voice.yaml"]
   pull_request:
     paths: ["H-Voice/**", ".github/workflows/voice.yaml"]
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -22,7 +23,7 @@ env:
   CARGO_TERM_COLOR: always
   # Build whisper.cpp for any CPU from about 2013 on (AVX2), not just the CI machine.
   GGML_NATIVE: "OFF"
-  MODEL_BASE: https://huggingface.co/ggerganov/whisper.cpp/resolve/main
+  MODEL_BASE: https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1
 
 jobs:
   unit:
@@ -47,6 +48,28 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - name: The model links give the files the app expects
+        # Every model in models.rs, at its fixed version: size and SHA-256 as
+        # Hugging Face reports them must match, or users would get a checksum error.
+        run: |
+          python3 - <<'PY'
+          import re, subprocess, sys
+          src = open("H-Voice/crates/core/src/models.rs").read()
+          rev = re.search(r'MODEL_REV: &str = "([0-9a-f]{40})"', src).group(1)
+          base = "".join(re.search(r'BASE_URL: &str = concat!\((.*?)\);', src, re.S).group(1).split('"')[1::2])
+          assert rev in base, f"BASE_URL {base} is not at MODEL_REV {rev}"
+          bad = 0
+          for f, n, h in re.findall(r'file: "([^"]+)",.*?bytes: ([0-9_]+),\s*sha256: "([0-9a-f]*)"', src, re.S):
+              head = subprocess.run(["curl", "-sSI", "--max-time", "60", base + f], capture_output=True, text=True).stdout.lower()
+              etag = re.search(r'^x-linked-etag: "?([0-9a-f]+)"?', head, re.M)
+              size = re.search(r'^x-linked-size: (\d+)', head, re.M)
+              got = (etag.group(1) if etag else None, int(size.group(1)) if size else None)
+              ok = got == (h, int(n.replace("_", "")))
+              print(("ok  " if ok else "BAD ") + f, got)
+              if not ok:
+                  print(f"::error::{f} at {rev}: expected {h} {n}, Hugging Face says {got}"); bad = 1
+          sys.exit(bad)
+          PY
       - name: Real speech from FLEURS (Arabic and English)
         run: |
           python3 H-Voice/tools/ci/fleurs.py ar_eg data/ar 30
@@ -130,15 +153,29 @@ jobs:
         if: always()
         with: { name: "voice-accuracy-${{ matrix.model }}", path: results, retention-days: 14 }
 
+  systems:
+    # Which systems to build on. A push to another branch whose message says
+    # [skip apple silicon] leaves out the Apple silicon Mac, for when GitHub's
+    # Macs are busy; main always builds all three.
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+    steps:
+      - id: m
+        env:
+          MSG: ${{ github.event.head_commit.message }}
+        run: |
+          all='[{"os":"windows-latest","name":"windows"},{"os":"macos-latest","name":"macos-arm64"},{"os":"macos-15-intel","name":"macos-x64"},{"os":"ubuntu-22.04","name":"linux"}]'
+          if [ "$GITHUB_REF" != refs/heads/main ] && printf '%s' "$MSG" | grep -qi '\[skip apple silicon\]'; then
+            all='[{"os":"windows-latest","name":"windows"},{"os":"macos-15-intel","name":"macos-x64"},{"os":"ubuntu-22.04","name":"linux"}]'
+          fi
+          echo "matrix={\"include\":$all}" >> "$GITHUB_OUTPUT"
+
   build:
-    needs: [unit, data]
+    needs: [unit, data, systems]
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - { os: windows-latest, name: windows }
-          - { os: macos-latest, name: macos-arm64 }
-          - { os: ubuntu-22.04, name: linux }
+      matrix: ${{ fromJSON(needs.systems.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
@@ -158,19 +195,58 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: |
-          echo "CMAKE_C_FLAGS_RELEASE=-MD -O2 -Ob2 -DNDEBUG" >> $GITHUB_ENV
-          echo "CMAKE_CXX_FLAGS_RELEASE=-MD -O2 -Ob2 -DNDEBUG -utf-8" >> $GITHUB_ENV
+          # -MT and crt-static: the C/C++ runtime goes inside the program, so a new
+          # PC without the Visual C++ runtime installed can start it (see H-Voice/.cargo).
+          echo "CMAKE_C_FLAGS_RELEASE=-MT -O2 -Ob2 -DNDEBUG" >> $GITHUB_ENV
+          echo "CMAKE_CXX_FLAGS_RELEASE=-MT -O2 -Ob2 -DNDEBUG -utf-8" >> $GITHUB_ENV
+          echo "CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded" >> $GITHUB_ENV
+          echo "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS=-C target-feature=+crt-static" >> $GITHUB_ENV
+      - name: Engine for processors without AVX2 (Windows, Linux, Intel Mac)
+        # The app's own engine needs AVX2. Cheap laptops (Celeron, Pentium
+        # Silver, older Core) don't have it, so the installer also carries
+        # the engine built for any 64-bit processor; the app runs it as a
+        # child process only on those computers (hvoice_core::serve).
+        if: runner.os != 'macOS' || runner.arch == 'X64'
+        shell: bash
+        env: { GGML_AVX: "OFF", GGML_AVX2: "OFF", GGML_FMA: "OFF", GGML_F16C: "OFF", GGML_BMI2: "OFF", GGML_SSE42: "OFF", GGML_AVX512: "OFF", GGML_AVX_VNNI: "OFF" }
+        run: |
+          cargo build --release -p hvoice-cli --manifest-path H-Voice/Cargo.toml --target-dir H-Voice/target/compat
+          triple=$(rustc -vV | sed -n 's/^host: //p'); ext=; [ "$RUNNER_OS" = Windows ] && ext=.exe
+          mkdir -p H-Voice/app/src-tauri/binaries
+          cp "H-Voice/target/compat/release/hvoice-cli$ext" "H-Voice/app/src-tauri/binaries/hvoice-engine-$triple$ext"
+          echo 'TAURI_EXTRA={"bundle":{"externalBin":["binaries/hvoice-engine"]}}' >> "$GITHUB_ENV"
       - name: Build installers
         working-directory: H-Voice/app
         shell: bash
         run: |
           npm ci || npm install
-          npx tauri build
+          # On GitHub's Macs, Spotlight sometimes holds the new disk image so the .dmg step
+          # fails with "couldn't eject ... Resource busy". Indexing off, and one more try.
+          if [ "$RUNNER_OS" = macOS ]; then sudo mdutil -a -i off >/dev/null 2>&1 || true; fi
+          build() { if [ -n "$TAURI_EXTRA" ]; then npx tauri build --config "$TAURI_EXTRA"; else npx tauri build; fi; }
+          build || { [ "$RUNNER_OS" = macOS ] && echo "::warning::dmg step failed once (runner disk busy); trying again" && sleep 20 && build; }
+      - name: The programs need no Visual C++ runtime (Windows)
+        # A new PC often has none; a program that needs vcruntime140.dll or
+        # msvcp140.dll would not start there. The Universal CRT
+        # (api-ms-win-crt-*, ucrtbase) is part of Windows 10 and 11 itself.
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $db = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -First 1
+          $bad = 0
+          foreach ($f in @(Get-Item "H-Voice/target/release/h-voice.exe") + @(Get-ChildItem "H-Voice/app/src-tauri/binaries/*.exe")) {
+            $deps = & $db.FullName /nologo /dependents $f.FullName | Where-Object { $_ -match '\.dll\s*$' } | ForEach-Object { $_.Trim() }
+            "$($f.Name): $($deps -join ', ')"
+            $need = $deps | Where-Object { $_ -match '^(vcruntime|msvcp|concrt|vccorlib)' }
+            if ($need) { "::error::$($f.Name) needs $($need -join ', ')"; $bad = 1 }
+          }
+          exit $bad
       - name: Collect installers
         shell: bash
         run: |
           mkdir -p out
-          find H-Voice/target/release/bundle -type f \( -name "*.exe" -o -name "*.msi" -o -name "*.dmg" -o -name "*.deb" -o -name "*.AppImage" \) ! -name "linuxdeploy*" -exec cp {} out/ \;
+          find H-Voice/target/release/bundle -type f \( -name "*.exe" -o -name "*.dmg" -o -name "*.deb" -o -name "*.AppImage" \) ! -name "linuxdeploy*" -exec cp {} out/ \;
           ls -la out
       - uses: actions/upload-artifact@v4
         with: { name: "H-Voice-${{ matrix.name }}", path: out, retention-days: 7 }
@@ -189,6 +265,18 @@ jobs:
           $en = (Get-ChildItem data/en -Filter *.wav | Select-Object -First 1).FullName
           $ar = (Get-ChildItem data/ar -Filter *.wav | Select-Object -First 1).FullName
           ./H-Voice/tools/ci/smoke_windows.ps1 -Installer $inst.FullName -Model (Resolve-Path models/ggml-small-q5_1.bin) -WavEn $en -WavAr $ar -Out "$PWD/smoke"
+      - name: The microphone can be asked for (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          mnt=$(mktemp -d); hdiutil attach -nobrowse -readonly -mountpoint "$mnt" out/*.dmg >/dev/null
+          app=$(ls -d "$mnt"/*.app | head -1)
+          plutil -extract NSMicrophoneUsageDescription raw "$app/Contents/Info.plist" || { echo "::error::Info.plist has no microphone text, so macOS never asks for the mic"; exit 1; }
+          flags=$(codesign -dv "$app" 2>&1 | grep -o 'flags=[^ ]*' || true); echo "signature $flags"
+          if echo "$flags" | grep -q runtime; then
+            codesign -d --entitlements - --xml "$app" 2>/dev/null | grep -q com.apple.security.device.audio-input \
+              || { echo "::error::hardened runtime without the microphone entitlement: macOS would give the app silence"; exit 1; }
+          fi
+          hdiutil detach "$mnt" >/dev/null
       - name: Smoke test (macOS)
         if: runner.os == 'macOS'
         run: |
@@ -206,7 +294,19 @@ jobs:
             out/H*.AppImage --self-test "$@" --out smoke/$n.json; echo "$n: $(cat smoke/$n.json)"
           done
           grep -q '"ok": true' smoke/en.json && grep -q '"language": "ar"' smoke/ar.json
+          # The engine for processors without AVX2 ships next to the app.
+          grep -q '"compat_engine": "/' smoke/info.json
+          H_VOICE_TEST_OLD_CPU=1 out/H*.AppImage --self-test transcribe --model models/ggml-small-q5_1.bin --wav $en --lang auto --out smoke/old-cpu.json; cat smoke/old-cpu.json
+          grep -q '"engine": "any processor' smoke/old-cpu.json && grep -q '"ok": true' smoke/old-cpu.json
           sudo dpkg -i out/*.deb && /usr/bin/h-voice --self-test info --out smoke/deb.json && cat smoke/deb.json
+          grep -q '"compat_engine": "/usr/bin/hvoice-engine"' smoke/deb.json
+          # A long dictation (about two minutes, the app's default limit) must come back whole.
+          for l in en ar; do
+            python3 H-Voice/tools/ci/long_dictation.py make data/$l/manifest.tsv data/$l smoke/long-$l.wav smoke/long-$l.txt 110
+            H_VOICE_DEBUG_PIECES=1 out/H*.AppImage --self-test transcribe --model models/ggml-small-q5_1.bin --wav smoke/long-$l.wav --lang $l --out smoke/long-$l.json
+          done
+          python3 H-Voice/tools/ci/long_dictation.py check smoke/long-en.txt smoke/long-en.json
+          python3 H-Voice/tools/ci/long_dictation.py check smoke/long-ar.txt smoke/long-ar.json 0.5 0.25 0.35
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "smoke-${{ matrix.name }}", path: smoke, retention-days: 7 }
@@ -279,7 +379,7 @@ jobs:
       - name: Default model
         run: mkdir -p models && ([ -f models/ggml-large-v3-turbo-q5_0.bin ] || curl -sSfL -o models/ggml-large-v3-turbo-q5_0.bin "$MODEL_BASE/ggml-large-v3-turbo-q5_0.bin")
       - name: Desktop test tools
-        run: sudo apt-get update && sudo apt-get install -y xvfb xdotool pulseaudio pulseaudio-utils python3-tk imagemagick libwebkit2gtk-4.1-0 libayatana-appindicator3-1 libxdo3
+        run: sudo apt-get update && sudo apt-get install -y xvfb xdotool pulseaudio pulseaudio-utils python3-tk imagemagick libwebkit2gtk-4.1-0 libayatana-appindicator3-1 libxdo3 x11-xkb-utils
       - name: Install the .deb and run the end-to-end test
         run: |
           sudo dpkg -i out/*.deb
@@ -315,10 +415,10 @@ jobs:
           version=$(jq -r .version H-Voice/app/src-tauri/tauri.conf.json)
           mkdir -p out
           # File names without spaces or "!", so the download links stay clean.
-          find "$ART" -type f \( -name '*-setup.exe' -o -name '*.msi' -o -name '*.dmg' -o -name '*.deb' -o -name '*.AppImage' \) \
+          find "$ART" -type f \( -name '*-setup.exe' -o -name '*.dmg' -o -name '*.deb' -o -name '*.AppImage' \) \
             | while read -r f; do b=$(basename "$f"); cp "$f" "out/${b//H! Voice/H-Voice}"; done
           ls -l out
-          for pat in '*x64-setup.exe' '*.msi' '*aarch64.dmg' '*.deb' '*.AppImage'; do
+          for pat in '*x64-setup.exe' '*aarch64.dmg' '*x64.dmg' '*.deb' '*.AppImage'; do
             ls out/$pat >/dev/null 2>&1 || { echo "Missing installer: $pat"; exit 1; }
           done
           title="H! Voice $version"
@@ -335,6 +435,7 @@ jobs:
 
           - **ويندوز:** ملف `x64-setup.exe`. إذا طلع تحذير SmartScreen اضغط More info ثم Run anyway.
           - **ماك (M1 وما بعدها):** ملف `aarch64.dmg`. أول مرة: System Settings ثم Privacy & Security ثم Open Anyway، وبعدين اسمحله بالمايك وبـ Accessibility حتى يگدر يكتب.
+          - **ماك Intel (قبل 2020):** ملف `x64.dmg`، ونفس الخطوات.
           - **لينكس:** ملف `.deb` أو `.AppImage` (سوّيله `chmod +x`).
 
           أول تشغيل ينزل نموذج الكلام مرة وحدة، وبعدها يشتغل بدون إنترنت.
@@ -342,6 +443,10 @@ jobs:
           Speak in any app: hold the shortcut, talk, let go, and the text is typed. Arabic (including Iraqi) and English. Free, no account, no ads, and your voice never leaves your computer. The app isn't signed with a paid certificate, so Windows and macOS ask you to confirm the first time.
           NOTES
           sed -i 's/^          //' notes.md
+          # What changed in this version, when release-notes/<version>.md says.
+          if [ -f "H-Voice/release-notes/$version.md" ]; then
+            { cat "H-Voice/release-notes/$version.md"; echo; cat notes.md; } > notes2.md && mv notes2.md notes.md
+          fi
           # GitHub refuses a release on an older commit once main has moved on, so
           # use main's newest commit when H-Voice is the same there.
           git fetch -q origin main

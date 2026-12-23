@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "H! Voice",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "identifier": "app.h-apps.voice",
   "build": {
     "frontendDist": "../src"
@@ -50,7 +50,6 @@
     "active": true,
     "targets": [
       "nsis",
-      "msi",
       "dmg",
       "app",
       "deb",
@@ -68,6 +67,10 @@
     "category": "Productivity",
     "shortDescription": "Free offline voice typing",
     "longDescription": "Speak and H! Voice types for you in any app. Arabic and English, fully offline, free, no account.",
+    "windows": {
+      "webviewInstallMode": { "type": "embedBootstrapper", "silent": true },
+      "nsis": { "installMode": "currentUser" }
+    },
     "linux": {
       "deb": {
         "depends": [
@@ -77,7 +80,8 @@
     },
     "macOS": {
       "minimumSystemVersion": "11.0",
-      "signingIdentity": "-"
+      "signingIdentity": "-",
+      "entitlements": "Entitlements.plist"
     }
   }
 }
