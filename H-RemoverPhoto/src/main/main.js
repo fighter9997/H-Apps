@@ -54,7 +54,8 @@ function createWindow() {
     backgroundColor: '#0B0C10',
     icon: path.join(here, '..', '..', 'resources', 'icon.png'),
     titleBarStyle: 'hidden',
-    ...(mac ? { trafficLightPosition: { x: 14, y: 13 } } : { titleBarOverlay: { color: '#00000000', symbolColor: '#B7B1A6', height: 39 } }),
+    // The bar leaves room for the window's own buttons, on the right too where the Mac speaks Arabic.
+    ...(mac ? { trafficLightPosition: { x: 14, y: 13 }, titleBarOverlay: true } : { titleBarOverlay: { color: '#00000000', symbolColor: '#B7B1A6', height: 39 } }),
     webPreferences: {
       preload: path.join(here, 'preload.cjs'),
       additionalArguments: [`--h-start=${JSON.stringify(start)}`],

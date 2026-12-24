@@ -14,6 +14,18 @@ test('cut out, backgrounds, sizes and formats, from and to Arabic file names', a
   const { page, app } = me;
   await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
   await expect(page.locator('#pick')).toHaveText('اختر صورة');
+  // The window's own buttons sit beside the bar, never on top of its words: on an Arabic Mac they are on the right.
+  const bar = await page.evaluate(() => {
+    const o = navigator.windowControlsOverlay, a = o.getTitlebarAreaRect(), side = (q) => { const r = document.querySelector(q).getBoundingClientRect(); return [r.left, r.right]; };
+    return { visible: o.visible, area: [a.left, a.right], logo: side('.titlebar img'), language: side('#lang'), width: innerWidth };
+  });
+  console.log('bar', JSON.stringify(bar));
+  if (process.platform !== 'linux') expect(bar.visible).toBe(true);
+  if (bar.visible) {
+    expect(bar.area[1] - bar.area[0]).toBeLessThan(bar.width - 50);
+    expect(bar.logo[0]).toBeGreaterThanOrEqual(bar.area[0]);
+    expect(bar.language[1]).toBeLessThanOrEqual(bar.area[1]);
+  }
   expect(await page.evaluate(() => crossOriginIsolated), 'the AI can use several cores').toBe(true);
   await me.pick(photo(dir, 'horse.jpg', 'حصاني الجميل.jpg'));
   await me.ready();

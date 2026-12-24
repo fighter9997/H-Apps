@@ -42,7 +42,6 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 
 /* The title bar is ours; the system draws its own window buttons on it. */
 .titlebar { position: fixed; z-index: 9; top: 0; left: env(titlebar-area-x, 0); width: env(titlebar-area-width, 100%); height: var(--bar); display: flex; align-items: center; gap: 10px; padding: 0 10px 0 16px; font-size: 13px; color: var(--platinum); -webkit-app-region: drag; app-region: drag; }
-.mac .titlebar { padding-left: 84px; }
 .titlebar button, .titlebar select { app-region: no-drag; -webkit-app-region: no-drag; height: 28px; padding: 0 10px; border-radius: 7px; border: 0; background: none; color: var(--platinum); }
 .titlebar button:hover, .titlebar select:hover { background: var(--carbon-4); color: var(--ivory); }
 .titlebar option { background: var(--carbon-3); color: var(--ivory); }
