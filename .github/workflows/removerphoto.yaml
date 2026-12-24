@@ -1,27 +1,35 @@
 name: H! RemoverPhoto
 
-# Temporary: shows what the Mac's real Safari does with the first photo.
+# Temporary: does one thread avoid the crash in Safari's engine?
 on:
   push:
     branches: [h-removerphoto]
 permissions:
   contents: read
 concurrency:
-  group: removerphoto-real
+  group: removerphoto-linux
   cancel-in-progress: true
 defaults:
   run:
     working-directory: H-RemoverPhoto
     shell: bash
 jobs:
-  look:
-    runs-on: macos-latest
-    timeout-minutes: 6
+  try:
+    name: ${{ matrix.way }}-${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        way: [now, one]
+        part: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: "22" }
-      - run: sudo safaridriver --enable; mkdir -p /tmp/shots; node test/look.mjs
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with: { name: shots, path: /tmp/shots }
+        with: { node-version: "22", cache: npm, cache-dependency-path: H-RemoverPhoto/package-lock.json }
+      - run: npm ci && npx playwright-core install --with-deps webkit
+      - run: |
+          if [ ${{ matrix.way }} = one ]; then sed -i 's/Math.max(1, Math.min(4, cores - 1))/1/' web/js/worker.js; fi
+          git diff | grep '^[+-]' || true
+      - env: { BROWSER: webkit, REPEAT: 25 }
+        run: npm run e2e -- "nothing leaves"
