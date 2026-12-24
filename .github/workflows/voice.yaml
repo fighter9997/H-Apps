@@ -31,7 +31,7 @@ jobs:
     timeout-minutes: 40
     defaults: { run: { working-directory: H-Voice } }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with: { components: "clippy, rustfmt" }
       - uses: Swatinem/rust-cache@v2
@@ -47,7 +47,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: The model links give the files the app expects
         # Every model in models.rs, at its fixed version: size and SHA-256 as
         # Hugging Face reports them must match, or users would get a checksum error.
@@ -80,7 +80,7 @@ jobs:
           curl -sSfL -o kareem.onnx https://huggingface.co/rhasspy/piper-voices/resolve/main/ar/ar_JO/kareem/medium/ar_JO-kareem-medium.onnx
           curl -sSfL -o kareem.onnx.json https://huggingface.co/rhasspy/piper-voices/resolve/main/ar/ar_JO/kareem/medium/ar_JO-kareem-medium.onnx.json
           python3 H-Voice/tools/ci/iraqi_tts.py kareem.onnx data/iq
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: { name: voice-test-audio, path: data, retention-days: 7 }
 
   accuracy:
@@ -92,13 +92,13 @@ jobs:
       matrix:
         model: [turbo, small, base]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with: { workspaces: "H-Voice -> target", key: cli }
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: { name: voice-test-audio, path: data }
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with: { path: models, key: whisper-models-v1 }
       - name: Models
         run: |
@@ -149,7 +149,7 @@ jobs:
           echo '### Accuracy, ${{ matrix.model }} (lower WER is better)' >> $GITHUB_STEP_SUMMARY
           python3 H-Voice/tools/ci/summarize.py results/*.json >> $GITHUB_STEP_SUMMARY
           cat $GITHUB_STEP_SUMMARY
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: { name: "voice-accuracy-${{ matrix.model }}", path: results, retention-days: 14 }
 
@@ -179,11 +179,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with: { workspaces: "H-Voice -> target", key: "build-${{ matrix.name }}-o2" }
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with: { node-version: 22 }
       - name: Linux libraries
         if: runner.os == 'Linux'
@@ -249,11 +249,11 @@ jobs:
           # rw.*.dmg is what a failed try of the dmg step leaves; never a build file.
           find H-Voice/target/release/bundle -type f \( -name "*.exe" -o -name "*.dmg" -o -name "*.deb" -o -name "*.AppImage" \) ! -name "linuxdeploy*" ! -name "rw.*" -exec cp {} out/ \;
           ls -la out
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: { name: "H-Voice-${{ matrix.name }}", path: out, retention-days: 7 }
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: { name: voice-test-audio, path: data }
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with: { path: models, key: whisper-small-v1 }
       - name: Model for smoke test
         shell: bash
@@ -309,7 +309,7 @@ jobs:
           done
           python3 H-Voice/tools/ci/long_dictation.py check smoke/long-en.txt smoke/long-en.json
           python3 H-Voice/tools/ci/long_dictation.py check smoke/long-ar.txt smoke/long-ar.json 0.5 0.25 0.35
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: { name: "smoke-${{ matrix.name }}", path: smoke, retention-days: 7 }
 
@@ -320,11 +320,11 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: { name: voice-test-audio, path: data }
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with: { path: models, key: whisper-small-v1 }
       - name: Model
         shell: bash
@@ -371,12 +371,12 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with: { name: H-Voice-linux, path: out }
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: { name: voice-test-audio, path: data }
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with: { path: models, key: whisper-turbo-v1 }
       - name: Default model
         run: mkdir -p models && ([ -f models/ggml-large-v3-turbo-q5_0.bin ] || curl -sSfL -o models/ggml-large-v3-turbo-q5_0.bin "$MODEL_BASE/ggml-large-v3-turbo-q5_0.bin")
@@ -389,7 +389,7 @@ jobs:
           words=$(python3 -c "import sys,re;t=open('data/en/manifest.tsv',encoding='utf-8').readline().split('\t')[1];print(','.join(w for w in re.findall(r'[a-z]{4,}',t.lower())[:6]))")
           echo "expected words: $words"
           bash H-Voice/tools/ci/e2e_linux.sh /usr/bin/h-voice "$PWD/models/ggml-large-v3-turbo-q5_0.bin" "$en" "$words" "$PWD/e2e"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: { name: e2e-linux, path: e2e, retention-days: 7 }
 
@@ -403,9 +403,9 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { fetch-depth: 0 }
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: H-Voice-*
           path: ${{ runner.temp }}/artifacts
