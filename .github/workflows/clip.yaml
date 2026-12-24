@@ -39,7 +39,7 @@ jobs:
     name: Model checksums
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Compare size and SHA-256 with models.js
         run: |
           node -e 'const {MODELS}=require("./H-Clip/src/core/models.js"); for (const [id,m] of Object.entries(MODELS)) if (m.url.startsWith("https://huggingface.co/")) console.log(id, m.url, m.size, m.sha256)' > /tmp/models.txt
@@ -70,10 +70,10 @@ jobs:
           - { name: macOS Apple silicon, os: macos-15, key: darwin-arm64 }
           - { name: macOS Intel, os: macos-15-intel, key: darwin-x64 }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Reuse a build of the same engine versions
         id: cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: H-Clip/engines/${{ matrix.key }}
           key: engines-${{ matrix.key }}-${{ env.WHISPER_TAG }}-${{ env.LLAMA_TAG }}-${{ hashFiles('H-Clip/tools/build-engines.sh') }}
@@ -97,7 +97,7 @@ jobs:
           "$l" --version
           du -sh engines/${{ matrix.key }}/*
           if [ "$RUNNER_OS" = macOS ]; then file "$w" "$l"; fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: engines-${{ matrix.key }}
           path: H-Clip/engines/${{ matrix.key }}
@@ -145,15 +145,15 @@ jobs:
       run:
         working-directory: H-Clip
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           name: engines-${{ matrix.key }}
           path: H-Clip/engines/${{ matrix.key }}
       - name: Engines are runnable
         shell: bash
         run: chmod +x engines/${{ matrix.key }}/*/whisper-cli* engines/${{ matrix.key }}/*/llama-server* || true
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
@@ -223,7 +223,7 @@ jobs:
             codesign -dv "$w" 2>&1 | head -3 || true
           fi
       - name: Keep the installers
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: H-Clip-${{ matrix.name }}
           path: |
@@ -235,7 +235,7 @@ jobs:
           retention-days: 30
       - name: Keep test screenshots and failures
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: H-Clip-tests-${{ matrix.name }}
           path: H-Clip/e2e-results
@@ -253,8 +253,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           pattern: H-Clip-*
           path: ${{ runner.temp }}/artifacts
