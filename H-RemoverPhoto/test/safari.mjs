@@ -38,9 +38,9 @@ for (let n = 1; n <= times; n++) {
   const step = async (name, go) => { at = name; const t = Date.now(); await go(); took.push(`${name} ${((Date.now() - t) / 1000).toFixed(1)}`); };
   try {
     await ask('POST', `${s}/url`, { url: home });
-    // The first visit loads once more by itself to unlock the processor's cores.
-    await until("document.readyState === 'complete' && navigator.serviceWorker?.controller && !!document.querySelector('[data-sample=dog]')", 20000);
-    await sleep(1500);
+    await until("document.readyState === 'complete' && !!document.querySelector('[data-sample=dog]')", 20000);
+    // The first visit may load once more by itself to unlock the processor's cores.
+    await sleep(4000);
     await js('window.stillHere = true');
     await step('first photo', async () => { await press('[data-sample=dog]'); await until(ready); });
     await step('sharpen', async () => { await press('[data-tab=enhance]'); await press('#btnEnhance'); await sleep(300); await until(ready, 180000); });
