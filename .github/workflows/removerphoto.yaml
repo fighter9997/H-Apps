@@ -1,69 +1,35 @@
 name: H! RemoverPhoto
 
-# Tests H! RemoverPhoto in Chrome on Windows, macOS and Linux, in Safari's
-# engine and in Firefox. Nothing is published.
-
+# Temporary: finds why the page sometimes closes in Safari's engine.
 on:
   push:
-    branches: [main, h-removerphoto]
-    paths: ["H-RemoverPhoto/**", ".github/workflows/removerphoto.yaml"]
-  pull_request:
-    paths: ["H-RemoverPhoto/**", ".github/workflows/removerphoto.yaml"]
-  workflow_dispatch:
-
+    branches: [h-removerphoto]
 permissions:
   contents: read
-
-concurrency:
-  group: removerphoto-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 defaults:
   run:
     working-directory: H-RemoverPhoto
-
+    shell: bash
 jobs:
-  test:
-    name: ${{ matrix.browser || 'chrome' }} on ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+  try:
+    name: ${{ matrix.way }}
+    runs-on: macos-latest
+    timeout-minutes: 14
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            chrome: /usr/bin/google-chrome
-          - os: windows-latest
-            chrome: C:\Program Files\Google\Chrome\Application\chrome.exe
-          - os: macos-latest
-            chrome: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
-          # Safari's engine (every browser on an iPhone uses it) and Firefox.
-          - os: macos-latest
-            browser: webkit
-          - os: ubuntu-latest
-            browser: firefox
+        way: [now, one]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: H-RemoverPhoto/package-lock.json
-      - run: npm ci
-      - name: Unit tests
-        run: npm test
-      - name: Get the browser
-        if: matrix.browser
-        run: npx playwright-core install --with-deps ${{ matrix.browser }}
-      - name: App tests in the browser
-        env:
-          BROWSER: ${{ matrix.browser }}
-          CHROME: ${{ matrix.chrome }}
-        run: npm run e2e
-      - name: Sharpen and stop, five more times
-        if: always()
-        env:
-          BROWSER: ${{ matrix.browser }}
-          CHROME: ${{ matrix.chrome }}
-          REPEAT: 5
-        run: npm run e2e -- sharpen
+        with: { node-version: "22", cache: npm, cache-dependency-path: H-RemoverPhoto/package-lock.json }
+      - run: npm ci && npx playwright-core install webkit
+      - run: |
+          case ${{ matrix.way }} in one) sed -i '' 's/Math.max(1, Math.min(4, cores - 1))/1/' web/js/worker.js;; esac
+          git diff --stat
+      - env: { BROWSER: webkit, REPEAT: 12 }
+        run: npm run e2e -- sharpen "nothing leaves"
+      - if: always()
+        run: |
+          ls -la ~/Library/Logs/DiagnosticReports/ || true
+          for f in $(ls -t ~/Library/Logs/DiagnosticReports/*WebContent* 2>/dev/null | head -2); do echo "== $f"; head -c 6000 "$f"; done
