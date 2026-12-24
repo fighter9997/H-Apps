@@ -11,7 +11,8 @@ name: H! release gate
 # For H-Twins it runs twins.yaml the same way, with real photos.
 # For H-Clip it runs clip.yaml: speech engines built per system, unit, real
 # speech and app tests (with accessibility checks), then the installers.
-# For H-Reframe, H-Twins, H-Clip and H-Voice it also runs firstrun.yaml: a new
+# For H-RemoverPhoto it runs removerphoto.yaml: unit and app tests, then the installers.
+# For H-Reframe, H-Twins, H-Clip, H-RemoverPhoto and H-Voice it also runs firstrun.yaml: a new
 # user's first run from the real installer on a weak computer (no GPU, 2 cores,
 # Arabic names, slow internet cut in the middle), with the screen recorded.
 # The verdict job passes only when every part passed. Nothing is published:
@@ -23,7 +24,7 @@ on:
       app:
         description: "App to check"
         type: choice
-        options: [H-Plainsy, H-Reframe, H-Twins, H-Clip, H-Voice]
+        options: [H-Plainsy, H-Reframe, H-Twins, H-Clip, H-RemoverPhoto, H-Voice]
         default: H-Plainsy
 
 permissions:
@@ -56,6 +57,10 @@ jobs:
     if: inputs.app == 'H-Clip'
     uses: ./.github/workflows/clip.yaml
 
+  removerphoto:
+    if: inputs.app == 'H-RemoverPhoto'
+    uses: ./.github/workflows/removerphoto.yaml
+
   voice:
     if: inputs.app == 'H-Voice'
     uses: ./.github/workflows/voice.yaml
@@ -69,7 +74,7 @@ jobs:
 
   verdict:
     if: always()
-    needs: [plainsy-build-and-web, plainsy-devices, reframe, twins, clip, voice, first-run]
+    needs: [plainsy-build-and-web, plainsy-devices, reframe, twins, clip, removerphoto, voice, first-run]
     runs-on: ubuntu-24.04
     steps:
       - name: Decide
@@ -79,6 +84,7 @@ jobs:
           REFRAME: ${{ needs.reframe.result }}
           TWINS: ${{ needs.twins.result }}
           CLIP: ${{ needs.clip.result }}
+          REMOVERPHOTO: ${{ needs.removerphoto.result }}
           VOICE: ${{ needs.voice.result }}
           FIRST: ${{ needs['first-run'].result }}
           APP: ${{ inputs.app }}
@@ -93,6 +99,9 @@ jobs:
           elif [ "$APP" = H-Twins ]; then
             echo "- Tests and installers on Linux, Windows, macOS Apple silicon and Intel: $TWINS" >> "$GITHUB_STEP_SUMMARY"
             ok=$([ "$TWINS" = success ] && echo yes || echo no)
+          elif [ "$APP" = H-RemoverPhoto ]; then
+            echo "- Tests and installers on Linux, Windows, macOS Apple silicon and Intel: $REMOVERPHOTO" >> "$GITHUB_STEP_SUMMARY"
+            ok=$([ "$REMOVERPHOTO" = success ] && echo yes || echo no)
           elif [ "$APP" = H-Reframe ]; then
             echo "- Tests and installers on Linux, Windows, macOS Apple silicon and Intel: $REFRAME" >> "$GITHUB_STEP_SUMMARY"
             ok=$([ "$REFRAME" = success ] && echo yes || echo no)

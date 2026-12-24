@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; img-src 'self' blob: data:; font-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' blob:; form-action 'none'; base-uri 'none'">
+<title>H! RemoverPhoto</title>
+<link rel="stylesheet" href="app.css">
+<script type="module" src="js/app.js"></script>
+</head>
+<body data-screen="home">
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M8 5 4 9l4 4M4 9h10a6 6 0 0 1 0 12h-3"/></symbol>
+    <symbol id="i-redo" viewBox="0 0 24 24"><path d="m16 5 4 4-4 4M20 9H10a6 6 0 0 0 0 12h3"/></symbol>
+    <symbol id="i-compare" viewBox="0 0 24 24"><path d="M12 4v16M9 6.500H4v11h5M15 6.500h5v11h-5"/></symbol>
+    <symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
+    <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></symbol>
+    <symbol id="i-bg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.500"/><path d="M12 3.500v17M12 8l6-4M12 13.500l8-5M12 19l8.500-5.500"/></symbol>
+    <symbol id="i-brush" viewBox="0 0 24 24"><path d="M20 4 10.500 13.500M9 13a3.500 3.500 0 0 0-3.500 3.500c0 2-1.500 3-2.500 3 1.500 1.500 8.500 2 9.500-3A3.500 3.500 0 0 0 9 13Z"/></symbol>
+    <symbol id="i-erase" viewBox="0 0 24 24"><path d="m14 5 5.500 5.500L11 19H7l-3-3a1.500 1.500 0 0 1 0-2ZM9.500 9.500 15 15M11 19h9"/></symbol>
+    <symbol id="i-sharp" viewBox="0 0 24 24"><path d="M12 3.500c.6 4.900 3.600 7.900 8.500 8.500-4.900.6-7.900 3.600-8.500 8.500-.6-4.900-3.600-7.900-8.500-8.500 4.900-.6 7.900-3.600 8.500-8.500Z"/></symbol>
+    <symbol id="i-size" viewBox="0 0 24 24"><path d="M7 2v15h15M2 7h15v15"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-again" viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.300-5.200M19 3.500V8h-4.500"/></symbol>
+    <symbol id="i-drag" viewBox="0 0 24 24"><path d="m9 7-5 5 5 5M15 7l5 5-5 5"/></symbol>
+  </defs>
+</svg>
+
+<header class="titlebar" dir="ltr">
+  <img src="logo.png" width="22" height="21" alt="H!"><span>RemoverPhoto</span>
+  <i class="grow"></i>
+  <button id="btnAbout" data-i18n="about"></button>
+  <label><span class="sr" data-i18n="language"></span><select id="lang"></select></label>
+</header>
+
+<main id="home">
+  <div class="scene" id="wipe" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100" aria-valuenow="62" data-i18n-label="dragMe">
+    <img src="hero-cut.webp" alt="" draggable="false">
+    <div class="before"><img src="hero.jpg" alt="" draggable="false"></div>
+    <i class="cutline" aria-hidden="true"><b><svg><use href="#i-drag"/></svg></b></i>
+    <span class="label" data-i18n="original"></span>
+  </div>
+  <section class="intro">
+    <h1 data-i18n="headline"></h1>
+    <p data-i18n="sub"></p>
+    <button class="gold go" id="pick"><svg><use href="#i-plus"/></svg><span data-i18n="pick"></span></button>
+    <small data-i18n="pickHint"></small>
+  </section>
+  <div class="also">
+    <button id="pickErase"><svg><use href="#i-erase"/></svg><span data-i18n="alsoErase"></span></button>
+    <button id="pickEnhance"><svg><use href="#i-sharp"/></svg><span data-i18n="alsoEnhance"></span></button>
+  </div>
+</main>
+
+<main id="edit" hidden>
+  <nav class="rail" role="tablist" aria-orientation="vertical" id="tabs" data-i18n-label="tools">
+    <button role="tab" data-tab="bg"><svg><use href="#i-bg"/></svg><span data-i18n="tabBg"></span></button>
+    <button role="tab" data-tab="edges"><svg><use href="#i-brush"/></svg><span data-i18n="tabEdges"></span></button>
+    <button role="tab" data-tab="size"><svg><use href="#i-size"/></svg><span data-i18n="tabSize"></span></button>
+    <button role="tab" data-tab="erase"><svg><use href="#i-erase"/></svg><span data-i18n="tabErase"></span></button>
+    <button role="tab" data-tab="enhance"><svg><use href="#i-sharp"/></svg><span data-i18n="tabEnhance"></span></button>
+  </nav>
+
+  <div class="stage" id="stage">
+    <canvas id="view" tabindex="0"></canvas>
+    <div class="tools">
+      <button id="btnUndo" data-i18n-label="undo" disabled><svg><use href="#i-undo"/></svg></button>
+      <button id="btnRedo" data-i18n-label="redo" disabled><svg><use href="#i-redo"/></svg></button>
+      <button id="btnCompare" data-i18n-title="compareHint"><svg><use href="#i-compare"/></svg><span data-i18n="compare"></span></button>
+      <i class="grow"></i>
+      <span id="fileInfo" dir="ltr"></span>
+      <button id="btnFit" data-i18n-label="fit"><svg><use href="#i-fit"/></svg></button>
+      <output id="zoom" dir="ltr"></output>
+    </div>
+    <div class="status" id="status" hidden>
+      <p id="statusText" role="status"></p>
+      <div class="meter" id="meter"><i></i></div>
+      <button class="line" id="btnStop" hidden data-i18n="stop"></button>
+      <button class="gold" id="btnRetry" hidden data-i18n="retry"></button>
+    </div>
+  </div>
+
+  <div class="film">
+    <div class="tiles" id="tiles" role="listbox" aria-orientation="horizontal" data-i18n-label="photos"></div>
+    <button class="add" id="btnMore" data-i18n-label="addMore"><svg><use href="#i-plus"/></svg></button>
+    <p id="count" role="status"></p>
+  </div>
+
+  <aside class="inspector">
+    <div class="sections">
+      <section data-for="bg">
+        <h2 data-i18n="tabBg"></h2>
+        <div class="seg" id="bgKinds">
+          <button data-bg="none" data-i18n="bgNone"></button>
+          <button data-bg="blur" data-i18n="bgBlur"></button>
+          <button data-bg="colour" data-i18n="bgColour"></button>
+          <button data-bg="image" data-i18n="bgPhoto"></button>
+        </div>
+        <label class="slider" id="blurRow" hidden><span><span data-i18n="blurAmount"></span></span><input type="range" id="blurAmount" min="1" max="10" value="5"></label>
+      </section>
+      <section data-for="bg">
+        <h2 data-i18n="colours"></h2>
+        <div class="swatches" id="colours"></div>
+      </section>
+      <section data-for="bg">
+        <h2 data-i18n="shadow"></h2>
+        <div class="seg" id="shadows">
+          <button data-shadow="none" data-i18n="shNone"></button>
+          <button data-shadow="soft" data-i18n="shSoft"></button>
+          <button data-shadow="floor" data-i18n="shFloor"></button>
+        </div>
+      </section>
+
+      <section data-for="edges">
+        <h2 data-i18n="tabEdges"></h2>
+        <div class="seg" id="brushMode">
+          <button data-brush="erase" data-i18n="brushErase"></button>
+          <button data-brush="keep" data-i18n="brushKeep"></button>
+        </div>
+        <label class="slider"><span><span data-i18n="brushSize"></span><b></b></span><input type="range" id="brushSize" min="4" max="160" value="34"></label>
+        <p class="hint" data-i18n="brushHint"></p>
+      </section>
+
+      <section data-for="size">
+        <h2 data-i18n="tabSize"></h2>
+        <div class="frames" id="frames"></div>
+      </section>
+      <section data-for="bg size">
+        <label class="slider"><span><span data-i18n="margin"></span><b></b></span><input type="range" id="margin" min="0" max="35" value="8" data-unit="%"></label>
+      </section>
+      <section data-for="size">
+        <p class="hint" data-i18n="moveHint"></p>
+        <button class="line" id="btnCentre" data-i18n="recentre"></button>
+      </section>
+
+      <section data-for="erase">
+        <h2 data-i18n="tabErase"></h2>
+        <p class="hint" data-i18n="eraseHint"></p>
+        <label class="slider"><span><span data-i18n="brushSize"></span><b></b></span><input type="range" id="eraseSize" min="6" max="160" value="44"></label>
+        <button class="gold" id="btnErase" disabled data-i18n="eraseGo"></button>
+        <button class="line" id="btnEraseClear" disabled data-i18n="eraseClear"></button>
+      </section>
+
+      <section data-for="enhance">
+        <h2 data-i18n="tabEnhance"></h2>
+        <p class="hint" data-i18n="enhanceHint"></p>
+        <div class="seg two-line" id="enhanceSize"></div>
+        <button class="gold" id="btnEnhance" data-i18n="enhanceGo"></button>
+      </section>
+    </div>
+    <footer>
+      <label class="check" id="togetherRow" hidden><input type="checkbox" id="together" checked><span data-i18n="together"></span></label>
+      <button class="gold save" id="btnSave"><svg><use href="#i-save"/></svg><span data-i18n="savePhoto"></span></button>
+      <button class="line" id="btnSaveAll" hidden><span data-i18n="saveAll"></span></button>
+    </footer>
+  </aside>
+</main>
+
+<div class="drop" id="drop" hidden><p data-i18n="dropNow"></p></div>
+<div class="toast" id="toast" role="status" hidden><span></span><button hidden></button></div>
+
+<dialog id="dlgSave">
+  <header><h2 id="dlgTitle"></h2><button class="icon" data-close data-i18n-label="close"><svg><use href="#i-x"/></svg></button></header>
+  <h3 data-i18n="format"></h3>
+  <div class="seg" id="formats"><button data-format="png">PNG</button><button data-format="jpeg">JPG</button><button data-format="webp">WebP</button></div>
+  <p class="hint" id="jpgNote" hidden data-i18n="jpgNote"></p>
+  <h3 data-i18n="resolution"></h3>
+  <div class="seg two-line" id="resolutions"><button data-res="full"><span data-i18n="full"></span><small dir="ltr" id="resFull"></small></button><button data-res="small"><span data-i18n="small"></span><small dir="ltr" id="resSmall"></small></button></div>
+  <button class="gold save" id="btnWhere"><svg><use href="#i-save"/></svg><span></span></button>
+  <button class="line" id="btnCopy" data-i18n="copy"></button>
+</dialog>
+
+<dialog id="dlgAbout">
+  <header><h2 dir="ltr">H! RemoverPhoto</h2><button class="icon" data-close data-i18n-label="close"><svg><use href="#i-x"/></svg></button></header>
+  <p id="version"></p>
+  <p data-i18n="aboutText"></p>
+  <h3 data-i18n="credits"></h3>
+  <p class="hint" data-i18n="creditsText"></p>
+  <p class="hint" dir="ltr">“Horse like a star, Normandy-France”, isamiga76, flickr.com/photos/33852840@N06/3707787778</p>
+  <button class="line" id="btnCode" data-i18n="code"></button>
+</dialog>
+
+<input type="file" id="file" accept="image/*,.heic,.heif" multiple hidden>
+<input type="file" id="fileBg" accept="image/*,.heic,.heif" hidden>
+</body>
+</html>

@@ -1,0 +1,47 @@
+{
+  "name": "h-removerphoto",
+  "productName": "H! RemoverPhoto",
+  "version": "1.0.0",
+  "description": "Remove photo backgrounds, erase objects and sharpen photos on your own computer. Free, offline, no ads.",
+  "type": "module",
+  "main": "src/main/main.js",
+  "author": "H!",
+  "license": "GPL-3.0-only",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test \"test/unit/*.test.js\"",
+    "test:e2e": "playwright test --config test/e2e/playwright.config.js",
+    "dist:linux": "electron-builder --linux --publish never -c.productName=\"H RemoverPhoto\"",
+    "dist:win": "electron-builder --win --publish never",
+    "dist:mac": "electron-builder --mac --publish never"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "homepage": "https://github.com/fighter9997/H-Apps/tree/main/H-RemoverPhoto",
+  "desktopName": "h-removerphoto.desktop",
+  "build": {
+    "appId": "app.h-apps.removerphoto",
+    "productName": "H! RemoverPhoto",
+    "artifactName": "H-RemoverPhoto-${version}-${os}-${arch}.${ext}",
+    "directories": { "output": "dist", "buildResources": "resources" },
+    "files": ["src/**/*", "licences/**/*", "resources/icon.png", "package.json"],
+    "mac": {
+      "target": [{ "target": "dmg" }, { "target": "zip" }],
+      "category": "public.app-category.photography",
+      "icon": "resources/icon.png",
+      "identity": "-",
+      "hardenedRuntime": false
+    },
+    "dmg": { "title": "H! RemoverPhoto" },
+    "win": { "target": [{ "target": "nsis", "arch": ["x64"] }], "icon": "resources/icon.png" },
+    "nsis": { "oneClick": false, "perMachine": false, "allowToChangeInstallationDirectory": true, "shortcutName": "H! RemoverPhoto" },
+    "linux": { "target": [{ "target": "AppImage", "arch": ["x64"] }], "category": "Graphics", "icon": "resources/icon.png" },
+    "publish": null,
+    "toolsets": { "appimage": "1.0.3" },
+    "afterPack": "scripts/linux-launcher.cjs"
+  }
+}

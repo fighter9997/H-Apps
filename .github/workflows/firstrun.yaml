@@ -20,7 +20,7 @@ on:
       app:
         description: "App"
         type: choice
-        options: [all, H-Reframe, H-Twins, H-Clip, H-Voice]
+        options: [all, H-Reframe, H-Twins, H-Clip, H-RemoverPhoto, H-Voice]
         default: all
       source:
         description: "release = the published installers; build = build them from this branch"
@@ -70,7 +70,7 @@ jobs:
           electron = {"Windows": ("*win-x64.exe", "dist:win"), "macOS Apple silicon": ("*mac-arm64.dmg", "dist:mac"),
                       "macOS Intel": ("*mac-x64.dmg", "dist:mac"), "Linux": ("*.AppImage", "dist:linux")}
           e = [{"app": a, "name": n, "os": o, "asset": electron[n][0], "dist": electron[n][1]}
-               for a in ("H-Reframe", "H-Twins", "H-Clip") for n, osn, o in systems if wanted(a, n, osn)]
+               for a in ("H-Reframe", "H-Twins", "H-Clip", "H-RemoverPhoto") for n, osn, o in systems if wanted(a, n, osn)]
           voice = {"Windows": "*x64-setup.exe", "macOS Apple silicon": "*aarch64.dmg", "macOS Intel": "*x64.dmg"}
           v = [{"name": n, "os": o, "asset": voice[n]} for n, osn, o in systems if n in voice and wanted("H-Voice", n, osn)]
           print("electron=" + json.dumps(e))
@@ -340,8 +340,10 @@ jobs:
               # A cut on Windows: the firewall blocks the app itself, both ways.
               export H_NET_CUT="New-NetFirewallRule -DisplayName h-cut-out -Direction Outbound -Action Block -Program '$APP_EXE' | Out-Null; New-NetFirewallRule -DisplayName h-cut-in -Direction Inbound -Action Block -Program '$APP_EXE' | Out-Null"
               export H_NET_RESTORE="Remove-NetFirewallRule -DisplayName h-cut-out,h-cut-in"
-              # 2 CPU cores for the test and everything it starts.
-              pwsh -NoProfile -Command '$p = Start-Process -FilePath cmd.exe -ArgumentList "/c","npx playwright test --config test/e2e/playwright.config.js firstrun.spec.js" -NoNewWindow -PassThru; $p.ProcessorAffinity = 3; $p.WaitForExit(); exit $p.ExitCode'
+              # 2 CPU cores for the test and everything it starts, at the normal priority a double-click gives.
+              # The runner starts its steps below normal; an app inherits that for its main process only, so
+              # the app's own work would push its window aside (measured: answers after 13 s instead of 77 ms).
+              pwsh -NoProfile -Command '$me = Get-Process -Id $PID; $me.ProcessorAffinity = 3; $me.PriorityClass = "Normal"; npx playwright test --config test/e2e/playwright.config.js firstrun.spec.js; exit $LASTEXITCODE'
               code=$?
               ;;
             macOS)
