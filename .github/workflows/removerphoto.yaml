@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: removerphoto-hunt
+  group: removerphoto-real
   cancel-in-progress: true
 defaults:
   run:
@@ -15,18 +15,19 @@ defaults:
     shell: bash
 jobs:
   try:
-    name: ${{ matrix.way }}
-    runs-on: macos-latest
+    name: ${{ matrix.way }} ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 14
     strategy:
       fail-fast: false
       matrix:
-        way: [now, one, nosw, nodrop, nostream]
+        way: [now, one]
+        os: [macos-latest, macos-15]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: "22", cache: npm, cache-dependency-path: H-RemoverPhoto/package-lock.json }
-      - run: npm ci && npx playwright-core install webkit
+      - run: sudo safaridriver --enable
       - run: |
           case ${{ matrix.way }} in
             one) sed -i.bak 's/Math.max(1, Math.min(4, cores - 1))/1/' web/js/worker.js;;
@@ -35,8 +36,7 @@ jobs:
             nostream) sed -i.bak "s/ort.env.wasm.wasmBinary = await new Response(stream).arrayBuffer();/ort.env.wasm.wasmBinary = await (await fetch(new URL('ort\/x.wasm', base))).arrayBuffer();/; s/const stream = .*/const stream = 0;/" web/js/worker.js; cp node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm web/ort/x.wasm;;
           esac
           git diff | grep '^[+-]' || true
-      - env: { BROWSER: webkit, REPEAT: 12 }
-        run: npm run e2e -- sharpen "nothing leaves"
+      - run: node test/safari.mjs 10
       - if: always()
         run: |
           cat > /tmp/ips.py <<'X'
