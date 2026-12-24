@@ -26,15 +26,18 @@ async function visit(server, options = {}) {
   const page = await context.newPage();
   const problems = [], requests = [];
   page.on('pageerror', (e) => problems.push(e.message));
-  // Longest time the page did not answer, and when it came.
+  // Longest time the screen stood still, and when.
   await page.addInitScript(() => {
     window.pause = { ms: 0, at: '' };
     let last = performance.now();
-    setInterval(() => {
-      const now = performance.now(), gap = now - last;
+    // Frames, not timers: a page can run its code and still not draw.
+    const frame = (now) => {
+      const gap = now - last;
       if (gap > window.pause.ms) window.pause = { ms: Math.round(gap), at: document.querySelector('#statusText')?.textContent };
       last = now;
-    }, 50);
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
   });
   page.on('request', (r) => requests.push(r));
   await page.goto(server.url);
