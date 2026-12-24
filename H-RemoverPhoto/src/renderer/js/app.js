@@ -98,7 +98,7 @@ function fail(p, op, e, retry) {
 }
 $('btnRetry').onclick = () => { const { retry } = app.now.job; app.now.job = null; status(); controls(); retry(); };
 $('btnStop').onclick = () => { const j = app.now?.job; if (j) { j.stopped = true; if (j.id) stop(j.id); } };
-const busy = (p = app.now) => !!p?.job && p.job.stage !== 'error';
+const busy = (p = app.now) => !!p?.settling || (!!p?.job && p.job.stage !== 'error');
 
 // ---- opening photos ------------------------------------------------------
 let wanted = 'bg';
@@ -165,6 +165,7 @@ async function select(p, tab = app.tab) {
   status();
   fileInfo(p);
   try { await p.open(); } catch { if (!p.gone) bad(p); return; }
+  tile(p);
   if (app.now !== p) return tidy();
   if (p.shrunk && !p.told) { p.told = true; toast(t('shrunk', { w: p.w, h: p.h })); }
   fileInfo(p);
@@ -175,7 +176,7 @@ async function select(p, tab = app.tab) {
 /** Photos that are out of sight leave memory, oldest first. */
 async function tidy() {
   let room = SPARE_PIXELS;
-  for (const p of app.photos.filter((x) => x.src && x !== app.now && !x.job && !x.saving).sort((a, b) => b.used - a.used)) {
+  for (const p of app.photos.filter((x) => x.src && x !== app.now && !x.job && !x.settling && !x.saving).sort((a, b) => b.used - a.used)) {
     room -= p.w * p.h;
     if (room < 0 && p !== app.now) await p.rest();
   }
@@ -235,10 +236,11 @@ async function cutPhoto(p) {
   try {
     const r = await job(p, 'cut', false, async (start) => {
       try { await p.open(); } catch { bad(p); return null; }
-      return cut(p, start);
+      const answer = await cut(p, start);
+      if (answer && !p.gone) await p.setAlpha(new Uint8ClampedArray(answer.alpha));
+      return answer;
     });
     if (!r || p.gone) { if (p.state === 'cutting') p.state = 'new'; return; }
-    p.setAlpha(new Uint8ClampedArray(r.alpha));
     p.state = 'done';
     if (app.now === p) {
       if (!r.found) { toast(t('notFound')); app.brush = 'keep'; setTab('edges'); } else if (!isPhotoView()) reveal();
@@ -252,6 +254,13 @@ async function cutPhoto(p) {
 }
 
 // ---- edits ---------------------------------------------------------------
+/** The photo changed and its cut-out is being coloured again: show the change
+ *  now, and let nothing else touch the photo until it is done. */
+async function showWhile(p, work) {
+  if (p.settling) { controls(); tile(p); draw(); }
+  // Without its cut-out the photo counts as new and is cut out again.
+  try { await work; } catch (e) { if (!p.alpha && p.state === 'done') p.state = 'new'; throw e; }
+}
 function edited(p) { p.unsaved = true; tell(); controls(); }
 const tell = () => desktop.unsaved(app.photos.some((p) => p.unsaved));
 on.change = () => controls();
@@ -279,15 +288,15 @@ async function runErase(p, hole) {
     const now = new ImageData(new Uint8ClampedArray(r.rgba), b.w, b.h);
     const alpha = p.alpha ? fillAlpha(p, b, mask) : null;
     const oldAlpha = p.alpha ? readBox(p.alpha, p.w, b) : null;
-    const put = (px, a) => {
+    const put = async (px, a) => {
       p.src.x.putImageData(px, b.x, b.y);
       p.refreshSrc();
-      if (a) { const full = p.alpha; writeBox(full, p.w, b, a); p.setAlpha(full); }
+      if (a) { const full = p.alpha; writeBox(full, p.w, b, a); await p.setAlpha(full); }
     };
-    put(now, alpha);
+    if (app.now === p) app.hole = null;
+    await showWhile(p, put(now, alpha));
     p.edited = true;
     p.remember({ bytes: was.data.length * 2, go: (back) => (back ? put(was, oldAlpha) : put(now, alpha)) });
-    if (app.now === p) app.hole = null;
     edited(p); tile(p); draw();
   } catch (e) { fail(p, 'erase', e, () => runErase(p, hole)); }
 }
@@ -354,16 +363,16 @@ async function runEnhance(p, times) {
     next.x.putImageData(new ImageData(new Uint8ClampedArray(r.rgba), outW, outH), 0, 0);
     const alpha = p.alpha ? Uint8ClampedArray.from(resample(p.alpha, p.w, p.h, 1, outW, outH)) : null;
     const now = { src: next, alpha, w: outW, h: outH };
-    const put = (v) => {
+    const put = async (v) => {
       const f = v.w / p.w;
       p.offset = { x: p.offset.x * f, y: p.offset.y * f };
       p.src = v.src; p.w = v.w; p.h = v.h;
       p.refreshSrc();
       p.alpha = null;
-      if (v.alpha) p.setAlpha(v.alpha); else { free(p.cut); p.cut = null; }
       if (app.now === p) { drawEnhanceSizes(); fileInfo(p); }
+      if (v.alpha) await p.setAlpha(v.alpha); else { free(p.cut); p.cut = null; }
     };
-    put(now);
+    await showWhile(p, put(now));
     p.edited = true;
     p.remember({ bytes: (old.w * old.h + outW * outH) * 4, go: (back) => put(back ? old : now) });
     app.wipe = null;
@@ -496,10 +505,11 @@ function drawFrames() {
   controls();
 }
 
-function travel(back) {
-  const p = app.now;
-  if (busy() || !p?.travel(back)) return;
+async function travel(back) {
+  const p = app.now, step = !busy() && p?.travel(back);
+  if (!step) return;
   app.hole = null;
+  try { await showWhile(p, step.done); } catch (e) { return fail(p, 'cut', e, () => { p.state = 'new'; keepCutting(); }); }
   p.thumbNow(); tile(p); edited(p); draw();
 }
 $('btnUndo').onclick = () => travel(true);
@@ -546,7 +556,7 @@ function tile(p) {
   const pics = [back, cutOut].filter(Boolean), box = c.firstChild;
   if (pics.length !== box.children.length || pics.some((x, i) => box.children[i] !== x)) box.replaceChildren(...pics);
   const m = c.children[1], j = p.job;
-  m.hidden = !busy(p) || j.stage === 'wait';
+  m.hidden = !j || !busy(p) || j.stage === 'wait';
   if (j) { m.classList.toggle('busy', !(j.op === 'enhance' && j.stage === 'work')); m.style.setProperty('--part', j.part || 0); }
   c.lastChild.setAttribute('aria-label', t('remove'));
   c.lastChild.title = t('remove');
@@ -647,7 +657,7 @@ $('btnWhere').onclick = () => guarded(async () => {
   for (const p of done) {
     $('btnWhere').lastElementChild.textContent = `${n + 1} / ${done.length}`;
     p.saving = true;
-    try { await p.open(); await write(place, `${p.name}-edited`, await finish(p)); written(p); n++; } finally { p.saving = false; }
+    try { await p.open(); await p.settling; await write(place, `${p.name}-edited`, await finish(p)); written(p); n++; } finally { p.saving = false; }
     await tidy();
   }
   toast(t('savedAll', { n }), t('reveal'), () => desktop.reveal(place));

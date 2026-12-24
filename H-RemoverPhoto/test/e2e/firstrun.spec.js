@@ -146,13 +146,10 @@ test('a 12 megapixel phone photo with the internet cut off', async () => {
   console.log('internet really cut:', watch.runHook('H_NET_CUT'));
   try {
     const bytes = await page.evaluate(async (b64) => {
-      const b = await createImageBitmap(new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))]));
+      const b = await createImageBitmap(new Blob([Uint8Array.fromBase64(b64)]));
       const c = new OffscreenCanvas(4032, 3024);
       c.getContext('2d').drawImage(b, 0, 0, 4032, 3024);
-      const out = new Uint8Array(await (await c.convertToBlob({ type: 'image/jpeg', quality: 0.85 })).arrayBuffer());
-      let s = '';
-      for (let i = 0; i < out.length; i += 32768) s += String.fromCharCode(...out.subarray(i, i + 32768));
-      return btoa(s);
+      return new Uint8Array(await (await c.convertToBlob({ type: 'image/jpeg', quality: 0.85 })).arrayBuffer()).toBase64();
     }, fs.readFileSync(photo(work, 'dog.jpg')).toString('base64'));
     const big = path.join(work, 'صورة من الموبايل.jpg');
     fs.writeFileSync(big, Buffer.from(bytes, 'base64'));

@@ -1,5 +1,6 @@
 // One photo and what was done to it, plus how it is laid out and painted.
 import * as img from './imaging.js';
+import { colourAside } from './colour.js';
 
 // The browser engine rounds memory to 2, 4, 8, 16 or 32 GB.
 const GB = navigator.deviceMemory || 8;
@@ -67,7 +68,7 @@ export class Photo {
       b.close?.();
       const alpha = this.stored.alpha;
       this.stored = null;
-      if (alpha) this.setAlpha(new Uint8ClampedArray((await gz(alpha, new DecompressionStream('gzip'))).buffer));
+      if (alpha) await this.setAlpha(new Uint8ClampedArray((await gz(alpha, new DecompressionStream('gzip'))).buffer));
       return;
     }
     const b = await decode(this.file);
@@ -93,6 +94,7 @@ export class Photo {
   }
   async #rest() {
     await this.opening;
+    await this.settling;
     if (!this.src) return;
     const photo = this.edited ? await new Promise((r) => this.src.toBlob(r, 'image/png')) : this.file;
     if (!photo) return; // no memory to pack it: it stays open
@@ -114,18 +116,25 @@ export class Photo {
     this.blurred = null;
     this.thumb = thumbnail(this.thumb, this.srcSmall);
   }
+  /** Give the photo a mask. The cut-out is ready when the promise is kept; until
+   *  then `settling` says that the photo is not to be edited. */
   setAlpha(alpha) {
+    const mine = this.settling = this.#settle(alpha).finally(() => { if (this.settling === mine) this.settling = null; });
+    return mine;
+  }
+  async #settle(alpha) {
+    const { w, h } = this;
+    const { px, maps, small } = await colourAside(this.pixels().data, alpha, w, h);
+    if (this.gone || !this.src) return;
     this.alpha = alpha;
-    const px = this.pixels();
-    this.maps = img.colourMaps(px.data, alpha, this.w, this.h);
-    if (!this.cut || this.cut.width !== this.w || this.cut.height !== this.h) { free(this.cut); this.cut = canvas(this.w, this.h, true); }
-    img.cutPixels(px.data, px.data, alpha, this.maps, this.w, this.h);
-    this.cut.x.putImageData(px, 0, 0);
+    this.maps = maps;
+    if (!this.cut || this.cut.width !== w || this.cut.height !== h) { free(this.cut); this.cut = canvas(w, h, true); }
+    this.cut.x.putImageData(new ImageData(px, w, h), 0, 0);
     const k = Math.min(1, VIEW / Math.max(this.w, this.h));
     free(this.cutSmall);
     this.cutSmall = canvas(this.w * k, this.h * k);
     this.cutSmall.x.drawImage(this.cut, 0, 0, this.cutSmall.width, this.cutSmall.height);
-    this.shape();
+    this.shape(small);
     this.blurred = null;
     this.thumbNow();
   }
@@ -144,10 +153,10 @@ export class Photo {
     s.x.restore();
   }
   /** Where the subject is, and its small silhouette for shadows. */
-  shape() {
+  shape(small) {
     const k = Math.min(1, 256 / Math.max(this.w, this.h));
     const w = Math.max(2, Math.round(this.w * k)), h = Math.max(2, Math.round(this.h * k));
-    const a = img.resample(this.alpha, this.w, this.h, 1, w, h);
+    const a = small?.a || img.resample(this.alpha, this.w, this.h, 1, w, h);
     const b = img.subjectBox(a, w, h, 60);
     this.box = b
       ? { x: b.x / k, y: b.y / k, w: b.w / k, h: b.h / k }
@@ -212,7 +221,7 @@ export class Photo {
   travel(back) {
     const step = (back ? this.past : this.future).pop();
     if (!step) return null;
-    step.go(back);
+    step.done = step.go(back);
     (back ? this.future : this.past).push(step);
     return step;
   }

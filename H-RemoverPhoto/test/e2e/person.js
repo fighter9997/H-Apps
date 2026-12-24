@@ -59,7 +59,7 @@ export async function launch({ lang = 'en', args = [], profile = folder('ملف 
     },
     /** Decodes a saved picture and reads some places in it (0 to 1). */
     look: (file, points = []) => page.evaluate(async ([b64, pts]) => {
-      const b = await createImageBitmap(new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))]));
+      const b = await createImageBitmap(new Blob([Uint8Array.fromBase64(b64)]));
       const c = new OffscreenCanvas(b.width, b.height), x = c.getContext('2d', { willReadFrequently: true });
       x.drawImage(b, 0, 0);
       return { w: b.width, h: b.height, px: pts.map(([u, v]) => [...x.getImageData(Math.floor(u * (b.width - 1)), Math.floor(v * (b.height - 1)), 1, 1).data]) };

@@ -73,7 +73,7 @@ function render() {
   } else result();
   if (app.hole && app.tab === 'erase' && !app.comparing) { vx.globalAlpha = 0.62; vx.drawImage(app.hole.c, 0, 0, W, H); vx.globalAlpha = 1; }
   vx.restore();
-  if (app.pointer && (app.tab === 'edges' || app.tab === 'erase') && !p.job) {
+  if (app.pointer && (app.tab === 'edges' || app.tab === 'erase') && !p.job && !p.settling) {
     vx.setTransform(1, 0, 0, 1, 0, 0);
     vx.beginPath(); vx.arc(app.pointer.x * r, app.pointer.y * r, brushRadius() * r, 0, 7);
     vx.lineWidth = 3 * r; vx.strokeStyle = 'rgba(11,12,16,.7)'; vx.stroke();
@@ -109,7 +109,7 @@ view.addEventListener('pointerdown', (e) => {
   view.setPointerCapture(e.pointerId);
   const s = spot(e);
   const pan = { kind: 'pan', s, zoom: { ...app.zoom } };
-  if (e.button || app.space || p.job) act = pan;
+  if (e.button || app.space || p.job || p.settling) act = pan;
   else if (app.tab === 'edges' && p.alpha) startStroke(s);
   else if (app.tab === 'erase') startHole(s);
   else act = isPhotoView() ? pan : { kind: 'move', s, offset: { ...p.offset } };

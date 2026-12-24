@@ -95,6 +95,7 @@ test('sharpen: honest progress, stop in the middle, undo', async () => {
   const { page } = me;
   await me.pick(photo(dir, 'vase.jpg'), '#pickEnhance');
   await page.waitForSelector('#enhanceSize button');
+  await expect(page.locator('.tile .pics canvas')).toBeVisible(); // the small picture shows before any work
   await page.click('#btnEnhance');
   await page.waitForFunction(() => /[1-9]\d?%/.test(document.querySelector('#statusText').textContent), null, { timeout: 120000 });
   const began = Date.now();
