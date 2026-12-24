@@ -28,14 +28,14 @@ One video in, a ready version for every platform out: YouTube, Shorts, TikTok, R
 
 ## التنزيل
 
-نزّل الملف المناسب لجهازك من [صفحة الإصدار](https://github.com/fighter9997/H-Apps/releases/tag/reframe-v1.0.0):
+نزّل الملف المناسب لجهازك من [صفحة الإصدار](https://github.com/fighter9997/H-Apps/releases/tag/reframe-v1.0.1):
 
 | الجهاز | الملف |
 | --- | --- |
-| ويندوز 10 و11 | `H-Reframe-1.0.0-win-x64.exe` |
-| ماك M1 وما بعده (Apple silicon) | `H-Reframe-1.0.0-mac-arm64.dmg` |
-| ماك Intel | `H-Reframe-1.0.0-mac-x64.dmg` |
-| لينكس | `H-Reframe-1.0.0-linux-x86_64.AppImage` |
+| ويندوز 10 و11 | `H-Reframe-1.0.1-win-x64.exe` |
+| ماك M1 وما بعده (Apple silicon) | `H-Reframe-1.0.1-mac-arm64.dmg` |
+| ماك Intel | `H-Reframe-1.0.1-mac-x64.dmg` |
+| لينكس | `H-Reframe-1.0.1-linux-x86_64.AppImage` |
 
 إذا ما تعرف نوع ماكك: افتح قائمة Apple ثم About This Mac. إذا مكتوب Chip وبعده Apple M، ناخذ `arm64`. إذا مكتوب Processor وبعده Intel، ناخذ `x64`.
 
@@ -56,7 +56,7 @@ One video in, a ready version for every platform out: YouTube, Shorts, TikTok, R
 xattr -cr "/Applications/H! Reframe.app"
 ```
 
-**لينكس:** خلّي الملف قابل للتشغيل (`chmod +x H-Reframe-1.0.0-linux-x86_64.AppImage`) وشغله. بعض نسخ Ubuntu تحتاج `libfuse2`.
+**لينكس:** خلّي الملف قابل للتشغيل (`chmod +x H-Reframe-1.0.1-linux-x86_64.AppImage`) وشغله. بعض نسخ Ubuntu تحتاج `libfuse2`.
 
 ## الخصوصية
 
