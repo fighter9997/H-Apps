@@ -1,13 +1,13 @@
 name: H! RemoverPhoto
 
-# Temporary: does real Safari ever close the page, with three threads or one?
+# Temporary: the crash in Safari's engine: as it is, one thread, newest engine.
 on:
   push:
     branches: [h-removerphoto]
 permissions:
   contents: read
 concurrency:
-  group: removerphoto-look
+  group: removerphoto-engine
   cancel-in-progress: true
 defaults:
   run:
@@ -15,21 +15,21 @@ defaults:
     shell: bash
 jobs:
   try:
-    name: ${{ matrix.way }}-${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 14
+    name: ${{ matrix.way }}
+    runs-on: macos-15-intel
+    timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15-intel, macos-26-intel, macos-latest]
-        way: [now, one]
+        way: [now, one, newest]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: "22" }
+        with: { node-version: "22", cache: npm, cache-dependency-path: H-RemoverPhoto/package-lock.json }
       - run: |
+          npm ci
+          if [ ${{ matrix.way }} = newest ]; then npm i --no-save playwright-core@1.67.0-alpha-2026-12-24; fi
+          npx playwright-core install webkit
           if [ ${{ matrix.way }} = one ]; then sed -i.bak 's/Math.max(1, Math.min(4, cores - 1))/1/' web/js/worker.js; fi
-          git diff | grep '^[+-]' || true
-          sudo safaridriver --enable; node test/safari.mjs 8
-      - if: always()
-        run: ls ~/Library/Logs/DiagnosticReports/ | grep -c WebContent || true
+      - env: { BROWSER: webkit, REPEAT: 20 }
+        run: npm run e2e -- "nothing leaves"
