@@ -1,0 +1,53 @@
+name: H! RemoverPhoto
+
+# Tests H! RemoverPhoto in the Chrome of Windows, macOS and Linux. Nothing is
+# published.
+
+on:
+  push:
+    branches: [main, h-removerphoto]
+    paths: ["H-RemoverPhoto/**", ".github/workflows/removerphoto.yaml"]
+  pull_request:
+    paths: ["H-RemoverPhoto/**", ".github/workflows/removerphoto.yaml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: removerphoto-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: H-RemoverPhoto
+
+jobs:
+  test:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            chrome: /usr/bin/google-chrome
+          - os: windows-latest
+            chrome: C:\Program Files\Google\Chrome\Application\chrome.exe
+          - os: macos-latest
+            chrome: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: H-RemoverPhoto/package-lock.json
+      - run: npm ci
+      - name: Unit tests
+        run: npm test
+      - name: App tests in Chrome
+        env:
+          CHROME: ${{ matrix.chrome }}
+        run: npm run e2e
