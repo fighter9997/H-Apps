@@ -6,31 +6,50 @@ on:
     branches: [h-removerphoto]
 permissions:
   contents: read
+concurrency:
+  group: removerphoto-hunt
+  cancel-in-progress: true
 defaults:
   run:
     working-directory: H-RemoverPhoto
     shell: bash
 jobs:
   try:
-    name: ${{ matrix.way }} on ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
+    name: ${{ matrix.way }}
+    runs-on: macos-latest
     timeout-minutes: 14
     strategy:
       fail-fast: false
       matrix:
-        way: [now, one]
-        os: [ubuntu-latest, macos-15, macos-14]
+        way: [now, one, nosw, nodrop, nostream]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: "22", cache: npm, cache-dependency-path: H-RemoverPhoto/package-lock.json }
-      - run: npm ci && npx playwright-core install --with-deps webkit
+      - run: npm ci && npx playwright-core install webkit
       - run: |
-          case ${{ matrix.way }} in one) sed -i.bak 's/Math.max(1, Math.min(4, cores - 1))/1/' web/js/worker.js;; esac
-          git diff --stat
+          case ${{ matrix.way }} in
+            one) sed -i.bak 's/Math.max(1, Math.min(4, cores - 1))/1/' web/js/worker.js;;
+            nosw) sed -i.bak "s/if ('serviceWorker' in navigator \&\&/if (false \&\&/" web/js/app.js;;
+            nodrop) sed -i.bak 's/buffer.transfer?.(0)/void 0/' web/js/worker.js;;
+            nostream) sed -i.bak "s/ort.env.wasm.wasmBinary = await new Response(stream).arrayBuffer();/ort.env.wasm.wasmBinary = await (await fetch(new URL('ort\/x.wasm', base))).arrayBuffer();/; s/const stream = .*/const stream = 0;/" web/js/worker.js; cp node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm web/ort/x.wasm;;
+          esac
+          git diff | grep '^[+-]' || true
       - env: { BROWSER: webkit, REPEAT: 12 }
         run: npm run e2e -- sharpen "nothing leaves"
       - if: always()
         run: |
-          ls -la ~/Library/Logs/DiagnosticReports/ || true
-          for f in $(ls -t ~/Library/Logs/DiagnosticReports/*WebContent* 2>/dev/null | head -2); do echo "== $f"; head -c 6000 "$f"; done
+          cat > /tmp/ips.py <<'X'
+          import json,glob,os,collections
+          c=collections.Counter(); shown=0
+          for f in sorted(glob.glob(os.path.expanduser('~/Library/Logs/DiagnosticReports/*WebContent*.ips'))):
+              t=open(f).read().split('\n',1)[1]; d=json.loads(t); th=d['threads'][d['faultingThread']]; im=d['usedImages']
+              fr=[(im[x['imageIndex']].get('name','?'),x.get('symbol','+%d'%x['imageOffset'])) for x in th['frames'][:22]]
+              c[(th.get('name'),fr[0],fr[1] if len(fr)>1 else '',fr[2] if len(fr)>2 else '')]+=1
+              if shown<2:
+                  shown+=1; print('REPORT',th.get('name'),d.get('asi'))
+                  for x in fr: print('   ',x)
+                  print('  all threads:',[y.get('name') for y in d['threads']])
+          for k,v in c.most_common(): print('COUNT',v,k)
+          X
+          python3 /tmp/ips.py
