@@ -1,0 +1,28 @@
+name: Probe (temporary)
+on:
+  push:
+    branches: [h-removerphoto]
+    paths: ["release-gate/probe/**"]
+permissions: { contents: read }
+jobs:
+  win:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix: { rec: ["yes", "no"], cores: [3, 15] }
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - run: npm ci
+        working-directory: H-RemoverPhoto
+      - if: matrix.rec == 'yes'
+        run: |
+          d=$(cygpath -m "$RUNNER_TEMP/ff"); npm i --no-save --prefix "$d" ffmpeg-static@5.3.0 >/dev/null
+          echo "FFMPEG=$(node -p "require(process.argv[1])" "$d/node_modules/ffmpeg-static")" >> "$GITHUB_ENV"
+      - run: |
+          [ "${{ matrix.rec }}" = yes ] && bash release-gate/firstrun/record.sh start "$RUNNER_TEMP/a.mkv"
+          pwsh -NoProfile -Command '$p = Start-Process -FilePath cmd.exe -ArgumentList "/c","node release-gate/probe/probe.mjs" -NoNewWindow -PassThru; $p.ProcessorAffinity = ${{ matrix.cores }}; $p.WaitForExit()'
+          taskkill //IM ffmpeg.exe //F || true
