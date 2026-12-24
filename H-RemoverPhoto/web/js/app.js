@@ -854,8 +854,7 @@ for (const b of all('#formats button')) b.onclick = () => { save.format = b.data
 for (const b of all('#resolutions button')) b.onclick = () => { save.res = b.dataset.res; drawSave(); };
 function give(blob, name) {
   const a = document.createElement('a');
-  // Firefox opens WebP by itself instead of saving it: hand it a plain file.
-  a.href = URL.createObjectURL(blob.type === 'image/webp' ? new Blob([blob], { type: 'application/octet-stream' }) : blob);
+  a.href = URL.createObjectURL(blob);
   a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);

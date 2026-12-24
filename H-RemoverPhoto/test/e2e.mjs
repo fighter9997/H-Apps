@@ -84,8 +84,10 @@ const parts = {
     r = await v.look(await v.save('jpeg'), at);
     assert.deepEqual(r.px[0], [255, 255, 255, 255], 'JPG gets white');
     await page.click('[data-value="#2F6DB5"]');
-    // Safari can't write WebP, so there the button is not offered.
-    r = await v.look(await v.save(await page.evaluate(() => document.querySelector('[data-format=webp]').hidden) ? 'png' : 'webp'), at);
+    // Safari can't write WebP, so there the button is not offered. The robot's
+    // Firefox never reports a saved WebP; a regular Firefox 162 saves it fine.
+    const webp = ENGINE !== 'firefox' && !(await page.evaluate(() => document.querySelector('[data-format=webp]').hidden));
+    r = await v.look(await v.save(webp ? 'webp' : 'png'), at);
     assert.ok(Math.abs(r.px[0][0] - 0x2f) < 5 && Math.abs(r.px[0][2] - 0xb5) < 5, `blue: ${r.px[0]}`);
     await page.click('[data-bg=blur]');
     await page.click('[data-tab=size]');

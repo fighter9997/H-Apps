@@ -1,6 +1,6 @@
 // Keeps the app itself on the device, so it opens with no internet, and adds
 // the headers that let the AI use every processor core on simple hosts.
-const NAME = 'h-removerphoto-8a0f8da682f9';
+const NAME = 'h-removerphoto-d064779296b3';
 const SHELL = ["./app.css","./ar/","./en/","./fonts/cairo-ar-800.woff2","./fonts/cairo-la-800.woff2","./fonts/plex-ar-400.woff2","./fonts/plex-ar-600.woff2","./fonts/plex-hi-400.woff2","./fonts/plex-hi-600.woff2","./fonts/plex-hi-700.woff2","./fonts/plex-la-400.woff2","./fonts/plex-la-600.woff2","./hi/","./icons/apple-touch-icon.png","./icons/favicon.png","./icons/icon-192.png","./icons/icon-512.png","./icons/icon-maskable-512.png","./icons/logo.png","./id/","./","./js/app.js","./js/i18n.js","./js/imaging.js","./js/photo.js","./js/store.js","./js/weights.js","./js/worker.js","./js/zip.js","./manifest.webmanifest","./models/models.json","./ort/ort-wasm-simd-threaded.mjs","./ort/ort.wasm.min.mjs","./pt/","./samples/bird-s.jpg","./samples/bird.jpg","./samples/dog-s.jpg","./samples/dog.jpg","./samples/hero-cut.webp","./samples/hero.jpg","./samples/horse-s.jpg","./samples/horse.jpg","./samples/vase-s.jpg","./samples/vase.jpg"];
 const isolate = (r) => {
   if (!r || r.status === 0 || r.type === 'opaque') return r;
