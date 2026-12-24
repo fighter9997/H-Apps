@@ -78,6 +78,10 @@ jobs:
         run: ${{ matrix.wrap }} npm run test:e2e
       - name: Build installer
         shell: bash
+        env:
+          # electron-builder skips its ad-hoc signature on pull requests; without it Apple silicon
+          # will not run the app and PR checks would test a different app than the release. No secret is used.
+          CSC_FOR_PULL_REQUEST: "true"
         run: npm run ${{ matrix.dist }}
       - name: App tests (built app)
         shell: bash
