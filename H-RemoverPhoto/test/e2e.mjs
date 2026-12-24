@@ -42,6 +42,10 @@ async function visit(server, options = {}) {
     requestAnimationFrame(frame);
   });
   page.on('request', (r) => requests.push(r));
+  // The robot's Safari engine closes the page in about 4 of 10 visits when
+  // several cores work (WebKit bug 336143), so here it uses one. The real Safari
+  // is tested with all its cores in safari.mjs.
+  if (ENGINE === 'webkit') await page.addInitScript(() => localStorage.setItem('one core', '1'));
   await page.goto(server.url);
   const ready = (timeout = 100000) => page.waitForFunction(() => { const d = document.querySelector('#btnDownload'); return !d.hidden && !d.disabled && document.querySelector('#status').hidden; }, null, { timeout });
   const pick = async (files, button = '#pick') => { const [c] = await Promise.all([page.waitForEvent('filechooser'), page.click(button)]); await c.setFiles(files); };
@@ -225,6 +229,29 @@ const parts = {
     await v.ready();
     assert.deepEqual(v.problems, []);
     await v.browser.close(); s.stop();
+  },
+  async 'after the page closed by itself in the middle of work'() {
+    const s = await serve();
+    for (const [vendor, work, name, light] of [['Apple Computer, Inc.', 'cut', 'one core', '1'], ['Apple Computer, Inc.', 'enhance', 'one core', null], ['Google Inc.', 'cut', '', '1']].slice(0, ENGINE === 'webkit' ? 2 : 3)) {
+      const v = await visit(s), { page } = v;
+      await page.addInitScript(([maker, op]) => {
+        Object.defineProperty(Navigator.prototype, 'vendor', { get: () => maker });
+        const Real = Worker;
+        window.Worker = class extends Real { constructor(url, o) { super(url, o); window.aiName = o.name; } };
+        if (!sessionStorage.getItem('set')) { sessionStorage.setItem('set', '1'); localStorage.setItem('working', op); }
+      }, [vendor, work]);
+      await page.reload();
+      assert.equal(await page.isVisible('#toast'), work === 'cut', 'says that it is lighter now');
+      await v.pick(path.join(samples, 'dog.jpg'));
+      await page.waitForFunction(() => localStorage.getItem('working') === 'cut');
+      await v.ready();
+      assert.deepEqual(await page.evaluate(() => [window.aiName, localStorage.getItem('light'), localStorage.getItem('working')]), [name, light, null], `${vendor} ${work}`);
+      const r = await v.look(await v.save('png', 'full'), [[0.7, 0.42], [0.06, 0.06]]);
+      assert.deepEqual(r.px.map((p) => p[3]), [255, 0], 'the photo is still cut well');
+      assert.deepEqual(v.problems, []);
+      await v.browser.close();
+    }
+    s.stop();
   },
   async 'damaged download, broken photo, odd photos'() {
     const s = await serve('--damage=models/cut/part.03'), v = await visit(s), { page } = v;

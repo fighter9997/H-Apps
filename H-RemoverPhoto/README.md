@@ -64,6 +64,7 @@ npm start                 # http://localhost:8080
 npm test                  # pixel code, size presets, zip, texts
 CHROME=/path/to/chrome npm run e2e   # the whole app in a real browser
 BROWSER=webkit npm run e2e            # the same in Safari's engine, or BROWSER=firefox
+node test/safari.mjs                   # on a Mac, in its real Safari
 npm run build             # after changing src/ or the texts
 ```
 

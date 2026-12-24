@@ -30,7 +30,7 @@ async function startEngine(bytes) {
   const cores = navigator.hardwareConcurrency || 2;
   // One core stays free for the page: on Windows, with all of them taken, a
   // click could wait 10 to 30 seconds.
-  threads = self.crossOriginIsolated ? Math.max(1, Math.min(4, cores - 1)) : 1;
+  threads = self.crossOriginIsolated && self.name !== 'one core' ? Math.max(1, Math.min(4, cores - 1)) : 1;
   ort.env.wasm.numThreads = threads;
   ort.env.logLevel = 'error';
 }

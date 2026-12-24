@@ -1,35 +1,86 @@
 name: H! RemoverPhoto
 
-# Temporary: the crash in Safari's engine: as it is, one thread, newest engine.
+# Tests H! RemoverPhoto in Chrome on Windows, macOS and Linux, in Firefox, in
+# Safari's engine and in a Mac's real Safari. Nothing is published.
+
 on:
   push:
-    branches: [h-removerphoto]
+    branches: [main, h-removerphoto]
+    paths: ["H-RemoverPhoto/**", ".github/workflows/removerphoto.yaml"]
+  pull_request:
+    paths: ["H-RemoverPhoto/**", ".github/workflows/removerphoto.yaml"]
+  workflow_dispatch:
+
 permissions:
   contents: read
+
 concurrency:
-  group: removerphoto-engine
+  group: removerphoto-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
+
 defaults:
   run:
     working-directory: H-RemoverPhoto
-    shell: bash
+
 jobs:
-  try:
-    name: ${{ matrix.way }}
-    runs-on: macos-15-intel
-    timeout-minutes: 12
+  test:
+    name: ${{ matrix.browser || 'chrome' }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        way: [now, one, newest]
+        include:
+          - os: ubuntu-latest
+            chrome: /usr/bin/google-chrome
+          - os: windows-latest
+            chrome: C:\Program Files\Google\Chrome\Application\chrome.exe
+          - os: macos-latest
+            chrome: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+          # Safari's engine (every browser on an iPhone uses it) and Firefox.
+          - os: macos-latest
+            browser: webkit
+          - os: ubuntu-latest
+            browser: firefox
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: "22", cache: npm, cache-dependency-path: H-RemoverPhoto/package-lock.json }
-      - run: |
-          npm ci
-          if [ ${{ matrix.way }} = newest ]; then npm i --no-save playwright-core@1.67.0-alpha-2026-12-24; fi
-          npx playwright-core install webkit
-          if [ ${{ matrix.way }} = one ]; then sed -i.bak 's/Math.max(1, Math.min(4, cores - 1))/1/' web/js/worker.js; fi
-      - env: { BROWSER: webkit, REPEAT: 20 }
-        run: npm run e2e -- "nothing leaves"
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: H-RemoverPhoto/package-lock.json
+      - run: npm ci
+      - name: Unit tests
+        run: npm test
+      - name: Get the browser
+        if: matrix.browser
+        run: npx playwright-core install --with-deps ${{ matrix.browser }}
+      - name: App tests in the browser
+        env:
+          BROWSER: ${{ matrix.browser }}
+          CHROME: ${{ matrix.chrome }}
+        run: npm run e2e
+      - name: Sharpen and stop, five more times
+        if: always()
+        env:
+          BROWSER: ${{ matrix.browser }}
+          CHROME: ${{ matrix.chrome }}
+          REPEAT: 5
+        run: npm run e2e -- sharpen
+
+  safari:
+    name: real Safari, ${{ matrix.what }}
+    # The macOS 26 Intel machine can't open Safari from a test, this one can.
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        what: ["20 photo", "2"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: sudo safaridriver --enable
+      - run: node test/safari.mjs ${{ matrix.what }}

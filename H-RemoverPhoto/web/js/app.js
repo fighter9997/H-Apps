@@ -25,12 +25,13 @@ const waiting = new Map();
 let ticket = 0;
 function ask(op, data, transfer = [], progress = () => {}) {
   if (!worker) {
-    worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+    worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module', name: oneCore ? 'one core' : '' });
     worker.onmessage = ({ data: m }) => {
       const w = waiting.get(m.id);
       if (!w) return;
       if (m.progress) return w.progress(m.progress);
       waiting.delete(m.id);
+      note();
       if (m.error) w.no(Object.assign(new Error(m.error), { detail: m.text }));
       else w.ok(m.result);
     };
@@ -41,35 +42,42 @@ function ask(op, data, transfer = [], progress = () => {}) {
       worker = null;
       for (const w of waiting.values()) w.no(new Error('memory'));
       waiting.clear();
+      note();
     };
   }
   const id = ++ticket;
-  const done = new Promise((ok, no) => waiting.set(id, { ok, no, progress }));
+  const done = new Promise((ok, no) => waiting.set(id, { ok, no, progress, op }));
+  note();
   worker.postMessage({ id, op, ...data }, transfer);
   done.id = id;
   return done;
 }
 
-// ---- small phones -------------------------------------------------------
+// ---- pages that close by themselves -------------------------------------
 // A phone that runs out of memory reloads the page without a word. A note left
-// before the work and removed after it shows that this happened; from then on
-// the light version of the AI is used.
+// while the AI works shows that this happened; if it was cutting a photo, the
+// light version is used from then on. Test versions of Safari from late 2026
+// can also close the page when the AI uses several cores at once (WebKit bug
+// 336143), so after any such ending Safari stays on one core.
 const notes = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch { /* storage off */ } } };
-const crashed = !!notes.get('working');
-if (crashed) { notes.set('light', '1'); notes.set('working', null); }
+const note = () => { const ops = [...waiting.values()].map((w) => w.op); notes.set('working', ops.includes('cut') ? 'cut' : ops[0]); };
+const died = notes.get('working');
+notes.set('working', null);
+if (died && navigator.vendor.startsWith('Apple')) notes.set('one core', '1');
+const oneCore = !!notes.get('one core');
+if (died === 'cut') notes.set('light', '1');
 let light = !!notes.get('light') || (navigator.deviceMemory || 8) < 4;
 addEventListener('pagehide', () => notes.set('working', null));
 const goLight = () => { light = true; notes.set('light', '1'); };
 async function cutJob(p, start) {
   const px = p.pixels();
-  notes.set('working', '1');
   try { return await start({ rgba: px.data.buffer, w: p.w, h: p.h, light }, [px.data.buffer]); }
   catch (e) {
     if (e.message !== 'memory' || light) throw e;
     goLight();
     const again = p.pixels();
     return await start({ rgba: again.data.buffer, w: p.w, h: p.h, light }, [again.data.buffer]);
-  } finally { notes.set('working', null); }
+  }
 }
 
 // ---- words --------------------------------------------------------------
@@ -210,7 +218,7 @@ function show(screen) {
   scrollTo(0, 0);
 }
 async function goHome() {
-  if (app.busy) { worker?.terminate(); worker = null; waiting.clear(); app.busy = null; }
+  if (app.busy) { worker?.terminate(); worker = null; waiting.clear(); note(); app.busy = null; }
   status(null);
   clearPhotos();
   app.hole = null;
@@ -931,7 +939,7 @@ wipe.addEventListener('keydown', (e) => { const s = { ArrowLeft: -4, ArrowRight:
     words();
   };
   words();
-  if (crashed) toast(t('lighter'));
+  if (died === 'cut') toast(t('lighter'));
 }
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   navigator.serviceWorker.register(`${root}sw.js`, { scope: root }).then(async () => {

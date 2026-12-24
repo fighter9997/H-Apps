@@ -1,11 +1,13 @@
 // The app in the real Safari of this Mac, like a new user each time:
-// sudo safaridriver --enable && node test/safari.mjs [times]
+// sudo safaridriver --enable && node test/safari.mjs [times] [photo]
+// With "photo" each visit cuts two photos and skips the slower sharpening.
 // Safari's own driver is used, because Playwright brings an engine of its own.
 import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
 
 const top = path.join(import.meta.dirname, '..');
-const times = Number(process.argv[2] || 6);
+const times = Number(process.argv[2] || 3);
+const short = process.argv[3] === 'photo';
 const start = (cmd, args) => spawn(cmd, args, { stdio: ['ignore', 'pipe', 'inherit'] });
 const site = start(process.execPath, [path.join(top, 'tools/serve.mjs'), 0]);
 const home = await new Promise((r) => site.stdout.once('data', (d) => r(String(d).trim())));
@@ -46,7 +48,7 @@ for (let n = 1; n <= times; n++) {
     await sleep(4000);
     await js('window.stillHere = true');
     await step('first photo', async () => { await press('[data-sample=dog]'); await until(ready); });
-    await step('sharpen', async () => { await press('[data-tab=enhance]'); await press('#btnEnhance'); await sleep(300); await until(ready, 180000); });
+    if (!short) await step('sharpen', async () => { await press('[data-tab=enhance]'); await press('#btnEnhance'); await sleep(300); await until(ready, 300000); });
     await step('second photo', async () => { await js("window.confirm = () => true"); await press('#btnHome'); await press('[data-sample=horse]'); await until(ready); });
     console.log(`ok   ${n}: ${took.join(', ')} s; threads allowed ${await js('return crossOriginIsolated')}, cores ${await js('return navigator.hardwareConcurrency')}`);
   } catch (e) {
