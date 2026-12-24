@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { chromium } from 'playwright-core';
+import * as engines from 'playwright-core';
 
 const top = path.join(import.meta.dirname, '..');
 const samples = path.join(top, 'web/samples');
@@ -17,8 +17,11 @@ async function serve(...flags) {
   const url = await new Promise((r) => s.stdout.once('data', (d) => r(String(d).trim())));
   return { url, stop: () => s.kill() };
 }
-async function visit(server, options = {}, args = []) {
-  const browser = await chromium.launch({ executablePath: process.env.CHROME, args: [...(process.getuid?.() === 0 ? ['--no-sandbox'] : []), '--disable-gpu', ...args] });
+// BROWSER=webkit runs the engine of Safari and every iPhone, BROWSER=firefox Firefox.
+const ENGINE = process.env.BROWSER || 'chromium';
+async function visit(server, options = {}) {
+  const browser = await engines[ENGINE].launch(ENGINE === 'chromium' ? { executablePath: process.env.CHROME, args: [...(process.getuid?.() === 0 ? ['--no-sandbox'] : []), '--disable-gpu'] } : {});
+  if (ENGINE === 'firefox') { options = { ...options }; delete options.isMobile; }
   const context = await browser.newContext({ viewport: { width: 1366, height: 768 }, locale: 'en', acceptDownloads: true, ...options });
   const page = await context.newPage();
   const problems = [], requests = [];

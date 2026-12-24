@@ -1,7 +1,7 @@
 name: H! RemoverPhoto
 
-# Tests H! RemoverPhoto in the Chrome of Windows, macOS and Linux. Nothing is
-# published.
+# Tests H! RemoverPhoto in Chrome on Windows, macOS and Linux, in Safari's
+# engine and in Firefox. Nothing is published.
 
 on:
   push:
@@ -24,7 +24,7 @@ defaults:
 
 jobs:
   test:
-    name: ${{ matrix.os }}
+    name: ${{ matrix.browser || 'chrome' }} on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -37,6 +37,11 @@ jobs:
             chrome: C:\Program Files\Google\Chrome\Application\chrome.exe
           - os: macos-latest
             chrome: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+          # Safari's engine (every browser on an iPhone uses it) and Firefox.
+          - os: macos-latest
+            browser: webkit
+          - os: ubuntu-latest
+            browser: firefox
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -47,7 +52,11 @@ jobs:
       - run: npm ci
       - name: Unit tests
         run: npm test
-      - name: App tests in Chrome
+      - name: Get the browser
+        if: matrix.browser
+        run: npx playwright-core install --with-deps ${{ matrix.browser }}
+      - name: App tests in the browser
         env:
+          BROWSER: ${{ matrix.browser }}
           CHROME: ${{ matrix.chrome }}
         run: npm run e2e

@@ -63,6 +63,7 @@ npm ci
 npm start                 # http://localhost:8080
 npm test                  # pixel code, size presets, zip, texts
 CHROME=/path/to/chrome npm run e2e   # the whole app in a real browser
+BROWSER=webkit npm run e2e            # the same in Safari's engine, or BROWSER=firefox
 npm run build             # after changing src/ or the texts
 ```
 
