@@ -7,22 +7,39 @@ permissions: { contents: read }
 jobs:
   win:
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 50
     strategy:
       fail-fast: false
-      matrix: { rec: ["yes", "no"], cores: [3, 15] }
+      matrix: { rec: ["yes", "no"] }
     defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: "22" }
-      - run: npm ci
+      - run: |
+          npm ci
+          cat >> src/main/main.js <<'J'
+          if (process.env.H_BEAT) { const { appendFileSync } = await import('node:fs'); setInterval(() => { try { appendFileSync(process.env.H_BEAT, Date.now() + '\n'); } catch {} }, 250); }
+          J
+          npm run dist:win; ls dist
         working-directory: H-RemoverPhoto
+      - shell: pwsh
+        run: |
+          $u = 'C:\Users\حسين تجربة'
+          foreach ($d in 'AppData\Roaming','AppData\Local','AppData\Local\Temp','Desktop') { New-Item -ItemType Directory -Force -Path (Join-Path $u $d) | Out-Null }
+          $k = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders'
+          Set-ItemProperty $k -Name AppData -Value "$u\AppData\Roaming"
+          Set-ItemProperty $k -Name 'Local AppData' -Value "$u\AppData\Local"
+          [IO.File]::AppendAllText($env:GITHUB_ENV, "TEMP=$u\AppData\Local\Temp`nTMP=$u\AppData\Local\Temp`n", [Text.UTF8Encoding]::new($false))
+          $inst = Get-ChildItem "H-RemoverPhoto\dist\*win-x64.exe" | Select-Object -First 1
+          $p = Start-Process -FilePath $inst.FullName -ArgumentList '/S', '/D=C:\برامج تجربة\H' -Wait -PassThru; Start-Sleep 3
+          Get-Process | Where-Object { $_.Path -like '*RemoverPhoto*' } | Stop-Process -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force C:\plain | Out-Null; Copy-Item -Recurse 'C:\برامج تجربة\H' C:\plain\H; Get-ChildItem C:\plain\H -Filter *.exe
       - if: matrix.rec == 'yes'
         run: |
           d=$(cygpath -m "$RUNNER_TEMP/ff"); npm i --no-save --prefix "$d" ffmpeg-static@5.3.0 >/dev/null
           echo "FFMPEG=$(node -p "require(process.argv[1])" "$d/node_modules/ffmpeg-static")" >> "$GITHUB_ENV"
       - run: |
           [ "${{ matrix.rec }}" = yes ] && bash release-gate/firstrun/record.sh start "$RUNNER_TEMP/a.mkv"
-          pwsh -NoProfile -Command '$p = Start-Process -FilePath cmd.exe -ArgumentList "/c","node release-gate/probe/probe.mjs" -NoNewWindow -PassThru; $p.ProcessorAffinity = ${{ matrix.cores }}; $p.WaitForExit()'
+          pwsh -NoProfile -Command '$p = Start-Process -FilePath cmd.exe -ArgumentList "/c","node release-gate/probe/probe.mjs" -NoNewWindow -PassThru; $p.ProcessorAffinity = 3; $p.WaitForExit()'
           taskkill //IM ffmpeg.exe //F || true

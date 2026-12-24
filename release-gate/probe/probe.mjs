@@ -1,34 +1,31 @@
-// Temporary: why the main process answers late on Windows without a graphics card.
+// Temporary: why the installed app answers late on Windows. Heartbeats are written by the app's own main process.
 import { createRequire } from 'node:module';
-import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
+import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { execSync } from 'node:child_process';
 const R = createRequire(path.resolve('H-RemoverPhoto/package.json'));
 const { _electron: electron } = R('@playwright/test');
-const APP = path.resolve('H-RemoverPhoto'), MAIN = path.join(APP, 'src/main/main.js'), src = fs.readFileSync(MAIN, 'utf8');
-const swap = (a, b) => (s) => { if (!s.includes(a)) throw new Error('missing ' + a); return s.replace(a, b); };
-const noOverlay = swap("titleBarStyle: 'hidden',", ''), noOv2 = swap("{ titleBarOverlay: { color: '#00000000', symbolColor: '#B7B1A6', height: 39 } }", '{}');
-const V = {
-  base: [(s) => s], solid: [swap("color: '#00000000'", "color: '#0B0C10'")], hiddenOnly: [noOv2], plainFrame: [noOverlay, noOv2],
-  noWebRequest: [swap('page.session.webRequest.onBeforeRequest(', '(()=>{})(')], shownAtOnce: [swap('show: false,', 'show: true,')],
-};
+const APP = path.resolve('H-RemoverPhoto');
 const G = ['--disable-gpu', '--disable-gpu-compositing'];
-const runs = [['base', G], ['base', []], ['solid', G], ['hiddenOnly', G], ['plainFrame', G], ['noWebRequest', G], ['shownAtOnce', G], ['base', ['--disable-gpu']], ['base', G]];
+const plain = 'C:\\plain\\H\\H! RemoverPhoto.exe', arabic = 'C:\\برامج تجربة\\H\\H! RemoverPhoto.exe';
+const runs = [['arabic default', arabic, 0, G], ['plain default', plain, 0, G], ['source default', null, 0, G], ['arabic temp', arabic, 1, G], ['plain temp', plain, 1, G], ['arabic default', arabic, 0, []], ['arabic default', arabic, 0, G], ['source default', null, 0, G]];
 const lim = (p, ms) => Promise.race([p, new Promise((_, n) => setTimeout(() => n(new Error('late')), ms))]);
-for (const [name, args] of runs) {
-  let s = src; for (const f of V[name]) s = f(s); fs.writeFileSync(MAIN, s);
-  const env = { ...process.env, H_REMOVERPHOTO_USER_DATA: fs.mkdtempSync(path.join(os.tmpdir(), 'p')) };
-  const t0 = Date.now(); let app; const row = { name, args: args.join(' ') };
+for (const [name, exe, temp, args] of runs) {
+  const beat = path.join(process.env.RUNNER_TEMP, `beat-${Math.random().toString(36).slice(2)}.txt`);
+  const env = { ...process.env, H_BEAT: beat }; if (temp) env.H_REMOVERPHOTO_USER_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'p'));
+  const t0 = Date.now(); let app; const row = { name, args: args.length };
+  const beats = () => { try { const l = fs.readFileSync(beat, 'utf8').trim().split('\n').map((x) => x.split(' ').map(Number)); const g = l.map((x, i) => (i ? x[0] - l[i - 1][0] : x[0] - t0)); return { n: l.length, first: l[0][0] - t0, maxGap: Math.max(...g.slice(1)), late: l.map((x, i) => [x[0] - t0, g[i]]).filter((x, i) => i && x[1] > 1000).slice(0, 12) }; } catch (e) { return String(e.code); } };
   try {
-    app = await electron.launch({ args: [APP, '--lang=ar', ...args], env, timeout: 45000 });
+    app = await electron.launch({ executablePath: exe || undefined, args: [...(exe ? [] : [APP]), '--lang=ar', ...args], env, timeout: 40000 });
     row.launch = Date.now() - t0; const page = await app.firstWindow(); await page.waitForSelector('body[data-ready="1"]'); row.ready = Date.now() - t0;
     const watch = async (sec) => { const a = []; const end = Date.now() + sec * 1000; while (Date.now() < end) { const t = Date.now(); try { await lim(app.evaluate(() => 1), 30000); } catch { a.push(30000); break; } a.push(Date.now() - t); await new Promise((r) => setTimeout(r, 200)); } return { max: Math.max(...a), n: a.length }; };
-    const cpu = () => app.evaluate(({ app: x }) => x.getAppMetrics().map((m) => `${m.type}:${Math.round(m.cpu.percentCPUUsage)}`).join(' '));
-    await cpu(); row.home = await watch(8); row.homeCpu = await cpu();
+    row.home = await watch(6);
     const [c] = await Promise.all([page.waitForEvent('filechooser'), page.click('#pickEnhance')]); await c.setFiles(path.join(APP, 'test/photos/bird.jpg'));
-    await page.waitForSelector('#enhanceSize button'); await page.waitForTimeout(1500); await page.click('#btnEnhance'); await cpu(); row.work = await watch(20); row.workCpu = await cpu();
+    await page.waitForSelector('#enhanceSize button'); await page.waitForTimeout(1500); await page.click('#btnEnhance'); row.work = await watch(25);
+    const t = Date.now(); await page.click('#btnStop', { timeout: 40000 }); row.stopClick = Date.now() - t;
   } catch (e) { row.error = String(e.message).split('\n')[0]; row.after = Date.now() - t0; }
-  console.log(JSON.stringify(row));
-  if (app) { const p = app.process(); await lim(app.evaluate(({ app: a }) => a.exit(0)), 3000).catch(() => {}); try { p.kill(); } catch {} }
-  else if (process.platform === 'win32') { try { (await import('node:child_process')).execSync('taskkill /F /IM electron.exe', { stdio: 'ignore' }); } catch {} }
+  row.beats = beats();
+  console.log('ROW ' + JSON.stringify(row));
+  try { row.top = execSync('powershell -NoProfile -Command "Get-Process | Sort-Object CPU -Descending | Select-Object -First 6 Name,CPU,PriorityClass | Format-Table -HideTableHeaders | Out-String"').toString().replace(/\s+/g, ' '); console.log('TOP ' + row.top); } catch {}
+  try { execSync('taskkill /F /IM electron.exe', { stdio: 'ignore' }); } catch {} try { execSync('taskkill /F /IM "H! RemoverPhoto.exe"', { stdio: 'ignore' }); } catch {}
   await new Promise((r) => setTimeout(r, 1500));
 }
-fs.writeFileSync(MAIN, src); process.exit(0);
+process.exit(0);
