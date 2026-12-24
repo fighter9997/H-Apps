@@ -41,7 +41,7 @@ test('first start: fresh profile, window not blank, starts fast', async () => {
   if (process.env.H_EXPECT_PROFILE) expect(at).toContain(process.env.H_EXPECT_PROFILE);
   await expect(me.page.locator('#pick')).toHaveText('اختر صورة');
   expect(await me.page.evaluate(() => crossOriginIsolated), 'the AI can use every core').toBe(true);
-  await end('first start', { windowMs: me.windowMs, readyMs: me.readyMs });
+  await end('first start', { windowMs: me.windowMs, readyMs: me.readyMs, attachRetries: me.attachRetries });
 });
 
 test('a broken photo, then four good ones: cut out, new colour, saved', async () => {

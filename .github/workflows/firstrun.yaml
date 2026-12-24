@@ -340,8 +340,10 @@ jobs:
               # A cut on Windows: the firewall blocks the app itself, both ways.
               export H_NET_CUT="New-NetFirewallRule -DisplayName h-cut-out -Direction Outbound -Action Block -Program '$APP_EXE' | Out-Null; New-NetFirewallRule -DisplayName h-cut-in -Direction Inbound -Action Block -Program '$APP_EXE' | Out-Null"
               export H_NET_RESTORE="Remove-NetFirewallRule -DisplayName h-cut-out,h-cut-in"
-              # 2 CPU cores for the test and everything it starts.
-              pwsh -NoProfile -Command '$p = Start-Process -FilePath cmd.exe -ArgumentList "/c","npx playwright test --config test/e2e/playwright.config.js firstrun.spec.js" -NoNewWindow -PassThru; $p.ProcessorAffinity = 3; $p.WaitForExit(); exit $p.ExitCode'
+              # 2 CPU cores for the test and everything it starts, at the normal priority a double-click gives.
+              # The runner starts its steps below normal; an app inherits that for its main process only, so
+              # the app's own work would push its window aside (measured: answers after 13 s instead of 77 ms).
+              pwsh -NoProfile -Command '$me = Get-Process -Id $PID; $me.ProcessorAffinity = 3; $me.PriorityClass = "Normal"; npx playwright test --config test/e2e/playwright.config.js firstrun.spec.js; exit $LASTEXITCODE'
               code=$?
               ;;
             macOS)

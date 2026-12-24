@@ -25,8 +25,16 @@ export async function launch({ lang = 'en', args = [], profile = folder('ملف 
   if (process.platform === 'linux' && !/utf-?8/i.test(env.LC_ALL || env.LC_CTYPE || env.LANG || '')) env.LC_ALL = 'C.UTF-8';
   delete env.H_REMOVERPHOTO_USER_DATA;
   if (profile) env.H_REMOVERPHOTO_USER_DATA = profile;
-  const began = Date.now();
-  const app = await electron.launch({ args: exe ? args : [APP, ...args], executablePath: exe || undefined, env, timeout: 120000 });
+  // On Windows about one start in ten the test tool connects to the app and then never goes on, while the
+  // app's own window is open and both of its debug ports answer. That is the tool: it says so and starts again.
+  let app, began, attachRetries = 0;
+  for (;;) {
+    began = Date.now();
+    try { app = await electron.launch({ args: exe ? args : [APP, ...args], executablePath: exe || undefined, env, timeout: 30000 }); break; } catch (e) {
+      if (!/Timeout/.test(e.message) || !/DevTools listening[\s\S]*<ws connected>/.test(e.message) || ++attachRetries > 3) throw e;
+      console.log(`the test tool did not finish connecting (time ${attachRetries}); the app had started`);
+    }
+  }
   const page = await app.firstWindow({ timeout });
   const windowMs = Date.now() - began, problems = [];
   page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()); });
@@ -36,7 +44,7 @@ export async function launch({ lang = 'en', args = [], profile = folder('ملف 
   if (size) await app.evaluate(({ BrowserWindow }, s) => BrowserWindow.getAllWindows()[0].setContentSize(...s), size);
 
   const me = {
-    app, page, problems, windowMs, readyMs, profile,
+    app, page, problems, windowMs, readyMs, attachRetries, profile,
     /** The photo on screen is finished: nothing works on it any more. */
     ready: (ms = 120000) => page.waitForFunction(() => !document.querySelector('#btnSave').disabled && document.querySelector('#status').hidden, null, { timeout: ms }),
     allReady: (n, ms = 240000) => expect.poll(() => page.evaluate(() => document.querySelectorAll('.tile:not(.wait)').length), { timeout: ms }).toBe(n),
