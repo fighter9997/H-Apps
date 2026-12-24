@@ -1,6 +1,6 @@
 name: H! RemoverPhoto
 
-# Temporary: finds why the page sometimes closes in Safari's engine.
+# Temporary: shows what the Mac's real Safari does with the first photo.
 on:
   push:
     branches: [h-removerphoto]
@@ -14,42 +14,14 @@ defaults:
     working-directory: H-RemoverPhoto
     shell: bash
 jobs:
-  try:
-    name: ${{ matrix.way }} ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 14
-    strategy:
-      fail-fast: false
-      matrix:
-        way: [now, one]
-        os: [macos-latest, macos-15]
+  look:
+    runs-on: macos-latest
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: "22", cache: npm, cache-dependency-path: H-RemoverPhoto/package-lock.json }
-      - run: sudo safaridriver --enable
-      - run: |
-          case ${{ matrix.way }} in
-            one) sed -i.bak 's/Math.max(1, Math.min(4, cores - 1))/1/' web/js/worker.js;;
-            nosw) sed -i.bak "s/if ('serviceWorker' in navigator \&\&/if (false \&\&/" web/js/app.js;;
-            nodrop) sed -i.bak 's/buffer.transfer?.(0)/void 0/' web/js/worker.js;;
-            nostream) sed -i.bak "s/ort.env.wasm.wasmBinary = await new Response(stream).arrayBuffer();/ort.env.wasm.wasmBinary = await (await fetch(new URL('ort\/x.wasm', base))).arrayBuffer();/; s/const stream = .*/const stream = 0;/" web/js/worker.js; cp node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm web/ort/x.wasm;;
-          esac
-          git diff | grep '^[+-]' || true
-      - run: node test/safari.mjs 10
+        with: { node-version: "22" }
+      - run: sudo safaridriver --enable; mkdir -p /tmp/shots; node test/look.mjs
       - if: always()
-        run: |
-          cat > /tmp/ips.py <<'X'
-          import json,glob,os,collections
-          c=collections.Counter(); shown=0
-          for f in sorted(glob.glob(os.path.expanduser('~/Library/Logs/DiagnosticReports/*WebContent*.ips'))):
-              t=open(f).read().split('\n',1)[1]; d=json.loads(t); th=d['threads'][d['faultingThread']]; im=d['usedImages']
-              fr=[(im[x['imageIndex']].get('name','?'),x.get('symbol','+%d'%x['imageOffset'])) for x in th['frames'][:22]]
-              c[(th.get('name'),fr[0],fr[1] if len(fr)>1 else '',fr[2] if len(fr)>2 else '')]+=1
-              if shown<2:
-                  shown+=1; print('REPORT',th.get('name'),d.get('asi'))
-                  for x in fr: print('   ',x)
-                  print('  all threads:',[y.get('name') for y in d['threads']])
-          for k,v in c.most_common(): print('COUNT',v,k)
-          X
-          python3 /tmp/ips.py
+        uses: actions/upload-artifact@v4
+        with: { name: shots, path: /tmp/shots }
