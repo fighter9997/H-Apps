@@ -1,0 +1,3 @@
+# Model parts are checked byte by byte: no line-ending changes, ever.
+web/** -text
+web/models/** binary
