@@ -25,13 +25,14 @@ Hold a key, speak, and your words are typed into any app. Arabic and English. Fr
 
 ## التنزيل
 
-الإصدار الحالي: [H! Voice 0.1.0](https://github.com/fighter9997/H-Apps/releases/tag/voice-v0.1.0)
+الإصدار الحالي: [H! Voice 0.1.1](https://github.com/fighter9997/H-Apps/releases/tag/voice-v0.1.1)
 
 | النظام | الملف |
 | --- | --- |
-| Windows 10 و 11 | [H-Voice_0.1.0_x64-setup.exe](https://github.com/fighter9997/H-Apps/releases/download/voice-v0.1.0/H-Voice_0.1.0_x64-setup.exe) |
-| Mac بمعالج Apple (M1 وما بعده) | [H-Voice_0.1.0_aarch64.dmg](https://github.com/fighter9997/H-Apps/releases/download/voice-v0.1.0/H-Voice_0.1.0_aarch64.dmg) |
-| Linux | [AppImage](https://github.com/fighter9997/H-Apps/releases/download/voice-v0.1.0/H-Voice_0.1.0_amd64.AppImage) أو [deb](https://github.com/fighter9997/H-Apps/releases/download/voice-v0.1.0/H-Voice_0.1.0_amd64.deb) |
+| Windows 10 و 11 | [H-Voice_0.1.1_x64-setup.exe](https://github.com/fighter9997/H-Apps/releases/download/voice-v0.1.1/H-Voice_0.1.1_x64-setup.exe) |
+| Mac بمعالج Apple (M1 وما بعده) | [H-Voice_0.1.1_aarch64.dmg](https://github.com/fighter9997/H-Apps/releases/download/voice-v0.1.1/H-Voice_0.1.1_aarch64.dmg) |
+| Mac Intel | [H-Voice_0.1.1_x64.dmg](https://github.com/fighter9997/H-Apps/releases/download/voice-v0.1.1/H-Voice_0.1.1_x64.dmg) |
+| Linux | [AppImage](https://github.com/fighter9997/H-Apps/releases/download/voice-v0.1.1/H-Voice_0.1.1_amd64.AppImage) أو [deb](https://github.com/fighter9997/H-Apps/releases/download/voice-v0.1.1/H-Voice_0.1.1_amd64.deb) |
 
 **أول مرة تفتحه:**
 

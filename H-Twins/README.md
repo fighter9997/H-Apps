@@ -41,14 +41,14 @@ HEIC (صور الآيفون): على الماك يلگى المكررة والم
 
 ## التنزيل
 
-نزّل الملف المناسب لجهازك من [صفحة الإصدار](https://github.com/fighter9997/H-Apps/releases/tag/twins-v1.0.0):
+نزّل الملف المناسب لجهازك من [صفحة الإصدار](https://github.com/fighter9997/H-Apps/releases/tag/twins-v1.0.1):
 
 | الجهاز | الملف |
 | --- | --- |
-| ويندوز 10 و11 | `H-Twins-1.0.0-win-x64.exe` |
-| ماك M1 وما بعده (Apple silicon) | `H-Twins-1.0.0-mac-arm64.dmg` |
-| ماك Intel | `H-Twins-1.0.0-mac-x64.dmg` |
-| لينكس | `H-Twins-1.0.0-linux-x86_64.AppImage` |
+| ويندوز 10 و11 | `H-Twins-1.0.1-win-x64.exe` |
+| ماك M1 وما بعده (Apple silicon) | `H-Twins-1.0.1-mac-arm64.dmg` |
+| ماك Intel | `H-Twins-1.0.1-mac-x64.dmg` |
+| لينكس | `H-Twins-1.0.1-linux-x86_64.AppImage` |
 
 إذا ما تعرف نوع ماكك: افتح قائمة Apple ثم About This Mac. إذا مكتوب Chip وبعده Apple M، ناخذ `arm64`. إذا مكتوب Processor وبعده Intel، ناخذ `x64`.
 
@@ -69,7 +69,7 @@ HEIC (صور الآيفون): على الماك يلگى المكررة والم
 xattr -cr "/Applications/H! Twins.app"
 ```
 
-**لينكس:** خلّي الملف قابل للتشغيل (`chmod +x H-Twins-1.0.0-linux-x86_64.AppImage`) وشغله. بعض نسخ Ubuntu تحتاج `libfuse2`.
+**لينكس:** خلّي الملف قابل للتشغيل (`chmod +x H-Twins-1.0.1-linux-x86_64.AppImage`) وشغله. بعض نسخ Ubuntu تحتاج `libfuse2`.
 
 ## الخصوصية
 

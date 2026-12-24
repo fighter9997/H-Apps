@@ -75,14 +75,14 @@ A long video in (podcast, stream, lesson), short vertical clips out, ready for T
 
 ## التنزيل
 
-نزّل النسخة المناسبة لجهازك من [صفحة الإصدار 1.0.0](https://github.com/fighter9997/H-Apps/releases/tag/clip-v1.0.0):
+نزّل النسخة المناسبة لجهازك من [صفحة الإصدار 1.1.0](https://github.com/fighter9997/H-Apps/releases/tag/clip-v1.1.0):
 
 | الجهاز | الملف |
 | --- | --- |
-| ويندوز 10 و11 | [H-Clip-1.0.0-win-x64.exe](https://github.com/fighter9997/H-Apps/releases/download/clip-v1.0.0/H-Clip-1.0.0-win-x64.exe) |
-| ماك M1 وما بعده (Apple silicon) | [H-Clip-1.0.0-mac-arm64.dmg](https://github.com/fighter9997/H-Apps/releases/download/clip-v1.0.0/H-Clip-1.0.0-mac-arm64.dmg) |
-| ماك Intel | [H-Clip-1.0.0-mac-x64.dmg](https://github.com/fighter9997/H-Apps/releases/download/clip-v1.0.0/H-Clip-1.0.0-mac-x64.dmg) |
-| لينكس | [H-Clip-1.0.0-linux-x86_64.AppImage](https://github.com/fighter9997/H-Apps/releases/download/clip-v1.0.0/H-Clip-1.0.0-linux-x86_64.AppImage) |
+| ويندوز 10 و11 | [H-Clip-1.1.0-win-x64.exe](https://github.com/fighter9997/H-Apps/releases/download/clip-v1.1.0/H-Clip-1.1.0-win-x64.exe) |
+| ماك M1 وما بعده (Apple silicon) | [H-Clip-1.1.0-mac-arm64.dmg](https://github.com/fighter9997/H-Apps/releases/download/clip-v1.1.0/H-Clip-1.1.0-mac-arm64.dmg) |
+| ماك Intel | [H-Clip-1.1.0-mac-x64.dmg](https://github.com/fighter9997/H-Apps/releases/download/clip-v1.1.0/H-Clip-1.1.0-mac-x64.dmg) |
+| لينكس | [H-Clip-1.1.0-linux-x86_64.AppImage](https://github.com/fighter9997/H-Apps/releases/download/clip-v1.1.0/H-Clip-1.1.0-linux-x86_64.AppImage) |
 
 أول مرة تحلل فيديو، يحمّل نموذج الكلام (العربي من [إصدار نماذج H! Clip](https://github.com/fighter9997/H-Apps/releases/tag/clip-models-v1) حوالي 575 ميگا، والإنگليزي من Hugging Face حوالي 725 ميگا) ويبقى على جهازك. بعدها ما يحتاج نت أبداً. كل ملف يتأكد منه البرنامج ببصمة SHA-256 قبل ما يستخدمه.
 
@@ -103,7 +103,7 @@ A long video in (podcast, stream, lesson), short vertical clips out, ready for T
 xattr -cr "/Applications/H! Clip.app"
 ```
 
-**لينكس:** `chmod +x H-Clip-1.0.0-linux-x86_64.AppImage` وشغله. بعض نسخ Ubuntu تحتاج `libfuse2`.
+**لينكس:** `chmod +x H-Clip-1.1.0-linux-x86_64.AppImage` وشغله. بعض نسخ Ubuntu تحتاج `libfuse2`.
 
 **إذا شلت التطبيق:** على ويندوز، برنامج الحذف يسألك إذا تريد تمسح النماذج اللي نزّلها (لحد 4.3 گيگا تقريباً)، والجواب العادي يخليها حتى ما تنزلها مرة ثانية. على ماك ولينكس تبقى على جهازك، وإذا تريد تمسحها امسح مجلد `models` بإيدك: ويندوز `%APPDATA%\H! Clip\models`، ماك `~/Library/Application Support/H! Clip/models`، لينكس `~/.config/H! Clip/models`.
 
@@ -127,8 +127,8 @@ xattr -cr "/Applications/H! Clip.app"
 **Linux:** make the file runnable and start it:
 
 ```
-chmod +x H-Clip-1.0.0-linux-x86_64.AppImage
-./H-Clip-1.0.0-linux-x86_64.AppImage
+chmod +x H-Clip-1.1.0-linux-x86_64.AppImage
+./H-Clip-1.1.0-linux-x86_64.AppImage
 ```
 
 If it does not start, install FUSE 2 first, then try again:
