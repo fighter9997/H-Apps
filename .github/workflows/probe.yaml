@@ -18,9 +18,6 @@ jobs:
         with: { node-version: "22" }
       - run: |
           npm ci
-          cat >> src/main/main.js <<'J'
-          if (process.env.H_BEAT) { const { appendFileSync } = await import('node:fs'); setInterval(() => { try { appendFileSync(process.env.H_BEAT, Date.now() + '\n'); } catch {} }, 250); }
-          J
           npm run dist:win; ls dist
         working-directory: H-RemoverPhoto
       - shell: pwsh
@@ -41,5 +38,8 @@ jobs:
           echo "FFMPEG=$(node -p "require(process.argv[1])" "$d/node_modules/ffmpeg-static")" >> "$GITHUB_ENV"
       - run: |
           [ "${{ matrix.rec }}" = yes ] && bash release-gate/firstrun/record.sh start "$RUNNER_TEMP/a.mkv"
-          pwsh -NoProfile -Command '$p = Start-Process -FilePath cmd.exe -ArgumentList "/c","node release-gate/probe/probe.mjs" -NoNewWindow -PassThru; $p.ProcessorAffinity = 3; $p.WaitForExit()'
+          export DEBUG=pw:browser PROBE_LOG="$RUNNER_TEMP/pw.log"; : > "$PROBE_LOG"
+          for prio in BelowNormal Normal BelowNormal Normal; do
+            PRIO=$prio pwsh -NoProfile -Command '$m = Get-Process -Id $PID; "was $($m.PriorityClass)"; $m.ProcessorAffinity = 3; $m.PriorityClass = $env:PRIO; node release-gate/probe/probe.mjs $env:PRIO 2>> $env:PROBE_LOG'
+          done
           taskkill //IM ffmpeg.exe //F || true
