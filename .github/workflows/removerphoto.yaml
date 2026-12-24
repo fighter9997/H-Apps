@@ -1,6 +1,6 @@
 name: H! RemoverPhoto
 
-# Temporary: shows what the Mac's real Safari does with the first photo.
+# Temporary: does real Safari ever close the page, with three threads or one?
 on:
   push:
     branches: [h-removerphoto]
@@ -14,19 +14,22 @@ defaults:
     working-directory: H-RemoverPhoto
     shell: bash
 jobs:
-  look:
-    name: ${{ matrix.os }}
+  try:
+    name: ${{ matrix.way }}-${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 6
+    timeout-minutes: 14
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15-intel, macos-26-intel, macos-latest, macos-15]
+        os: [macos-15-intel, macos-26-intel, macos-latest]
+        way: [now, one]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: "22" }
-      - run: sudo safaridriver --enable; mkdir -p /tmp/shots; node test/look.mjs
+      - run: |
+          if [ ${{ matrix.way }} = one ]; then sed -i.bak 's/Math.max(1, Math.min(4, cores - 1))/1/' web/js/worker.js; fi
+          git diff | grep '^[+-]' || true
+          sudo safaridriver --enable; node test/safari.mjs 8
       - if: always()
-        uses: actions/upload-artifact@v4
-        with: { name: "shots-${{ matrix.os }}", path: /tmp/shots }
+        run: ls ~/Library/Logs/DiagnosticReports/ | grep -c WebContent || true

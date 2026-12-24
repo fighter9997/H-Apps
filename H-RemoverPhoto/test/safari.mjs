@@ -22,7 +22,9 @@ const ask = async (method, url, body) => {
 };
 let failed = 0;
 for (let n = 1; n <= times; n++) {
-  const { sessionId } = await ask('POST', '/session', { capabilities: { alwaysMatch: { browserName: 'safari' } } });
+  // A busy Mac may need a second try to open Safari.
+  const open = () => ask('POST', '/session', { capabilities: { alwaysMatch: { browserName: 'safari' } } });
+  const { sessionId } = await open().catch(() => sleep(5000).then(open));
   const s = `/session/${sessionId}`, began = Date.now(), took = [];
   let at = 'open';
   const js = (script, ...args) => ask('POST', `${s}/execute/sync`, { script, args });
@@ -37,6 +39,7 @@ for (let n = 1; n <= times; n++) {
   const ready = "(() => { const d = document.querySelector('#btnDownload'); return !d.hidden && !d.disabled && document.querySelector('#status').hidden; })()";
   const step = async (name, go) => { at = name; const t = Date.now(); await go(); took.push(`${name} ${((Date.now() - t) / 1000).toFixed(1)}`); };
   try {
+    await ask('POST', `${s}/window/rect`, { width: 1280, height: 800 });
     await ask('POST', `${s}/url`, { url: home });
     await until("document.readyState === 'complete' && !!document.querySelector('[data-sample=dog]')", 20000);
     // The first visit may load once more by itself to unlock the processor's cores.
