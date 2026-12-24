@@ -15,7 +15,9 @@ const PHONE = { viewport: { width: 360, height: 740 }, deviceScaleFactor: 2, has
 async function serve(...flags) {
   const s = spawn(process.execPath, [path.join(top, 'tools/serve.mjs'), 0, ...flags], { stdio: ['ignore', 'pipe', 'inherit'] });
   const url = await new Promise((r) => s.stdout.once('data', (d) => r(String(d).trim())));
-  return { url, stop: () => s.kill() };
+  const said = [];
+  s.stdout.on('data', (d) => said.push(String(d).trim()));
+  return { url, said, stop: () => s.kill() };
 }
 // BROWSER=webkit runs the engine of Safari and every iPhone, BROWSER=firefox Firefox.
 const ENGINE = process.env.BROWSER || 'chromium';
@@ -82,7 +84,8 @@ const parts = {
     r = await v.look(await v.save('jpeg'), at);
     assert.deepEqual(r.px[0], [255, 255, 255, 255], 'JPG gets white');
     await page.click('[data-value="#2F6DB5"]');
-    r = await v.look(await v.save('webp'), at);
+    // Safari can't write WebP, so there the button is not offered.
+    r = await v.look(await v.save(await page.evaluate(() => document.querySelector('[data-format=webp]').hidden) ? 'png' : 'webp'), at);
     assert.ok(Math.abs(r.px[0][0] - 0x2f) < 5 && Math.abs(r.px[0][2] - 0xb5) < 5, `blue: ${r.px[0]}`);
     await page.click('[data-bg=blur]');
     await page.click('[data-tab=size]');
@@ -222,9 +225,7 @@ const parts = {
     await v.browser.close(); s.stop();
   },
   async 'damaged download, broken photo, odd photos'() {
-    const s = await serve(), v = await visit(s), { page, context } = v;
-    let bad = 1;
-    await context.route(/models\/cut\/part\.03/, async (r) => { if (bad-- > 0) await r.fulfill({ body: Buffer.alloc(4194304, 7) }); else await r.continue(); });
+    const s = await serve('--damage=models/cut/part.03'), v = await visit(s), { page } = v;
     const broken = path.join(tmp, 'broken.jpg');
     fs.writeFileSync(broken, 'this is not a photo');
     await v.pick(broken);
@@ -245,7 +246,7 @@ const parts = {
     const files = ['see-through.png', 'sideways.jpg', 'one.png'].map((n, i) => { const f = path.join(tmp, n); fs.writeFileSync(f, Buffer.from(made[i])); return f; });
     await v.pick(files[0]);
     await v.ready();
-    assert.ok(bad <= 0, 'the damaged part was served');
+    assert.deepEqual(s.said, ['damaged'], 'the damaged part was served');
     let r = await v.look(await v.save('png', 'full'), [[0.5, 0.5], [0.02, 0.02]]);
     assert.deepEqual(r.px.map((p) => p[3]), [255, 0]);
     assert.ok(r.px[0][0] > 180 && r.px[0][1] < 60);
