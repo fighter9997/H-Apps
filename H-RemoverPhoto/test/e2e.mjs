@@ -26,6 +26,16 @@ async function visit(server, options = {}) {
   const page = await context.newPage();
   const problems = [], requests = [];
   page.on('pageerror', (e) => problems.push(e.message));
+  // Longest time the page did not answer, and when it came.
+  await page.addInitScript(() => {
+    window.pause = { ms: 0, at: '' };
+    let last = performance.now();
+    setInterval(() => {
+      const now = performance.now(), gap = now - last;
+      if (gap > window.pause.ms) window.pause = { ms: Math.round(gap), at: document.querySelector('#statusText')?.textContent };
+      last = now;
+    }, 50);
+  });
   page.on('request', (r) => requests.push(r));
   await page.goto(server.url);
   const ready = (timeout = 100000) => page.waitForFunction(() => { const d = document.querySelector('#btnDownload'); return !d.hidden && !d.disabled && document.querySelector('#status').hidden; }, null, { timeout });
@@ -145,9 +155,16 @@ const parts = {
     await page.waitForSelector('#enhanceSize button');
     await page.click('#btnEnhance');
     await page.waitForFunction(() => !document.querySelector('#btnStop').hidden && /[1-9]\d?%/.test(document.querySelector('#statusText').textContent), null, { timeout: 60000 });
-    await page.click('#btnStop');
+    const began = Date.now();
+    try { await page.click('#btnStop'); } catch (e) {
+      const state = await Promise.race([page.evaluate(() => JSON.stringify([window.pause, document.querySelector('#statusText').textContent, document.querySelector('#btnStop').hidden])), new Promise((r) => setTimeout(r, 90000, 'no answer from the page'))]);
+      throw new Error(`Stop could not be pressed: ${state} after ${Date.now() - began} ms\n${e.message}`);
+    }
     await v.ready(15000);
     assert.equal(await page.isDisabled('#btnUndo'), true, 'stopping changes nothing');
+    const pause = await page.evaluate(() => window.pause);
+    console.log(`     longest pause ${pause.ms} ms (${pause.at}), Stop pressed in ${Date.now() - began} ms`);
+    assert.ok(pause.ms < 2500, `the page froze for ${pause.ms} ms at: ${pause.at}`);
     assert.deepEqual(v.problems, []);
     await v.browser.close(); s.stop();
   },
@@ -304,7 +321,9 @@ const wanted = process.argv.slice(2);
 let failed = 0;
 for (const [name, run] of Object.entries(parts)) {
   if (wanted.length && !wanted.some((w) => name.includes(w))) continue;
-  const t = Date.now();
-  try { await run(); console.log(`ok   ${name} (${((Date.now() - t) / 1000).toFixed(0)} s)`); } catch (e) { failed++; console.log(`FAIL ${name}\n     ${String(e.stack || e).slice(0, 900)}`); }
+  for (let turn = 0; turn < (Number(process.env.REPEAT) || 1); turn++) {
+    const t = Date.now();
+    try { await run(); console.log(`ok   ${name} (${((Date.now() - t) / 1000).toFixed(0)} s)`); } catch (e) { failed++; console.log(`FAIL ${name}\n     ${String(e.stack || e).slice(0, 900)}`); }
+  }
 }
 process.exit(failed ? 1 : 0);

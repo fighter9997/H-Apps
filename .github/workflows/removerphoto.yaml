@@ -60,3 +60,10 @@ jobs:
           BROWSER: ${{ matrix.browser }}
           CHROME: ${{ matrix.chrome }}
         run: npm run e2e
+      - name: Sharpen and stop, five more times
+        if: always()
+        env:
+          BROWSER: ${{ matrix.browser }}
+          CHROME: ${{ matrix.chrome }}
+          REPEAT: 5
+        run: npm run e2e -- sharpen
