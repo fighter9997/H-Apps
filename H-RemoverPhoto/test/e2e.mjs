@@ -163,10 +163,10 @@ const parts = {
       const state = await Promise.race([page.evaluate(() => JSON.stringify([window.pause, document.querySelector('#statusText').textContent, document.querySelector('#btnStop').hidden])), new Promise((r) => setTimeout(r, 90000, 'no answer from the page'))]);
       throw new Error(`Stop could not be pressed: ${state} after ${Date.now() - began} ms\n${e.message}`);
     }
-    await v.ready(15000);
+    await v.ready(60000);
     assert.equal(await page.isDisabled('#btnUndo'), true, 'stopping changes nothing');
     const pause = await page.evaluate(() => window.pause);
-    console.log(`     longest pause ${pause.ms} ms (${pause.at}), Stop pressed in ${Date.now() - began} ms`);
+    console.log(`     ${await page.evaluate(() => navigator.hardwareConcurrency)} cores, longest pause ${pause.ms} ms (${pause.at}), Stop pressed in ${Date.now() - began} ms`);
     assert.ok(pause.ms < 2500, `the page froze for ${pause.ms} ms at: ${pause.at}`);
     assert.deepEqual(v.problems, []);
     await v.browser.close(); s.stop();

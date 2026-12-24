@@ -18,17 +18,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        way: [now, three, nospin, three-nospin]
+        way: [2, 2-nospin, 1, 1-nospin]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: "22", cache: npm, cache-dependency-path: H-RemoverPhoto/package-lock.json }
       - run: npm ci
       - run: |
-          case ${{ matrix.way }} in *three*) sed -i 's/Math.min(4, cores))/Math.min(4, cores - 1))/' web/js/worker.js;; esac
+          n=$(echo "${{ matrix.way }}" | cut -c1); sed -i "s/Math.max(1, Math.min(4, cores))/$n/" web/js/worker.js
           case ${{ matrix.way }} in *nospin*) sed -i "s/executionProviders: \['wasm'\],/executionProviders: ['wasm'], extra: { session: { intra_op: { allow_spinning: '0' }, inter_op: { allow_spinning: '0' } } },/" web/js/worker.js;; esac
           git diff --stat; git diff web/js/worker.js | grep '^+' || true
       - env:
           CHROME: C:\Program Files\Google\Chrome\Application\chrome.exe
           REPEAT: 6
-        run: npm run e2e -- sharpen
+        shell: pwsh
+        run: |
+          (Get-Process -Id $PID).ProcessorAffinity = 3
+          npm run e2e -- sharpen
