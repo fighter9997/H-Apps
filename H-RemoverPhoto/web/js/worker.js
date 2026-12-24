@@ -22,13 +22,15 @@ async function list() {
   return catalogue;
 }
 
-/** Start the engine once: unpack it, then use the cores the device has. */
+/** Start the engine once: unpack it, then set how many cores it may use. */
 async function startEngine(bytes) {
   const stream = new Response(bytes).body.pipeThrough(new DecompressionStream('gzip'));
   ort.env.wasm.wasmBinary = await new Response(stream).arrayBuffer();
   ort.env.wasm.wasmPaths = { mjs: new URL('ort/ort-wasm-simd-threaded.mjs', base).href };
   const cores = navigator.hardwareConcurrency || 2;
-  threads = self.crossOriginIsolated ? Math.max(1, Math.min(4, cores)) : 1;
+  // One core stays free for the page: on Windows, with all of them taken, a
+  // click could wait 10 to 30 seconds.
+  threads = self.crossOriginIsolated ? Math.max(1, Math.min(4, cores - 1)) : 1;
   ort.env.wasm.numThreads = threads;
   ort.env.logLevel = 'error';
 }

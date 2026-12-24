@@ -165,8 +165,9 @@ const parts = {
     }
     await v.ready(60000);
     assert.equal(await page.isDisabled('#btnUndo'), true, 'stopping changes nothing');
-    const pause = await page.evaluate(() => window.pause);
-    console.log(`     ${await page.evaluate(() => navigator.hardwareConcurrency)} cores, longest pause ${pause.ms} ms (${pause.at}), Stop pressed in ${Date.now() - began} ms`);
+    const pause = await page.evaluate(() => window.pause), took = Date.now() - began;
+    console.log(`     ${await page.evaluate(() => navigator.hardwareConcurrency)} cores, longest pause ${pause.ms} ms (${pause.at}), Stop worked in ${took} ms`);
+    assert.ok(took < 8000, `Stop took ${took} ms`);
     assert.ok(pause.ms < 2500, `the page froze for ${pause.ms} ms at: ${pause.at}`);
     assert.deepEqual(v.problems, []);
     await v.browser.close(); s.stop();
