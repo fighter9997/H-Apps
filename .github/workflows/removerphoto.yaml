@@ -1,7 +1,10 @@
 name: H! RemoverPhoto
 
-# Tests H! RemoverPhoto in Chrome on Windows, macOS and Linux, in Firefox, in
-# Safari's engine and in a Mac's real Safari. Nothing is published.
+# Tests H! RemoverPhoto and builds it for Windows, macOS (Apple silicon and Intel)
+# and Linux. Every system runs the unit tests and the
+# full app tests, then builds the installer and runs the app tests again
+# against the built app. Built files are kept as workflow artifacts, seen only
+# by people with access to this repo. Nothing is published.
 
 on:
   push:
@@ -9,7 +12,13 @@ on:
     paths: ["H-RemoverPhoto/**", ".github/workflows/removerphoto.yaml"]
   pull_request:
     paths: ["H-RemoverPhoto/**", ".github/workflows/removerphoto.yaml"]
+  workflow_call:
   workflow_dispatch:
+    inputs:
+      print_screens:
+        description: "Also print the test screenshots into the log (base64), for reading where artifacts can't be downloaded"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -23,25 +32,34 @@ defaults:
     working-directory: H-RemoverPhoto
 
 jobs:
-  test:
-    name: ${{ matrix.browser || 'chrome' }} on ${{ matrix.os }}
+  test-and-build:
+    name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
-            chrome: /usr/bin/google-chrome
-          - os: windows-latest
-            chrome: C:\Program Files\Google\Chrome\Application\chrome.exe
-          - os: macos-latest
-            chrome: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
-          # Safari's engine (every browser on an iPhone uses it) and Firefox.
-          - os: macos-latest
-            browser: webkit
-          - os: ubuntu-latest
-            browser: firefox
+          - name: Linux
+            os: ubuntu-24.04
+            dist: dist:linux
+            exe: dist/linux-unpacked/h-removerphoto
+            wrap: xvfb-run -a
+          - name: Windows
+            os: windows-latest
+            dist: dist:win
+            exe: dist/win-unpacked/H! RemoverPhoto.exe
+            wrap: ""
+          - name: macOS Apple silicon
+            os: macos-15 # macos-latest (macOS 26) often has no free Apple silicon machine
+            dist: dist:mac
+            exe: dist/mac-arm64/H! RemoverPhoto.app/Contents/MacOS/H! RemoverPhoto
+            wrap: ""
+          - name: macOS Intel
+            os: macos-15-intel
+            dist: dist:mac
+            exe: dist/mac/H! RemoverPhoto.app/Contents/MacOS/H! RemoverPhoto
+            wrap: ""
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -49,38 +67,111 @@ jobs:
           node-version: "22"
           cache: npm
           cache-dependency-path: H-RemoverPhoto/package-lock.json
-      - run: npm ci
+      - name: Install
+        run: npm ci
       - name: Unit tests
         run: npm test
-      - name: Get the browser
-        if: matrix.browser
-        run: npx playwright-core install --with-deps ${{ matrix.browser }}
-      - name: App tests in the browser
+      - name: App tests (from source)
+        shell: bash
+        run: ${{ matrix.wrap }} npm run test:e2e
+      - name: Build installer
+        shell: bash
         env:
-          BROWSER: ${{ matrix.browser }}
-          CHROME: ${{ matrix.chrome }}
-        run: npm run e2e
-      - name: Sharpen and stop, five more times
+          # electron-builder skips its ad-hoc signature on pull requests; without it Apple silicon
+          # will not run the app and PR checks would test a different app than the release. No secret is used.
+          CSC_FOR_PULL_REQUEST: "true"
+        run: npm run ${{ matrix.dist }}
+      - name: App tests (built app)
+        shell: bash
+        env:
+          H_REMOVERPHOTO_EXECUTABLE: ${{ github.workspace }}/H-RemoverPhoto/${{ matrix.exe }}
+          H_REMOVERPHOTO_SHOTS: ${{ github.workspace }}/H-RemoverPhoto/e2e-results/screens
+        run: |
+          test -f "$H_REMOVERPHOTO_EXECUTABLE"
+          ${{ matrix.wrap }} npm run test:e2e
+      - name: Keep the installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: H-RemoverPhoto-${{ matrix.name }}
+          path: |
+            H-RemoverPhoto/dist/*.exe
+            H-RemoverPhoto/dist/*.dmg
+            H-RemoverPhoto/dist/*.zip
+            H-RemoverPhoto/dist/*.AppImage
+          if-no-files-found: error
+          retention-days: 30
+      - name: Print the test screenshots into the log
+        if: always() && inputs.print_screens
+        shell: bash
+        working-directory: H-RemoverPhoto
+        run: |
+          for f in e2e-results/screens/*.png; do
+            [ -f "$f" ] || continue
+            echo "REC-BEGIN $(basename "$f")"
+            base64 < "$f" | tr -d '\n' | fold -w 76 | sed 's/^/REC:/'
+            echo
+            echo "REC-END"
+          done
+      - name: Keep test screenshots and failures
         if: always()
-        env:
-          BROWSER: ${{ matrix.browser }}
-          CHROME: ${{ matrix.chrome }}
-          REPEAT: 5
-        run: npm run e2e -- sharpen
+        uses: actions/upload-artifact@v4
+        with:
+          name: H-RemoverPhoto-tests-${{ matrix.name }}
+          path: H-RemoverPhoto/e2e-results
+          if-no-files-found: ignore
+          retention-days: 14
 
-  safari:
-    name: real Safari, ${{ matrix.what }}
-    # The macOS 26 Intel machine can't open Safari from a test, this one can.
-    runs-on: macos-15-intel
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        what: ["20 photo", "2"]
+  draft-release:
+    # Only for main (a push there, a manual run, or the release gate): puts the
+    # four installers on a draft release that only the repo owner sees. The
+    # owner publishes it by hand.
+    name: Draft release
+    needs: test-and-build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/download-artifact@v4
         with:
-          node-version: "22"
-      - run: sudo safaridriver --enable
-      - run: node test/safari.mjs ${{ matrix.what }}
+          pattern: H-RemoverPhoto-*
+          path: ${{ runner.temp }}/artifacts
+      - name: Put the installers on a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ART: ${{ runner.temp }}/artifacts
+        run: |
+          version=$(node -p "require('./package.json').version")
+          mkdir -p out
+          find "$ART" -path '*/H-RemoverPhoto-tests-*' -prune -o -type f \
+            \( -name '*.exe' -o -name '*.dmg' -o -name '*.AppImage' \) -print \
+            | while read -r f; do cp "$f" out/; done
+          ls -l out
+          for pat in '*win-x64.exe' '*mac-arm64.dmg' '*mac-x64.dmg' '*.AppImage'; do
+            ls out/$pat >/dev/null 2>&1 || { echo "Missing installer: $pat"; exit 1; }
+          done
+          title="H! RemoverPhoto $version"
+          # A published release is the owner's: never touch it. Bump the version for a new one.
+          if gh api "repos/${GITHUB_REPOSITORY}/releases/tags/removerphoto-v$version" --jq '.draft' 2>/dev/null | grep -qx false; then
+            echo "removerphoto-v$version is already published; bump the version in package.json for a new release."
+            exit 0
+          fi
+          gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --jq ".[] | select(.draft and .name == \"$title\") | .id" \
+            | xargs -r -I{} gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/{}"
+          cat > notes.md <<'NOTES'
+          شيل خلفية أي صورة، وامسح منها اللي ما تريده، ووضّح الصور القديمة. مجاني، بدون إعلانات، ويشتغل بدون إنترنت.
+
+          - **ويندوز:** ملف `win-x64.exe`. إذا طلع تحذير SmartScreen اضغط More info ثم Run anyway.
+          - **ماك:** `mac-arm64.dmg` لأجهزة M1 وما بعدها، و`mac-x64.dmg` للأجهزة القديمة. أول مرة: System Settings ثم Privacy & Security ثم Open Anyway.
+          - **لينكس:** ملف `.AppImage`، سوّيله `chmod +x` وافتحه بدبل كلك.
+
+          Remove any photo's background, erase what you don't want and sharpen old photos. Free, no ads, works offline. The app isn't signed with a paid certificate, so Windows and macOS ask you to confirm the first time you open it.
+          NOTES
+          sed -i 's/^          //' notes.md
+          # What changed in this version, when release-notes/<version>.md says.
+          if [ -f "release-notes/$version.md" ]; then
+            { cat "release-notes/$version.md"; echo; cat notes.md; } > notes2.md && mv notes2.md notes.md
+          fi
+          gh release create "removerphoto-v$version" out/* --draft --target "$GITHUB_SHA" \
+            --title "$title" --notes-file notes.md

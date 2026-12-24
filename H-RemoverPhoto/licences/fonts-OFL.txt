@@ -1,8 +1,7 @@
 Fonts in this folder. All are licensed under the SIL Open Font License, Version 1.1 (full text below).
 
-Copyright 2009 The Cairo Project Authors (https://github.com/Gue3bara/Cairo)
-Copyright 2022 The Noto Project Authors (https://github.com/notofonts/arabic)
-Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"
+Copyright 2022 The Alexandria Project Authors (https://github.com/Gue3bara/Alexandria)
+Copyright © 2017, 2019 IBM Corp. with Reserved Font Name "Plex"
 
 SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
 -----------------------------------------------------------

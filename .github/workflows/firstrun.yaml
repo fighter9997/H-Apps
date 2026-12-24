@@ -20,7 +20,7 @@ on:
       app:
         description: "App"
         type: choice
-        options: [all, H-Reframe, H-Twins, H-Clip, H-Voice]
+        options: [all, H-Reframe, H-Twins, H-Clip, H-RemoverPhoto, H-Voice]
         default: all
       source:
         description: "release = the published installers; build = build them from this branch"
@@ -70,7 +70,7 @@ jobs:
           electron = {"Windows": ("*win-x64.exe", "dist:win"), "macOS Apple silicon": ("*mac-arm64.dmg", "dist:mac"),
                       "macOS Intel": ("*mac-x64.dmg", "dist:mac"), "Linux": ("*.AppImage", "dist:linux")}
           e = [{"app": a, "name": n, "os": o, "asset": electron[n][0], "dist": electron[n][1]}
-               for a in ("H-Reframe", "H-Twins", "H-Clip") for n, osn, o in systems if wanted(a, n, osn)]
+               for a in ("H-Reframe", "H-Twins", "H-Clip", "H-RemoverPhoto") for n, osn, o in systems if wanted(a, n, osn)]
           voice = {"Windows": "*x64-setup.exe", "macOS Apple silicon": "*aarch64.dmg", "macOS Intel": "*x64.dmg"}
           v = [{"name": n, "os": o, "asset": voice[n]} for n, osn, o in systems if n in voice and wanted("H-Voice", n, osn)]
           print("electron=" + json.dumps(e))

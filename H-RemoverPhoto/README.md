@@ -1,53 +1,80 @@
 # H! RemoverPhoto
 
-**يشيل خلفية أي صورة بثواني، والذكاء الاصطناعي يشتغل داخل جهازك. مجاني، بدون حساب، بدون علامة مائية، وصورتك ما تنرفع لأي مكان.**
+**يشيل خلفية أي صورة بثواني، والذكاء الاصطناعي يشتغل داخل حاسبتك. مجاني، بدون حساب، بدون علامة مائية، ويشتغل بدون إنترنت، وصورتك ما تنرفع لأي مكان.**
 
-Removes the background of any photo in seconds, with AI that runs on your own device. Free, no account, no watermark, and your photo is never uploaded.
+Removes the background of any photo in seconds, with AI that runs inside your own computer. Free, no account, no watermark, works offline, and your photos are never uploaded.
 
 <p>
-  <img src="screenshots/1-ar-phone.png" width="250" alt="H! RemoverPhoto in Arabic on a phone">
-  <img src="screenshots/2-ar-cut.png" width="250" alt="A dog cut out of its background">
-  <img src="screenshots/3-hi-size.png" width="250" alt="Choosing a size, in Hindi">
+  <img src="screenshots/1-ar-home.png" width="420" alt="The first screen of H! RemoverPhoto in Arabic">
+  <img src="screenshots/2-en-cut.png" width="420" alt="A horse cut out of its background, with a new colour">
 </p>
 <p>
-  <img src="screenshots/4-en-desktop.png" width="770" alt="H! RemoverPhoto in English on a computer">
+  <img src="screenshots/3-ar-size.png" width="420" alt="Ready sizes, in Arabic">
+  <img src="screenshots/4-en-erase.png" width="420" alt="Erasing something from a photo">
 </p>
-
-> بعده ما منشور كموقع. تگدر تشغله من الكود مثل ما مكتوب جوه.
->
-> Not online yet. You can run it from the code, see below.
 
 ## شنو يسوي
 
-- **يشيل الخلفية:** ناس، حيوانات، منتجات، سيارات. يضبط الشعر الكيرلي، الغترة، والطرحة.
-- **خلفية جديدة:** شفافة، لون، تدرج، ضبابية، أو صورة منك، ويه ظل خفيف إذا تريد.
+- **يشيل الخلفية:** ناس، حيوانات، منتجات، سيارات، ويضبط حواف الشعر.
+- **خلفية جديدة:** شفافة، لون، تدرج، ضبابية، أو صورة منك، ويه ظل إذا تريد.
 - **فرشة للحواف:** تمسح أو ترجع أي جزء بإيدك، ويه تراجع وإعادة.
-- **يمسح أي شي من الصورة:** تأشر عليه ويختفي.
-- **يوضح الصور القديمة والضبابية:** يكبرها مرتين أو 4 مرات.
-- **قياسات جاهزة:** مربع، ستوري، صورة جواز، وغيرها.
-- **صور هواي سوه:** ينزلهن كلهن بملف ZIP واحد.
-- **الدقة كاملة:** صورة 12 ميغابكسل تنزل 12 ميغابكسل، PNG أو JPG أو WebP.
+- **يمسح أي شي من الصورة:** تلوّن عليه ويختفي.
+- **يوضح الصور القديمة والضبابية:** بنفس الحجم، أو يكبرها مرتين أو 4 مرات.
+- **قياسات جاهزة:** مربع، منشور، ستوري، عريض، صورة جواز، وفيزا.
+- **صور هواي سوه:** اسحبهن أو اسحب فولدر كامل، ونفس الشكل يتطبق عليهن، وتحفظهن كلهن بفولدر واحد.
+- **الدقة كاملة:** صورة 12 ميغابكسل تنحفظ 12 ميغابكسل، PNG أو JPG أو WebP.
 - **خمس لغات:** عربي، إنگليزي، هندي، إندونيسي، وبرتغالي.
 
-أول مرة ينزل الذكاء الاصطناعي (حوالي 50 ميغابايت)، وبعدها يشتغل حتى بدون إنترنت. إذا انقطع النت بنص التنزيل، يكمل وحده من مكانه.
+ما يحتاج كارت شاشة، ولا ينزّل شي بعد التنصيب: الذكاء الاصطناعي كله داخل التطبيق.
+
+### الأمان
+
+- **صورتك الأصلية ما تتغير.** التطبيق يحفظ صورة جديدة بالمكان اللي تختاره.
+- **ما يكتب فوگ صورة موجودة** من تحفظ صور هواي سوه: يضيف رقم للاسم.
+- **يسألك قبل ما يسد** إذا بيه تعديل ما محفوظ.
+
+## التنزيل
+
+بعده ما منشور، قريباً. Not released yet, coming soon.
+
+### أول مرة تفتحه
+
+التطبيق مجاني ومو موقّع بشهادة مدفوعة، فويندوز وماك يسألونك أول مرة. هذا طبيعي.
+
+**ويندوز:** إذا طلعت شاشة زرگة مكتوب بيها "Windows protected your PC"، اضغط **More info** وبعدين **Run anyway**، وكمّل التثبيت.
+
+**ماك:**
+1. افتح ملف الـ `.dmg` واسحب H! RemoverPhoto لمجلد **Applications**.
+2. افتح التطبيق. ماك راح يگول ما يگدر يتأكد منه، اضغط **Done** أو **OK**.
+3. روح **System Settings** ثم **Privacy & Security**، انزل لتحت، واضغط **Open Anyway** جنب H! RemoverPhoto، وأكّد.
+
+إذا گال إن التطبيق "damaged" (تالف)، افتح Terminal واكتب هذا السطر واضغط Enter، وبعدين افتحه مرة ثانية:
+
+```
+xattr -cr "/Applications/H! RemoverPhoto.app"
+```
+
+**لينكس:** اضغط كلك يمين على الملف ثم Properties وفعّل Executable as Program، أو `chmod +x`، وبعدين افتحه بدبل كلك.
 
 ## الخصوصية
 
-صورتك ما تطلع من جهازك. الصفحة نفسها ممنوعة من الاتصال بأي موقع غير موقعها (Content Security Policy)، وما بيها أي تتبع أو إحصائيات أو كوكيز.
+كلشي يصير على حاسبتك. التطبيق ممنوع من الاتصال بالإنترنت من داخله، وما بيه حساب ولا تتبع ولا إحصائيات. الشي الوحيد اللي يحفظه هو اللغة اللي اخترتها، وإذا حاسبتك تحتاج الوضع الخفيف.
 
 ## Privacy (English)
 
-Photos never leave the device. The page is technically barred from connecting to any other site (Content Security Policy), and has no tracking, analytics or cookies. The only downloads are the app's own files and AI models, from the same address as the page.
+Everything runs on your computer. The app blocks every internet connection from inside itself, and has no account, tracking or analytics. The only notes it keeps are the language you chose and whether your computer needs the lighter mode. Your original photos are never changed.
 
 ## Where the limits are
 
 - Very thin things (a fishing line, single stray hairs) and see-through glass may need the brush.
-- Weak phones (under 4 GB of memory) use a lighter setting: a little less precise, and it needs less memory.
-- Old browsers are not supported: Chrome, Edge or Firefox from 2023, or Safari 16.4 and newer.
+- Computers with less than 4 GB of memory use a lighter mode: a little less precise, and it needs less memory.
+- Very big photos are worked on at up to 50 megapixels (30 with 4 GB of memory, 16 with less); the app says so when it makes one smaller.
+- HEIC photos (iPhone) open on a Mac. On Windows and Linux, save them as JPG first.
+- Sharpening cleans noise and enlarges. It does not invent faces that are not in the photo.
 
 ## For developers
 
-Plain HTML, CSS and JavaScript modules, no framework. The models run in a Web Worker with [ONNX Runtime Web](https://onnxruntime.ai/) on the processor, so no graphics card is needed.
+Electron app, plain HTML, CSS and JavaScript modules, no framework and no other packages inside. The models run in a Web Worker with [ONNX Runtime Web](https://onnxruntime.ai/) on the processor, so no graphics card is needed.
 
 | Job | Model | Licence |
 | --- | --- | --- |
@@ -55,19 +82,17 @@ Plain HTML, CSS and JavaScript modules, no framework. The models run in a Web Wo
 | Eraser | [MI-GAN 512](https://github.com/Picsart-AI-Research/MI-GAN) | MIT |
 | Sharpen | [Real-ESRGAN general x4 v3](https://github.com/xinntao/Real-ESRGAN) | BSD-3-Clause |
 
-The weights are stored in 8 bits and unpacked on the device (`tools/models/` has the export and packing scripts, `web/js/weights.js` the unpacker). Full licence texts are in `licences/`, sample photo credits on the page itself.
+The weights are stored in 8 bits and unpacked on the computer (`tools/models/` has the export and packing scripts, `src/renderer/js/weights.js` the unpacker). Full licence texts are in `licences/`; the credits of the test photos are in `test/photos/credits.json`.
 
 ```
 cd H-RemoverPhoto
 npm ci
-npm start                 # http://localhost:8080
-npm test                  # pixel code, size presets, zip, texts
-CHROME=/path/to/chrome npm run e2e   # the whole app in a real browser
-BROWSER=webkit npm run e2e            # the same in Safari's engine, or BROWSER=firefox
-node test/safari.mjs                   # on a Mac, in its real Safari
-npm run build             # after changing src/ or the texts
+npm start
+npm test             # pixel code, sizes, saving, texts
+npm run test:e2e     # the whole app, like a person uses it
+npm run dist:win     # or dist:mac, dist:linux
 ```
 
-`web/` is the finished site: any static host can serve it. `web/_headers` sets the headers that let the app use all processor cores (Cloudflare Pages and Netlify read it); on other hosts the service worker adds them.
+The [workflow](../.github/workflows/removerphoto.yaml) runs all of it on Windows, macOS (Apple silicon and Intel) and Linux, builds the installers, and runs the app tests again on the built app.
 
 License: GPL-3.0-only.
