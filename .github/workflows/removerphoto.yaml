@@ -11,29 +11,32 @@ defaults:
     working-directory: H-RemoverPhoto
 jobs:
   try:
-    name: firefox webp
+    name: real firefox webp
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: "22", cache: npm, cache-dependency-path: H-RemoverPhoto/package-lock.json }
-      - run: npm ci && npx playwright-core install firefox
       - run: |
+          firefox --version; geckodriver --version | head -1
+          (geckodriver --port 4444 > gd.txt 2>&1 &) ; sleep 2
           cat > try.mjs <<'X'
-          import { firefox } from 'playwright-core';
-          import http from 'node:http';
-          const s = http.createServer((q, r) => { r.setHeader('content-type', 'text/html'); r.end('<button id=b>b</button>'); }).listen(8099);
-          for (const [type, name] of [['image/png', 'a.png'], ['image/webp', 'a.webp'], ['application/octet-stream', 'a.webp'], ['application/octet-stream', 'a.png'], ['image/webp', 'a.png'], ['image/avif', 'a.avif']]) {
-            const b = await firefox.launch(), c = await b.newContext({ acceptDownloads: true }), p = await c.newPage();
-            const seen = [];
-            c.on('page', (x) => seen.push('page ' + x.url())); p.on('download', (d) => seen.push('download ' + d.suggestedFilename())); p.on('framenavigated', (f) => seen.push('nav ' + f.url().slice(0, 40)));
-            await p.goto('http://localhost:8099/');
-            await p.evaluate(([type, name]) => { document.querySelector('#b').onclick = async () => { const a = document.createElement('a'); const cv = document.createElement('canvas'); cv.width = cv.height = 50; cv.getContext('2d').fillRect(0, 0, 9, 9); const bl = await new Promise((r) => cv.toBlob(r, 'image/webp')); a.href = URL.createObjectURL(new Blob([bl], { type })); a.download = name; a.click(); }; }, [type, name]);
-            await p.click('#b'); await p.waitForTimeout(4000);
-            console.log(type, name, JSON.stringify(seen), 'pages', c.pages().length);
-            await b.close();
+          import http from 'node:http'; import fs from 'node:fs';
+          http.createServer((q, r) => { r.setHeader('content-type', 'text/html'); r.end('<button id=b>b</button>'); }).listen(8099);
+          const api = async (m, u, b) => { const r = await fetch('http://127.0.0.1:4444' + u, { method: m, headers: { 'content-type': 'application/json' }, body: b && JSON.stringify(b) }); const j = await r.json(); if (j.value?.error) throw new Error(JSON.stringify(j.value).slice(0, 300)); return j.value; };
+          for (const [type, name] of [['image/png', 'a.png'], ['image/webp', 'a.webp'], ['application/octet-stream', 'a.webp']]) {
+            const dir = fs.mkdtempSync('/tmp/dl-');
+            const { sessionId: s } = await api('POST', '/session', { capabilities: { alwaysMatch: { browserName: 'firefox', 'moz:firefoxOptions': { args: ['-headless'], prefs: { 'browser.download.folderList': 2, 'browser.download.dir': dir } } } } });
+            await api('POST', `/session/${s}/url`, { url: 'http://localhost:8099/' });
+            await api('POST', `/session/${s}/execute/sync`, { args: [type, name], script: `const [type, name] = arguments; document.querySelector('#b').onclick = async () => { const a = document.createElement('a'); const cv = document.createElement('canvas'); cv.width = cv.height = 50; cv.getContext('2d').fillRect(0, 0, 9, 9); const bl = await new Promise((r) => cv.toBlob(r, 'image/webp')); a.href = URL.createObjectURL(new Blob([bl], { type })); a.download = name; a.click(); };` });
+            const el = await api('POST', `/session/${s}/element`, { using: 'css selector', value: '#b' });
+            await api('POST', `/session/${s}/element/${Object.values(el)[0]}/click`, {});
+            await new Promise((r) => setTimeout(r, 4000));
+            const tabs = await api('GET', `/session/${s}/window/handles`);
+            console.log('RESULT', type, name, 'saved:', JSON.stringify(fs.readdirSync(dir).map((f) => [f, fs.statSync(dir + '/' + f).size])), 'tabs', tabs.length, 'at', await api('GET', `/session/${s}/url`));
+            await api('DELETE', `/session/${s}`);
           }
-          s.close();
+          process.exit();
           X
           node try.mjs
