@@ -6,6 +6,7 @@ name: H! Voice
 
 on:
   push:
+    branches: ["**"] # branches only: a new release tag of any app must not start it
     paths: ["H-Voice/**", ".github/workflows/voice.yaml"]
   pull_request:
     paths: ["H-Voice/**", ".github/workflows/voice.yaml"]

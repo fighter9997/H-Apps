@@ -35,7 +35,16 @@ Removes the background of any photo in seconds, with AI that runs inside your ow
 
 ## التنزيل
 
-بعده ما منشور، قريباً. Not released yet, coming soon.
+نزّل الملف المناسب لجهازك من [صفحة الإصدار](https://github.com/fighter9997/H-Apps/releases/tag/removerphoto-v1.0.0):
+
+| الجهاز | الملف |
+| --- | --- |
+| ويندوز 10 و11 | `H-RemoverPhoto-1.0.0-win-x64.exe` |
+| ماك M1 وما بعده (Apple silicon) | `H-RemoverPhoto-1.0.0-mac-arm64.dmg` |
+| ماك Intel | `H-RemoverPhoto-1.0.0-mac-x64.dmg` |
+| لينكس | `H-RemoverPhoto-1.0.0-linux-x86_64.AppImage` |
+
+إذا ما تعرف نوع ماكك: افتح قائمة Apple ثم About This Mac. إذا مكتوب Chip وبعده Apple M، ناخذ `arm64`. إذا مكتوب Processor وبعده Intel، ناخذ `x64`.
 
 ### أول مرة تفتحه
 
