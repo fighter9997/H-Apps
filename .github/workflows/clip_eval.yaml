@@ -46,7 +46,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
       - run: pip install -q huggingface_hub pyarrow
       - name: Iraqi media clips (are they in order?)
@@ -101,13 +101,13 @@ jobs:
           - { name: en-ted-turbo, set: tedlium, n: 2, model: ggml-large-v3-turbo-q5_0.bin, lang: en }
           - { name: en-ted-small, set: tedlium, n: 2, model: ggml-small.bin, lang: en }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
       - run: pip install -q huggingface_hub pyarrow
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with: { path: H-Clip/eval/whisper.cpp/build/bin, key: "whisper-${{ env.WHISPER_TAG }}-avx2" }
       - run: ./build_whisper.sh
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with: { path: H-Clip/eval/models, key: "clip-asr-${{ matrix.model }}" }
       - name: Speech model
         run: mkdir -p models && ([ -f models/${{ matrix.model }} ] || curl -sSfL --retry 8 --retry-all-errors --retry-delay 30 -o models/${{ matrix.model }} "$MODEL_BASE/${{ matrix.model }}") && ls -l models
@@ -124,7 +124,7 @@ jobs:
           else
             python3 asr.py ${{ matrix.name }} models/${{ matrix.model }} data ${{ matrix.lang }}
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: { name: "asr-${{ matrix.name }}", path: H-Clip/eval/results, retention-days: 14 }
 
@@ -133,10 +133,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
       - run: pip install -q huggingface_hub pyarrow
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with: { path: H-Clip/eval/whisper.cpp/build/bin, key: "whisper-${{ env.WHISPER_TAG }}-avx2" }
       - run: ./build_whisper.sh
       - name: Models and talks
@@ -153,7 +153,7 @@ jobs:
           mkdir -p transcripts && cp results/long-ted-ted*.json results/long-iq-long.json transcripts/
       - name: Print transcripts as numbered sentences
         run: for f in transcripts/*.json; do echo "=== TRANSCRIPT $(basename $f)"; python3 highlights.py sentences $f; done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: { name: transcripts, path: H-Clip/eval/transcripts, retention-days: 14 }
 
   highlights:
@@ -175,8 +175,8 @@ jobs:
           - { tag: phi4-mini, repo: unsloth/Phi-4-mini-instruct-GGUF }
           - { tag: qwen3.5-9b, repo: unsloth/Qwen3.5-9B-GGUF }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with: { name: transcripts, path: H-Clip/eval/transcripts }
       - run: pip install -q huggingface_hub
       - name: No-AI scorer
@@ -212,7 +212,7 @@ jobs:
             timeout 40m python3 highlights.py llm-score $f picks/score-${{ matrix.tag }}-$b ${{ matrix.tag }} 6 || echo "score failed $b"
           done
           grep -E "prompt eval time|eval time" /tmp/server.log | tail -6
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: { name: "picks-${{ matrix.tag }}", path: H-Clip/eval/picks, retention-days: 14 }
 
@@ -221,7 +221,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: pip install -q huggingface_hub pyarrow
       - name: Dialects in the Lahgtna test split, with Iraqi examples
         run: python3 data.py labels oddadmix/dialectal-arabic-lahgtna-v2 language iraq
@@ -258,13 +258,13 @@ jobs:
           - { name: iq-real-large-hint, n: 25, model: ggml-large-v3-q5_0.bin, hint: true }
           - { name: iq-real-small, n: 40, model: ggml-small.bin }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
       - run: pip install -q huggingface_hub pyarrow
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with: { path: H-Clip/eval/whisper.cpp/build/bin, key: "whisper-${{ env.WHISPER_TAG }}-avx2" }
       - run: ./build_whisper.sh
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with: { path: H-Clip/eval/models, key: "clip-asr-${{ matrix.model }}" }
       - name: Speech model
         run: mkdir -p models && ([ -f models/${{ matrix.model }} ] || curl -sSfL --retry 8 --retry-all-errors --retry-delay 30 -o models/${{ matrix.model }} "$MODEL_BASE/${{ matrix.model }}") && ls -l models
@@ -278,7 +278,7 @@ jobs:
           else
             python3 asr.py ${{ matrix.name }} models/${{ matrix.model }} data ar
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: { name: "asr-${{ matrix.name }}", path: H-Clip/eval/results, retention-days: 14 }
 
@@ -301,13 +301,13 @@ jobs:
           - { name: armedia-long-turbo-vad-mc0, set: armedia-long, lang: ar, extra: "-bs 1 -bo 1 -mc 0 --vad -vm models/ggml-silero-v6.2.0.bin" }
           - { name: armedia-long-turbo-mc0, set: armedia-long, lang: ar, extra: "-bs 1 -bo 1 -mc 0" }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
       - run: pip install -q huggingface_hub pyarrow
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with: { path: H-Clip/eval/whisper.cpp/build/bin, key: "whisper-${{ env.WHISPER_TAG }}-avx2" }
       - run: ./build_whisper.sh
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with: { path: H-Clip/eval/models, key: "clip-asr-ggml-large-v3-turbo-q5_0.bin" }
       - name: Models
         run: |
@@ -345,13 +345,13 @@ jobs:
           - { name: armedia-long-turbo-beam-vad, set: armedia-long, lang: ar, extra: "--vad -vm models/ggml-silero-v6.2.0.bin" }
           - { name: ted-turbo-beam-vad, set: ted, lang: en, extra: "--vad -vm models/ggml-silero-v6.2.0.bin" }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
       - run: pip install -q huggingface_hub pyarrow
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with: { path: H-Clip/eval/whisper.cpp/build/bin, key: "whisper-${{ env.WHISPER_TAG }}-avx2" }
       - run: ./build_whisper.sh
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with: { path: H-Clip/eval/models, key: "clip-asr-ggml-large-v3-turbo-q5_0.bin" }
       - name: Models
         run: |
@@ -392,21 +392,21 @@ jobs:
       RUN_IT: ${{ inputs.part == 'longapp' || matrix.extra == '--greedy' }}
     steps:
       - if: env.RUN_IT == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - if: env.RUN_IT == 'true'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with: { node-version: 22 }
       - if: env.RUN_IT == 'true'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
       - if: env.RUN_IT == 'true'
         run: pip install -q huggingface_hub pyarrow
       - if: env.RUN_IT == 'true'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with: { path: H-Clip/eval/whisper.cpp/build/bin, key: "whisper-${{ env.WHISPER_TAG }}-avx2" }
       - if: env.RUN_IT == 'true'
         run: ./build_whisper.sh
       - if: env.RUN_IT == 'true'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with: { path: H-Clip/eval/models, key: "clip-asr-${{ matrix.model }}" }
       - if: env.RUN_IT == 'true'
         name: Model
@@ -444,8 +444,8 @@ jobs:
           - { tag: dialectal, repo: oddadmix/whisper-large-v3-turbo-arabic-dialectal-v2, alt: oddadmix/whisper-large-v3-turbo-arabic-dialectal }
           - { tag: cv17, repo: Omar10lfc/whisper-large-v3-turbo-arabic, alt: "" }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/cache@v4
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
         with: { path: H-Clip/eval/whisper.cpp/build/bin, key: "whisper-${{ env.WHISPER_TAG }}-avx2-quantize" }
       - name: whisper.cpp with quantize
         run: |
@@ -489,7 +489,7 @@ jobs:
           mkdir -p models
           whisper.cpp/build/bin/$Q out/ggml-model.bin models/ggml-ar-${{ matrix.tag }}-q5_0.bin q5_0
           ls -l models; sha256sum models/*.bin out/ggml-model.bin
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: { name: "armodel-${{ matrix.tag }}", path: "H-Clip/eval/models/ggml-ar-${{ matrix.tag }}-q5_0.bin", retention-days: 7 }
 
   arabic:
@@ -506,15 +506,15 @@ jobs:
       matrix:
         tag: [turbo, dialectal, cv17]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with: { node-version: 22 }
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
       - run: pip install -q huggingface_hub pyarrow
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with: { path: H-Clip/eval/whisper.cpp/build/bin, key: "whisper-${{ env.WHISPER_TAG }}-avx2" }
       - run: ./build_whisper.sh
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         if: matrix.tag == 'turbo'
         with: { path: H-Clip/eval/models, key: "clip-asr-ggml-large-v3-turbo-q5_0.bin" }
       - name: Model
@@ -524,7 +524,7 @@ jobs:
             [ -f models/ggml-large-v3-turbo-q5_0.bin ] || curl -sSfL --retry 8 --retry-all-errors --retry-delay 30 -o models/ggml-large-v3-turbo-q5_0.bin "$MODEL_BASE/ggml-large-v3-turbo-q5_0.bin"
             cp models/ggml-large-v3-turbo-q5_0.bin models/m.bin
           fi
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         if: matrix.tag != 'turbo'
         with: { name: "armodel-${{ matrix.tag }}", path: H-Clip/eval/models }
       - name: Model file
@@ -563,12 +563,12 @@ jobs:
       matrix:
         lang: [ar, en]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with: { node-version: 22 }
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
       - run: pip install -q huggingface_hub pyarrow
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with: { path: H-Clip/eval/whisper.cpp/build/bin, key: "whisper-${{ env.WHISPER_TAG }}-avx2" }
       - run: ./build_whisper.sh
       - name: Model
@@ -607,7 +607,7 @@ jobs:
             names="$names $n"
           done
           python3 confidence.py $names
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: { name: "confidence-${{ matrix.lang }}", path: H-Clip/eval/results, retention-days: 14 }
 
@@ -627,15 +627,15 @@ jobs:
           - { name: ar-small, lang: ar, model: ggml-small.bin, extra: "--greedy" }
           - { name: ar-turbo, lang: ar, model: ggml-large-v3-turbo-q5_0.bin, extra: "" }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with: { node-version: 22 }
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
       - run: pip install -q huggingface_hub pyarrow
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with: { path: H-Clip/eval/whisper.cpp/build/bin, key: "whisper-${{ env.WHISPER_TAG }}-avx2" }
       - run: ./build_whisper.sh
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: confidence-${{ matrix.lang }}
           path: H-Clip/eval/results
@@ -696,8 +696,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with: { name: transcripts, path: H-Clip/eval/transcripts, run-id: 50683789048, github-token: "${{ github.token }}" }
       - run: pip install -q huggingface_hub
       - name: llama.cpp
@@ -741,13 +741,13 @@ jobs:
           - { name: armedia-small-greedy, model: ggml-small.bin, set: armedia, lang: ar, extra: "-bs 1 -bo 1" }
           - { name: armedia-turbo-long, model: ggml-large-v3-turbo-q5_0.bin, set: armedia-long, lang: ar, extra: "-bs 1 -bo 1" }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
       - run: pip install -q huggingface_hub pyarrow
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with: { path: H-Clip/eval/whisper.cpp/build/bin, key: "whisper-${{ env.WHISPER_TAG }}-avx2" }
       - run: ./build_whisper.sh
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with: { path: H-Clip/eval/models, key: "clip-asr-${{ matrix.model }}" }
       - name: Speech model
         run: mkdir -p models && ([ -f models/${{ matrix.model }} ] || curl -sSfL --retry 8 --retry-all-errors --retry-delay 30 -o models/${{ matrix.model }} "$MODEL_BASE/${{ matrix.model }}") && ls -l models

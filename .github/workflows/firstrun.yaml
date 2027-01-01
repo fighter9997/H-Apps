@@ -115,9 +115,9 @@ jobs:
           sys="${{ matrix.name }}"; sys="${sys// /-}"
           if [ -n "$only" ]; then case " $only " in *" $APP "*) case " $only " in *" $RUNNER_OS "*|*" $sys "*) ;; *) go=0 ;; esac ;; *) go=0 ;; esac; fi
           echo go=$go >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: steps.want.outputs.go == '1'
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         if: steps.want.outputs.go == '1'
         with: { node-version: "22" }
       - name: Test tools (Playwright, ffmpeg for test files)
@@ -158,7 +158,7 @@ jobs:
       - name: H! Clip engines (reuse clip.yaml's build)
         id: enginecache
         if: steps.engines.outputs.key
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: H-Clip/engines/${{ steps.engines.outputs.key }}
           key: engines-${{ steps.engines.outputs.key }}-${{ env.WHISPER_TAG }}-${{ env.LLAMA_TAG }}-${{ hashFiles('H-Clip/tools/build-engines.sh') }}
@@ -408,7 +408,7 @@ jobs:
           exit 0
       - name: Keep the videos and results
         if: always() && steps.want.outputs.go == '1'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: firstrun-${{ matrix.app }}-${{ matrix.name }}
           path: |
@@ -427,8 +427,8 @@ jobs:
       SCREEN_SIZE: 1366x768
       FFMPEG: ffmpeg
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with: { node-version: "22" }
       - name: Desktop, recorder and WebDriver for the app's window
         run: |
@@ -530,7 +530,7 @@ jobs:
             [ -f out/voice-firstrun.json ] && node -e "const r=require('./out/voice-firstrun.json'); console.log('- tries: ' + r.tries + ', messages: ' + JSON.stringify(r.messages) + (r.problems.length ? ' — ' + r.problems.join('; ') : ''))"
           } | tee -a "$GITHUB_STEP_SUMMARY"
           exit 0
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: { name: firstrun-H-Voice-Linux, path: out, retention-days: 30 }
 
@@ -562,9 +562,9 @@ jobs:
           sys="${{ matrix.name }}"; sys="${sys// /-}"
           if [ -n "$only" ]; then case " $only " in *" H-Voice "*) case " $only " in *" $RUNNER_OS "*|*" $sys "*) ;; *) go=0 ;; esac ;; *) go=0 ;; esac; fi
           echo go=$go >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: steps.want.outputs.go == '1'
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         if: steps.want.outputs.go == '1'
         with: { node-version: "22" }
       - uses: dtolnay/rust-toolchain@stable
@@ -698,7 +698,7 @@ jobs:
             { base64 < "$f" | tr -d '\n' | fold -w 76; echo; } | sed 's/^/REC:/'
             echo "REC-END"
           done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always() && steps.want.outputs.go == '1'
         with: { name: "firstrun-H-Voice-${{ matrix.name }}", path: out, retention-days: 30 }
 
@@ -716,8 +716,8 @@ jobs:
       LLAMA_TAG: b13558
       GGML_NATIVE: "OFF"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with: { node-version: "22" }
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
@@ -730,7 +730,7 @@ jobs:
           curl -sSfL --retry 5 -o "$RUNNER_TEMP/m/jfk.wav" "https://raw.githubusercontent.com/ggml-org/whisper.cpp/$WHISPER_TAG/samples/jfk.wav"
       - name: H! Clip engines (reuse clip.yaml's build)
         id: enginecache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: H-Clip/engines/linux-x64
           key: engines-linux-x64-${{ env.WHISPER_TAG }}-${{ env.LLAMA_TAG }}-${{ hashFiles('H-Clip/tools/build-engines.sh') }}
